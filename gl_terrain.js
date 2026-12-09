@@ -1,11 +1,11 @@
-// WebGL2 GPU Fractal Earth + 10m Coastline + HYDE + Contiguous 2-Tier OSM Heightfield Renderer
-// Runs the entire per-pixel terrain, forest, field, harbour & heightfield pipeline on the GPU (< 2ms/frame = 60-120fps!)
-// Blits directly into AtlasApp's staticFrameCanvas so 100% of Canvas 2D overlays (rivers, polities, labels) work unchanged!
+// Unified 2-Layer WebGL2 GPU Fractal Earth + 10m Coastline + Global Evolving Urban Epoch + Calibrated 6-Style Heightfield Fabric Renderer
+// - ZERO region-switching pop-in (ONE global 3600x1350 urban_epoch.bin texture, uploaded ONCE!)
+// - ZERO live network tile lag (ONE 256x256x6 OSM-calibrated heightfield fabric atlas, uploaded ONCE!)
+// - 100% consistent subtle NW-lit pixel-art heightfield appearance from urban cores out to suburbs & towns across all zooms!
 (function (global) {
   "use strict";
 
   const MESH_N = 32;
-  const MAX_LIVE_TILES = 8;
 
   const VS_SRC = `#version 300 es
   const vec2 POS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -33,44 +33,36 @@
   uniform float uGlobeRad;
   uniform vec3 uGlobeAngles;  // (lonRad, cosLat, sinLat)
 
-  // Core data textures
-  uniform sampler2D uTerrainTex;    // 1800x675 RGBA8 (land, elev, biome, rough)
-  uniform sampler2D uTactileTex;    // 1800x675 RGBA8 (r, g, b, fPot)
-  uniform usampler2D uCoastHiTex;   // 900x2700 R8UI packed 1-bit 7200x2700 mask
+  // Core data textures (uploaded ONCE!)
+  uniform sampler2D uTerrainTex;            // 1800x675 RGBA8 (land, elev, biome, rough)
+  uniform sampler2D uTactileTex;            // 1800x675 RGBA8 (r, g, b, fPot)
+  uniform usampler2D uCoastHiTex;           // 900x2700 R8UI packed 1-bit 7200x2700 mask (with carved harbours!)
   uniform int uHasCoastHi;
-  uniform sampler2D uHydeTex;       // 360x135 R8 (LINEAR)
+  uniform sampler2D uHydeTex;               // 360x135 R8 (LINEAR)
   uniform int uHasHyde;
-  uniform sampler2D uCityGravTex;   // 1800x675 R8 (LINEAR)
-  uniform sampler2D uProjMeshTex;   // 33x33 RG32F (NEAREST)
+  uniform sampler2D uProjMeshTex;           // 33x33 RG32F (NEAREST)
 
-  // Tier 1: Active Regional OSM mask (sharp unblurred urban + harbour)
-  uniform usampler2D uRegionTex;    // WxH R8UI
-  uniform int uHasRegion;
-  uniform vec4 uRegionBounds;       // (gx0, gy0, invGx, invGy)
-  uniform vec2 uRegionDims;         // (w, h)
-  uniform int uRegionStyle;         // 0=med, 1=nweurope, 2=eastasia, 3=islamic, 4=southasia
+  // Layer 1: ONE Global Evolving Urban-Epoch Map (3600x1350 R8 LINEAR, uploaded ONCE!)
+  uniform sampler2D uUrbanEpochTex;
+  uniform int uHasUrbanEpoch;
 
-  // Tier 2: Up to 8 Contiguous Web-Worker Live z=12 OSM Heightfield Tiles
-  uniform highp sampler2DArray uLiveOsmTex; // 256x256x8 RG8 (R=mat/255, G=hgt/255)
-  uniform int uLiveCount;
-  uniform vec4 uLiveBounds[8];      // (gx0, gy0, invGx, invGy)
-  uniform vec2 uLiveLonLat[8];      // (lonMid, latMid)
+  // Layer 2: Pre-Generated OSM-Calibrated 6-Style Heightfield Fabric Atlas (256x256x6 RGBA8, uploaded ONCE!)
+  uniform highp sampler2DArray uFabricAtlas;
+  uniform int uHasFabricAtlas;
 
-  // Flagship z=11 45km Metro Conurbation Heightfield (Rome+Tiber, London+Thames, Paris+Seine, etc.)
-  uniform sampler2D uMetroHfTex;    // 400x260 RGBA8
+  // Flagship z=11 45km Metro & z=14 Historic Core Heightfields seamlessly layered on top
+  uniform sampler2D uMetroHfTex;            // 400x260 RGBA8
   uniform int uHasMetroHf;
-  uniform vec4 uMetroBounds;        // (gx0, gy0, invGx, invGy)
-  uniform vec2 uMetroDims;          // (w, h)
-  uniform vec4 uMetroParams;        // (eraCut/255, styleId, cxU, cyV)
+  uniform vec4 uMetroBounds;                // (gx0, gy0, invGx, invGy)
+  uniform vec2 uMetroDims;                  // (w, h)
+  uniform vec4 uMetroParams;                // (eraCut/255, styleId, cxU, cyV)
 
-  // Flagship z=14 Historic Core Heightfield (1 active core on top)
-  uniform sampler2D uCoreHfTex;     // 320x220 RGBA8
+  uniform sampler2D uCoreHfTex;             // 320x220 RGBA8
   uniform int uHasCoreHf;
-  uniform vec4 uCoreBounds;         // (gx0, gy0, invGx, invGy)
-  uniform vec2 uCoreDims;           // (w, h)
-  uniform vec2 uCoreParams;         // (eraCut/255, styleId)
+  uniform vec4 uCoreBounds;                 // (gx0, gy0, invGx, invGy)
+  uniform vec2 uCoreDims;                   // (w, h)
+  uniform vec2 uCoreParams;                 // (eraCut/255, styleId)
 
-  // Fast deterministic integer hash matching JS hash2()
   float hash2(int x, int y, int s) {
     uint h = uint(x) * 374761393u ^ uint(y) * 668265263u ^ uint(s) * 1442695041u;
     h = (h ^ (h >> 13u)) * 1274126177u;
@@ -83,11 +75,11 @@
     float fx = x - float(ix), fy = y - float(iy);
     float ux = fx * fx * (3.0 - 2.0 * fx);
     float uy = fy * fy * (3.0 - 2.0 * fy);
-    float a = hash2(ix, iy, seed);
-    float b = hash2(ix + 1, iy, seed);
-    float c = hash2(ix, iy + 1, seed);
-    float d = hash2(ix + 1, iy + 1, seed);
-    return mix(mix(a, b, ux), mix(c, d, ux), uy);
+    return mix(
+      mix(hash2(ix, iy, seed), hash2(ix + 1, iy, seed), ux),
+      mix(hash2(ix, iy + 1, seed), hash2(ix + 1, iy + 1, seed), ux),
+      uy
+    );
   }
 
   vec2 sampleGridCoords(vec2 sxTop) {
@@ -129,8 +121,15 @@
     return subRoof == 1 ? vec3(178.0, 84.0, 54.0) : vec3(198.0, 96.0, 62.0);                  // mediterranean
   }
 
+  float eraEpochCutoff(float yr) {
+    if (yr <= 500.0)  return 218.0 / 255.0;
+    if (yr <= 1500.0) return mix(218.0, 156.0, (yr - 500.0) / 1000.0) / 255.0;
+    if (yr <= 1800.0) return mix(156.0, 118.0, (yr - 1500.0) / 300.0) / 255.0;
+    if (yr <= 1920.0) return mix(118.0, 62.0,  (yr - 1800.0) / 120.0) / 255.0;
+    return mix(62.0, 12.0, clamp((yr - 1920.0) / 100.0, 0.0, 1.0)) / 255.0;
+  }
+
   void main() {
-    // Quantized pixel-art screen coordinate (top-left origin matching Canvas 2D)
     vec2 qBot = floor(gl_FragCoord.xy / uPixStep) * uPixStep + uPixStep * 0.5;
     vec2 sxTop = vec2(qBot.x, uRes.y - qBot.y);
 
@@ -138,7 +137,6 @@
     float gx = g.x, gy = g.y;
     int cols = int(uGridDims.x), rows = int(uGridDims.y);
 
-    // Outside projection or polar regions on 3D Globe
     if (gx < -500.0 || gy < -500.0 || gx < 0.0 || gx >= uGridDims.x - 1.0 || gy < 0.0 || gy >= uGridDims.y - 1.0) {
       if (uIsGlobe == 1 && gx >= 0.0 && gx < uGridDims.x - 1.0 && gy > -500.0) {
         float latP = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
@@ -150,18 +148,14 @@
         bool isAntarctica = latP < -68.5 + pN * 7.0 + sin(lonP * 0.052) * 3.2;
         if (isArcticIce || isAntarctica) {
           float sh = pN2 * 22.0 + (isAntarctica ? 8.0 : 0.0);
-          vec3 ice = clamp(vec3(218.0 + sh, 228.0 + sh, 238.0 + sh * 0.6), 0.0, 255.0);
-          outColor = vec4(ice / 255.0, 1.0);
+          outColor = vec4(clamp(vec3(218.0 + sh, 228.0 + sh, 238.0 + sh * 0.6), 0.0, 255.0) / 255.0, 1.0);
           return;
         }
         float wv = pN2 * 8.0;
         outColor = vec4(clamp(vec3(18.0 + wv, 44.0 + wv, 74.0 + wv), 0.0, 255.0) / 255.0, 1.0);
         return;
       }
-      if (uIsGlobe == 1) {
-        outColor = vec4(0.0, 0.0, 0.0, 0.0);
-        return;
-      }
+      if (uIsGlobe == 1) { outColor = vec4(0.0); return; }
       outColor = vec4(18.0 / 255.0, 42.0 / 255.0, 69.0 / 255.0, 1.0);
       return;
     }
@@ -207,36 +201,6 @@
       : (landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
          + (fbm4 - 0.5) * 0.036 + (fbm5 - 0.5) * 0.020 + (fbm6 - 0.5) * 0.011 + (fbm7 - 0.5) * 0.006);
 
-    // Tier 1 Regional OSM Harbour Carving + Sharp Urban Sample
-    float regUrbBi = 0.0;
-    if (uHasRegion == 1) {
-      float ruf = (gx - uRegionBounds.x) * uRegionBounds.z;
-      float rvf = (gy - uRegionBounds.y) * uRegionBounds.w;
-      if (ruf >= 0.0 && ruf <= 1.0 && rvf >= 0.0 && rvf <= 1.0) {
-        vec2 rf = clamp(vec2(ruf, rvf) * (uRegionDims - 1.0), vec2(0.0), uRegionDims - 1.001);
-        ivec2 r0 = ivec2(floor(rf));
-        vec2 tf = rf - vec2(r0);
-        uint v00 = texelFetch(uRegionTex, r0, 0).r;
-        uint v10 = texelFetch(uRegionTex, r0 + ivec2(1, 0), 0).r;
-        uint v01 = texelFetch(uRegionTex, r0 + ivec2(0, 1), 0).r;
-        uint v11 = texelFetch(uRegionTex, r0 + ivec2(1, 1), 0).r;
-        float ocBi = mix(
-          mix((v00 & 3u) == 2u ? 1.0 : 0.0, (v10 & 3u) == 2u ? 1.0 : 0.0, tf.x),
-          mix((v01 & 3u) == 2u ? 1.0 : 0.0, (v11 & 3u) == 2u ? 1.0 : 0.0, tf.x),
-          tf.y
-        );
-        float ocWob = ocBi + (fbm2 - 0.5) * 0.14 + (fbm3 - 0.5) * 0.08 + (fbm4 - 0.5) * 0.05;
-        // ONLY carve narrow continental harbours/rias (Sydney Harbour, SF Bay, Tokyo Bay) embedded inside mainland (>= 3 coarse land neighbors),
-        // NEVER erasing real 10m open-sea islands (Aegean Cyclades, Ionian, Caribbean, etc.)!
-        if (ocWob > 0.58 && (l00 + l10 + l01 + l11) >= 2.5) coastVal = min(coastVal, 0.48 - (ocWob - 0.58) * 0.65);
-
-        float u00 = float((v00 >> 2u) & 7u), u10 = float((v10 >> 2u) & 7u);
-        float u01 = float((v01 >> 2u) & 7u), u11 = float((v11 >> 2u) & 7u);
-        regUrbBi = mix(mix(u00, u10, tf.x), mix(u01, u11, tf.x), tf.y) / 7.0;
-      }
-    }
-
-    // Ocean bathymetry
     if (coastVal < 0.48) {
       float shelf = clamp((coastVal - 0.05) / 0.43, 0.0, 1.0);
       float shelfStep = shelf > 0.72 ? 1.0 : (shelf > 0.36 ? 0.52 : 0.14);
@@ -247,7 +211,7 @@
       return;
     }
 
-    // Land biome RGB + forest potential strictly across land neighbors (with ±2 coastal rescue -> ZERO bare coastal strips!)
+    // Land biome RGB + forest potential (with ±3 coastal rescue -> ZERO bare coastal strips!)
     float w00 = l00 * (1.0 - fx) * (1.0 - fy);
     float w10 = l10 * fx * (1.0 - fy);
     float w01 = l01 * (1.0 - fx) * fy;
@@ -282,14 +246,8 @@
           }
         }
       }
-      if (cnt > 0.0) {
-        acc /= cnt;
-        col = acc.rgb;
-        fPot = acc.a / 255.0;
-      } else {
-        col = vec3(92.0, 114.0, 68.0);
-        fPot = 0.28;
-      }
+      if (cnt > 0.0) { acc /= cnt; col = acc.rgb; fPot = acc.a / 255.0; }
+      else { col = vec3(92.0, 114.0, 68.0); fPot = 0.28; }
     }
 
     // NW-lit fractal micro-relief
@@ -299,7 +257,7 @@
     float shade = clamp((-slopeX - slopeY) * 0.52 + (fbm3 - 0.5) * (6.0 + roughBi * 0.08) + microD, -28.0, 28.0);
     col += vec3(shade, shade * 0.96, shade * 0.84);
 
-    // HYDE Historical Agricultural Clearance (with coastal non-zero rescue)
+    // HYDE Historical Agricultural Clearance
     float hClear = 0.0;
     if (uHasHyde == 1) {
       vec2 huv = (vec2(gx, gy) + vec2(fbm1 - 0.5, fbm2 - 0.5) * 3.2) / uGridDims;
@@ -314,7 +272,7 @@
       }
     }
 
-    // HYDE Woodland Canopy + Pixel Tree Crowns + NW Shadows
+    // Woodland Canopy + Pixel Tree Crowns + NW Shadows
     bool isForested = false;
     if (fPot > 0.10) {
       float locCut = 0.24 + hClear * 0.56;
@@ -344,7 +302,7 @@
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
 
-    // Organic Agricultural Field Patchwork (zoom >= 14x)
+    // Organic Agricultural Field Patchwork
     float fieldFade = clamp((uZoom - 12.0) / 26.0, 0.0, 1.0);
     if (!isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
       float fieldFreq = uZoom >= 240.0 ? 28.0 : (uZoom >= 80.0 ? 15.0 : 8.5);
@@ -384,78 +342,78 @@
       }
     }
 
-    // Historical city population gravity (strictly dated from world.nodes!)
-    float histCityGrav = texture(uCityGravTex, vec2(gx, gy) / uGridDims).r;
+    // ========================================================================================================
+    // UNIFIED LAYER 1 + LAYER 2: GLOBAL EVOLVING URBAN EPOCH + OSM-CALIBRATED 6-STYLE HEIGHTFIELD FABRIC ATLAS
+    // Zero region-switching pop-in, zero vanishing at any zoom, consistent NW-lit heightfield look everywhere!
+    // ========================================================================================================
+    if (uHasUrbanEpoch == 1) {
+      float epRaw = texture(uUrbanEpochTex, vec2(gx, gy) / uGridDims).r;
+      float eraCut = eraEpochCutoff(uCurYear);
+      float epOrg = epRaw + (fbm2 - 0.5) * 0.06 + (fbm3 - 0.5) * 0.03;
+      if (epRaw > 0.015 && epOrg >= eraCut) {
+        float density = clamp((epOrg - eraCut) / 0.24, 0.0, 1.0);
+        int regSt = (lonHere >= 98.0 && latHere < 45.0) ? 2
+          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
+          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
+          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
 
-    // TIER 1: Sharp, Unblurred, Historically-Gated Regional OSM Urban Substrate (NEVER disappears at high zoom!)
-    if (regUrbBi > 0.05) {
-      float eraAllow = 0.0;
-      if (uCurYear < 1750.0) {
-        eraAllow = histCityGrav > 0.06 ? min(1.0, (histCityGrav - 0.06) * 3.8) : 0.0;
-      } else {
-        float modProg = clamp((uCurYear - 1750.0) / 235.0, 0.0, 1.0);
-        float eraThresh = 0.74 - modProg * 0.62;
-        float orgU = regUrbBi + (fbm2 - 0.5) * 0.14 + (fbm3 - 0.5) * 0.07;
-        if (orgU > eraThresh) eraAllow = min(1.0, (orgU - eraThresh) / 0.22);
-        else if (histCityGrav > 0.06) eraAllow = min(1.0, (histCityGrav - 0.06) * 3.8);
-      }
-      float uBlend = min(0.88, eraAllow * (0.45 + regUrbBi * 0.45));
-      if (uBlend > 0.03) {
-        float mFreq = uZoom >= 350.0 ? 280.0 : (uZoom >= 120.0 ? 120.0 : 68.0);
-        int txU = int(floor(gx * mFreq)), tyU = int(floor(gy * mFreq));
-        float mH = hash2(txU, tyU, 577);
-        float mNW = hash2(txU - 1, tyU - 1, 577);
-        bool isMod = uCurYear >= 1935.0 && regUrbBi < 0.65 && hash2(txU >> 1, tyU >> 1, 521) > 0.52;
-        vec3 uCol = styleRoofColor(uRegionStyle, mH > 0.52 ? 1 : 0, isMod);
-        float mLit = (mH - mNW) * (uZoom >= 140.0 ? 28.0 : 18.0);
-        uCol += vec3(mLit, mLit * 0.90, mLit * 0.78);
-        col = mix(col, uCol, uBlend);
-      }
-    }
+        if (uHasFabricAtlas == 1 && uZoom >= 80.0) {
+          // Sample seamlessly tileable OSM-calibrated 256x256 heightfield swatch (gently terrain-warped -> zero repetition!)
+          float fabVis = clamp((uZoom - 80.0) / 70.0, 0.0, 1.0);
+          int fabSlot = (uCurYear >= 1935.0 && density < 0.48) ? 5 : regSt;
+          // 1 swatch = ~0.075 grid units (~1.6km) -> crisp real-scale streets & palazzo/townhouse blocks!
+          vec2 fuv = vec2(gx, gy) * 13.5 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.22;
+          ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
+          vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
+          int fMat = int(fp.r + 0.5);
+          float hVal = fp.g / 25.0;
+          float blkDens = fp.b / 255.0;
+          float blkVar = fp.a / 255.0;
 
-    // TIER 2: Contiguous Web-Worker Live z=12 OSM Heightfield Tiles (ZERO circular fade moats, subtle NW-lit heightfield!)
-    if (uLiveCount > 0 && uZoom >= 160.0) {
-      float liveVis = clamp((uZoom - 160.0) / 80.0, 0.0, 1.0);
-      for (int li = 0; li < ${MAX_LIVE_TILES}; li++) {
-        if (li >= uLiveCount) break;
-        vec4 b = uLiveBounds[li];
-        float uf = (gx - b.x) * b.z;
-        float vf = (gy - b.y) * b.w;
-        if (uf < 0.0 || uf >= 1.0 || vf < 0.0 || vf >= 1.0) continue;
-        int lx = clamp(int(floor(uf * 256.0)), 0, 255);
-        int ly = clamp(int(floor(vf * 256.0)), 0, 255);
-        vec2 rg = texelFetch(uLiveOsmTex, ivec3(lx, ly, li), 0).rg * 255.0;
-        int tMat = int(rg.r + 0.5);
-        if (tMat > 0) {
-          bool allowUrb = uCurYear >= 1945.0 ? true : (uCurYear >= 1820.0 ? (hClear > 0.08 || histCityGrav > 0.04) : (histCityGrav > 0.06));
-          bool allowMot = uCurYear >= 1945.0;
-          if (tMat == 1) {
-            bool hiW = (((lx + ly) % 5) == 0 && hash2(lx, ly, 41) > 0.58);
-            col = mix(col, hiW ? vec3(56.0, 114.0, 152.0) : vec3(34.0, 84.0, 124.0), liveVis);
-          } else if (tMat == 2 && allowUrb) {
-            bool isTr = hash2(lx, ly, 719) > 0.62;
-            col = mix(col, isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0), liveVis * 0.85);
-          } else if ((tMat == 3 && allowUrb) || (tMat == 4 && allowMot)) {
-            float hNW = (lx > 0 && ly > 0) ? texelFetch(uLiveOsmTex, ivec3(lx - 1, ly - 1, li), 0).g * 10.2 : 0.0;
-            float shS = hNW > 1.2 ? 0.72 : 1.0;
-            vec3 sCol = uCurYear >= 1910.0 ? (tMat == 4 ? vec3(204.0, 202.0, 196.0) : vec3(194.0, 188.0, 178.0)) : vec3(216.0, 202.0, 170.0);
-            col = mix(col, sCol * shS, liveVis);
-          } else if ((tMat == 5 || tMat == 6) && allowUrb) {
-            vec2 ll = uLiveLonLat[li];
-            int st = (ll.x >= 98.0 && ll.y < 45.0) ? 2 : ((ll.y < 38.0 && ll.x >= -12.0 && ll.x <= 66.0) ? 3 : ((ll.x >= 66.0 && ll.x < 98.0 && ll.y < 35.0) ? 4 : ((ll.y < 44.5 && ll.x >= -10.0 && ll.x <= 42.0) ? 0 : 1)));
-            bool isMod = uCurYear >= 1935.0 && hash2(lx >> 1, ly >> 1, 521) > 0.54;
-            float hVal = rg.g / 25.0;
-            float hNW = (lx > 0 && ly > 0) ? texelFetch(uLiveOsmTex, ivec3(lx - 1, ly - 1, li), 0).g * 10.2 : hVal;
-            float hSE = (lx < 255 && ly < 255) ? texelFetch(uLiveOsmTex, ivec3(lx + 1, ly + 1, li), 0).g * 10.2 : hVal;
-            vec3 cCol = styleRoofColor(st, (lx ^ ly) & 1, isMod);
-            float mG = (hash2(int(floor(gx * 240.0)), int(floor(gy * 240.0)), 19) - 0.5) * 14.0;
+          // Radial density thinning: outer suburban lots organically revert to gardens/trees/countryside!
+          bool built = (fMat == 3 || fMat == 4) ? (density > 0.14) : (blkDens >= (1.0 - density) * 0.88);
+          if (built) {
+            vec3 fCol;
+            if (fMat == 2) {
+              fCol = vec3(208.0, 194.0, 160.0);
+            } else if (fMat == 3 || fMat == 4) {
+              fCol = uCurYear >= 1910.0 ? vec3(198.0, 192.0, 180.0) : vec3(216.0, 204.0, 172.0);
+            } else if (fMat == 6) {
+              bool isTr = hash2(tc.x, tc.y, 719) > 0.60;
+              fCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
+            } else {
+              bool isModR = (fabSlot == 5) || (uCurYear >= 1940.0 && density < 0.60 && blkVar > 0.55);
+              fCol = styleRoofColor(regSt, fMat == 8 ? 1 : 0, isModR);
+            }
+            // EXACT SAME NW-lit heightfield slope + SE cast shadow shader as city_hf!
+            ivec2 tcNW = (tc + 255) & 255;
+            ivec2 tcSE = (tc + 1) & 255;
+            ivec2 tcNW2 = (tc + 254) & 255;
+            float hNW = texelFetch(uFabricAtlas, ivec3(tcNW, fabSlot), 0).g * 10.2;
+            float hSE = texelFetch(uFabricAtlas, ivec3(tcSE, fabSlot), 0).g * 10.2;
+            float hNW2 = texelFetch(uFabricAtlas, ivec3(tcNW2, fabSlot), 0).g * 10.2;
+            float gr = (hash2(tc.x, tc.y, 19) - 0.5) * 12.0;
             float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
-            cCol += vec3(mG + lit, mG + lit * 0.92, mG * 0.8 + lit * 0.80);
-            if (hNW > hVal + 0.9) cCol *= vec3(0.68, 0.68, 0.70);
-            col = mix(col, cCol, liveVis);
+            fCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
+            if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) fCol *= vec3(0.66, 0.66, 0.68);
+            float fMix = clamp(density * 1.35, 0.0, 0.94) * fabVis;
+            // Blend smoothly from regional satellite conurbation (z < 150) into heightfield fabric (z >= 150)
+            if (fabVis < 0.99) {
+              vec3 satCol = styleRoofColor(regSt, 0, uCurYear >= 1940.0 && density < 0.55);
+              float sLit = (hash2(int(floor(gx * 72.0)), int(floor(gy * 72.0)), 521) - 0.5) * 20.0;
+              col = mix(col, satCol + vec3(sLit, sLit * 0.92, sLit * 0.85), clamp(density * 0.82, 0.0, 0.82) * (1.0 - fabVis));
+            }
+            col = mix(col, fCol, fMix);
           }
+        } else {
+          // Crisp, calm satellite pixel-art urban conurbation at macro/regional zoom (< 80x)
+          int txU = int(floor(gx * 72.0)), tyU = int(floor(gy * 72.0));
+          float tLit = (hash2(txU, tyU, 521) - 0.5) * 22.0 + (hash2(txU - 1, tyU - 1, 521) > 0.72 ? -14.0 : 0.0);
+          bool isModSat = uCurYear >= 1940.0 && density < 0.55;
+          vec3 uCol = styleRoofColor(regSt, (txU ^ tyU) & 1, isModSat);
+          float uBlend = clamp(0.38 + density * 0.50, 0.0, 0.88);
+          col = mix(col, uCol + vec3(tLit, tLit * 0.92, tLit * 0.85), uBlend);
         }
-        break;
       }
     }
 
@@ -508,27 +466,34 @@
               bool isTr = hash2(int(floor(gx * tF)), int(floor(gy * tF)), 719) > 0.62;
               mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
             } else {
-              float microF = uZoom >= 350.0 ? 280.0 : 120.0;
-              int mx = int(floor(gx * microF)), my = int(floor(gy * microF));
-              float mH = hash2(mx, my, 577);
-              float mNW = hash2(mx - 1, my - 1, 577);
-              bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
-              if (uZoom >= 350.0 && mH < 0.13) {
-                mCol = uCurYear >= 1910.0 ? vec3(186.0, 180.0, 168.0) : vec3(206.0, 194.0, 164.0);
+              // Use the exact same OSM-calibrated heightfield fabric inside metro_hf urban blocks at high zoom!
+              if (uHasFabricAtlas == 1 && uZoom >= 140.0) {
+                int fabSlot = (uCurYear >= 1935.0 && ep < 135.0) ? 5 : st;
+                vec2 fuv = vec2(gx, gy) * 13.5 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.20;
+                ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
+                vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
+                int fMat = int(fp.r + 0.5);
+                float fh = fp.g / 25.0;
+                if (fMat == 2) mCol = vec3(208.0, 194.0, 160.0);
+                else if (fMat == 3 || fMat == 4) mCol = uCurYear >= 1910.0 ? vec3(198.0, 192.0, 180.0) : vec3(216.0, 204.0, 172.0);
+                else if (fMat == 6) { bool isTr = hash2(tc.x, tc.y, 719) > 0.60; mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0); }
+                else mCol = styleRoofColor(st, fMat == 8 ? 1 : 0, fabSlot == 5);
+                float fhNW = texelFetch(uFabricAtlas, ivec3((tc + 255) & 255, fabSlot), 0).g * 10.2;
+                float fhSE = texelFetch(uFabricAtlas, ivec3((tc + 1) & 255, fabSlot), 0).g * 10.2;
+                float fLit = clamp((fh - fhNW) * 14.0 - (fhSE - fh) * 8.0, -28.0, 28.0);
+                mCol += vec3(fLit, fLit * 0.92, fLit * 0.80);
+                if (fhNW > fh + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
               } else {
-                mCol = styleRoofColor(st, (mat == 8 || mH > 0.56) ? 1 : 0, isOutMod);
-              }
-              if (uZoom >= 250.0) {
-                float mLit = (mH - mNW) * 26.0;
-                mCol += vec3(mLit, mLit * 0.90, mLit * 0.78);
+                bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
+                mCol = styleRoofColor(st, mat == 8 ? 1 : 0, isOutMod);
+                float hNW = (hx > 0 && hy > 0) ? texelFetch(uMetroHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
+                float hSE = (hx < md.x - 1 && hy < md.y - 1) ? texelFetch(uMetroHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
+                float gr = (hash2(hx, hy, 29) - 0.5) * 10.0;
+                float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
+                mCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
+                if (hNW > hVal + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
               }
             }
-            float hNW = (hx > 0 && hy > 0) ? texelFetch(uMetroHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
-            float hSE = (hx < md.x - 1 && hy < md.y - 1) ? texelFetch(uMetroHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
-            float gr = (hash2(hx, hy, 29) - 0.5) * 10.0;
-            float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
-            mCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-            if (hNW > hVal + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
             col = mix(col, mCol, edgeFade * metroVis);
           }
         }
@@ -601,9 +566,9 @@
         "uRes", "uPixStep", "uZoom", "uCurYear", "uGridDims", "uGridBounds",
         "uIsGlobe", "uGlobeCenter", "uGlobeRad", "uGlobeAngles",
         "uTerrainTex", "uTactileTex", "uCoastHiTex", "uHasCoastHi",
-        "uHydeTex", "uHasHyde", "uCityGravTex", "uProjMeshTex",
-        "uRegionTex", "uHasRegion", "uRegionBounds", "uRegionDims", "uRegionStyle",
-        "uLiveOsmTex", "uLiveCount", "uLiveBounds", "uLiveLonLat",
+        "uHydeTex", "uHasHyde", "uProjMeshTex",
+        "uUrbanEpochTex", "uHasUrbanEpoch",
+        "uFabricAtlas", "uHasFabricAtlas",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams"
       ];
@@ -614,31 +579,26 @@
       this.texTactile = this._mkTex(gl.NEAREST);
       this.texCoastHi = this._mkTex(gl.NEAREST);
       this.texHyde = this._mkTex(gl.LINEAR);
-      this.texCityGrav = this._mkTex(gl.LINEAR);
-      this.texRegion = this._mkTex(gl.NEAREST);
+      this.texUrbanEpoch = this._mkTex(gl.LINEAR);
       this.texMetroHf = this._mkTex(gl.NEAREST);
       this.texCoreHf = this._mkTex(gl.NEAREST);
       this.texProjMesh = this._mkTex(gl.NEAREST);
 
-      // Live OSM 256x256x8 RG8 Texture2DArray
-      this.texLiveArr = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texLiveArr);
+      // 256x256x6 RGBA8 Calibrated Urban Fabric Atlas Texture2DArray
+      this.texFabricArr = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG8, 256, 256, MAX_LIVE_TILES);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 256, 256, 6);
 
-      // Initialize dummy 1x1 textures so samplers are always complete
-      const z1 = new Uint8Array(4);
-      const u1 = new Uint8Array(1);
+      const z1 = new Uint8Array(4), u1 = new Uint8Array(1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, u1);
-      gl.bindTexture(gl.TEXTURE_2D, this.texRegion);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, u1);
       gl.bindTexture(gl.TEXTURE_2D, this.texHyde);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
-      gl.bindTexture(gl.TEXTURE_2D, this.texCityGrav);
+      gl.bindTexture(gl.TEXTURE_2D, this.texUrbanEpoch);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
       gl.bindTexture(gl.TEXTURE_2D, this.texMetroHf);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
@@ -646,14 +606,11 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
 
       this.meshData = new Float32Array((MESH_N + 1) * (MESH_N + 1) * 2);
-      this.liveBoundsArr = new Float32Array(MAX_LIVE_TILES * 4);
-      this.liveLonLatArr = new Float32Array(MAX_LIVE_TILES * 2);
-      this.liveSlotVer = new Int32Array(MAX_LIVE_TILES);
       this.uploadedBase = false;
       this.uploadedCoastHi = false;
+      this.uploadedUrbanEpoch = false;
+      this.uploadedFabricAtlas = false;
       this.uploadedHydeKey = "";
-      this.uploadedGravKey = "";
-      this.uploadedRegionId = "";
       this.uploadedMetroKey = "";
       this.uploadedCoreKey = "";
       this.ready = true;
@@ -696,7 +653,7 @@
       return p;
     }
 
-    render(app, ctx, W, H, curYear, activeRegions, activeLiveTiles, activeMetroHf, activeCoreHf, urbBoost) {
+    render(app, ctx, W, H, curYear, activeMetroHf, activeCoreHf) {
       if (!this.ready) return false;
       const gl = this.gl;
       if (this.canvas.width !== W || this.canvas.height !== H) {
@@ -707,7 +664,6 @@
       const cols = app.cols, rows = app.rows;
       const gGrid = app.world.grid;
 
-      // 1. One-time base terrain + tactileEarth upload
       if (!this.uploadedBase && app.terrain && app.tactileEarth) {
         gl.bindTexture(gl.TEXTURE_2D, this.texTerrain);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, app.terrain);
@@ -717,14 +673,27 @@
       }
       if (!this.uploadedBase) return false;
 
-      // 2. One-time 10m Natural Earth coastline upload (packed 900x2700 R8UI = 2.4 MB)
       if (!this.uploadedCoastHi && app.coastHiRes && app.coastHiRes.length === (cols * 4 * rows * 4) / 8) {
         gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, (cols * 4) >> 3, rows * 4, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, app.coastHiRes);
         this.uploadedCoastHi = true;
       }
 
-      // 3. Interpolated HYDE clearance slice (updated only when curYear changes!)
+      // Layer 1: Upload ONE global 3600x1350 urban_epoch.bin ONCE!
+      if (!this.uploadedUrbanEpoch && app.urbanEpoch && app.urbanEpoch.length === cols * 2 * rows * 2) {
+        gl.bindTexture(gl.TEXTURE_2D, this.texUrbanEpoch);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cols * 2, rows * 2, 0, gl.RED, gl.UNSIGNED_BYTE, app.urbanEpoch);
+        this.uploadedUrbanEpoch = true;
+      }
+
+      // Layer 2: Upload 6-style 256x256x6 calibrated heightfield fabric atlas ONCE!
+      if (!this.uploadedFabricAtlas && app.urbanFabricAtlas && app.urbanFabricAtlas.length === 6 * 256 * 256 * 4) {
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 256, 256, 6, gl.RGBA, gl.UNSIGNED_BYTE, app.urbanFabricAtlas);
+        this.uploadedFabricAtlas = true;
+      }
+
+      // HYDE clearance slice (updated only when curYear changes)
       const hasHyde = !!(app.hydeClear && app.hydeMeta && app.hydeMeta.years);
       if (hasHyde) {
         const hydeKey = `${curYear}`;
@@ -748,72 +717,6 @@
         }
       }
 
-      // 4. Historical city population gravity texture — splatted strictly at each dated city's true historical radius
-      //    (NOT across 120km Voronoi cells, so 100 CE never lights up modern 2026 suburbs 40km outside Rome!)
-      const gravKey = `${curYear}`;
-      if (this.uploadedGravKey !== gravKey && app.world && app.world.nodes) {
-        this.uploadedGravKey = gravKey;
-        const nG = cols * rows;
-        if (!this._gravBuf || this._gravBuf.length !== nG) this._gravBuf = new Uint8Array(nG);
-        const dst = this._gravBuf;
-        dst.fill(0);
-        const nodes = app.world.nodes;
-        for (let ni = 0; ni < nodes.length; ni++) {
-          const nd = nodes[ni];
-          if (app.isSynth && app.isSynth[nd.id]) continue;
-          if (nd.fy != null && curYear < nd.fy) continue;
-          if (nd.ty != null && curYear > nd.ty) continue;
-          const popK = app.getCityUrbanK(nd.id, curYear);
-          if (popK < 4) continue;
-          // True historical urban footprint radius in 22km grid cells (e.g. 950k Rome -> ~0.75 cell = 16km, 45k Londinium -> ~0.26 cell = 5.5km)
-          const rad = Math.max(0.18, Math.min(0.85, Math.pow(popK, 0.30) * 0.095));
-          const rI = Math.ceil(rad + 1.0);
-          const cx = nd.gx, cy = nd.gy;
-          const y0 = Math.max(0, Math.floor(cy - rI)), y1 = Math.min(rows - 1, Math.ceil(cy + rI));
-          const x0 = Math.max(0, Math.floor(cx - rI)), x1 = Math.min(cols - 1, Math.ceil(cx + rI));
-          for (let yy = y0; yy <= y1; yy++) {
-            const dy = yy - cy;
-            const rowOff = yy * cols;
-            for (let xx = x0; xx <= x1; xx++) {
-              const d = Math.hypot(xx - cx, dy);
-              if (d >= rad + 0.5) continue;
-              const val = Math.round(Math.max(0, Math.min(1, 1.0 - d / (rad + 0.5))) * 255);
-              if (val > dst[rowOff + xx]) dst[rowOff + xx] = val;
-            }
-          }
-        }
-        gl.bindTexture(gl.TEXTURE_2D, this.texCityGrav);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cols, rows, 0, gl.RED, gl.UNSIGNED_BYTE, dst);
-      }
-
-      // 5. Tier 1 Active Region OSM mask (uploaded lazily only when region changes)
-      const reg = activeRegions.length ? activeRegions[0] : null;
-      if (reg && this.uploadedRegionId !== reg.id) {
-        this.uploadedRegionId = reg.id;
-        gl.bindTexture(gl.TEXTURE_2D, this.texRegion);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, reg.w, reg.h, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, reg.buf);
-      }
-
-      // 6. Tier 2 Contiguous Live z=12 OSM Heightfield Tiles (uploaded lazily per slot)
-      const liveCnt = Math.min(MAX_LIVE_TILES, activeLiveTiles.length);
-      if (liveCnt > 0) {
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texLiveArr);
-        for (let i = 0; i < liveCnt; i++) {
-          const lt = activeLiveTiles[i];
-          this.liveBoundsArr[i * 4] = lt.gx0;
-          this.liveBoundsArr[i * 4 + 1] = lt.gy0;
-          this.liveBoundsArr[i * 4 + 2] = lt.invGx;
-          this.liveBoundsArr[i * 4 + 3] = lt.invGy;
-          this.liveLonLatArr[i * 2] = lt.lonMid;
-          this.liveLonLatArr[i * 2 + 1] = lt.latMid;
-          if (this.liveSlotVer[i] !== lt.version) {
-            this.liveSlotVer[i] = lt.version;
-            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, 256, 256, 1, gl.RG, gl.UNSIGNED_BYTE, lt.rg);
-          }
-        }
-      }
-
-      // 7. Flagship z=11 45km Metro + z=14 Historic Core Heightfields (uploaded lazily only when key changes)
       if (activeMetroHf && this.uploadedMetroKey !== activeMetroHf.key) {
         this.uploadedMetroKey = activeMetroHf.key;
         gl.bindTexture(gl.TEXTURE_2D, this.texMetroHf);
@@ -825,7 +728,6 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, activeCoreHf.w, activeCoreHf.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, activeCoreHf.buf);
       }
 
-      // 8. Per-frame 33x33 projection mesh upload (skipped on 3D Globe which computes exact sphere inverse on GPU!)
       const isGlobe = app.projection === "globe";
       if (!isGlobe) {
         const md = this.meshData;
@@ -843,7 +745,6 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, MESH_N + 1, MESH_N + 1, 0, gl.RG, gl.FLOAT, md);
       }
 
-      // Draw full-screen quantized fractal pixel-art quad!
       gl.viewport(0, 0, W, H);
       gl.useProgram(this.prog);
       gl.bindVertexArray(this.vao);
@@ -870,30 +771,20 @@
       bind2D(1, this.texTactile, u.uTactileTex);
       bind2D(2, this.texCoastHi, u.uCoastHiTex);
       bind2D(3, this.texHyde, u.uHydeTex);
-      bind2D(4, this.texCityGrav, u.uCityGravTex);
-      bind2D(5, this.texRegion, u.uRegionTex);
+      bind2D(4, this.texUrbanEpoch, u.uUrbanEpochTex);
+      bind2D(6, this.texMetroHf, u.uMetroHfTex);
       bind2D(7, this.texCoreHf, u.uCoreHfTex);
       bind2D(8, this.texProjMesh, u.uProjMeshTex);
-      bind2D(9, this.texMetroHf, u.uMetroHfTex);
 
-      gl.activeTexture(gl.TEXTURE6);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texLiveArr);
-      gl.uniform1i(u.uLiveOsmTex, 6);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
+      gl.uniform1i(u.uFabricAtlas, 5);
 
       gl.uniform1i(u.uHasCoastHi, this.uploadedCoastHi ? 1 : 0);
       gl.uniform1i(u.uHasHyde, hasHyde ? 1 : 0);
-      gl.uniform1i(u.uHasRegion, reg ? 1 : 0);
-      if (reg) {
-        const rm = reg.meta;
-        gl.uniform4f(u.uRegionBounds, rm.gx0, rm.gy0, 1.0 / (rm.gx1 - rm.gx0), 1.0 / (rm.gy1 - rm.gy0));
-        gl.uniform2f(u.uRegionDims, reg.w, reg.h);
-        gl.uniform1i(u.uRegionStyle, STYLE_MAP[reg.style] ?? 1);
-      }
-      gl.uniform1i(u.uLiveCount, liveCnt);
-      if (liveCnt > 0) {
-        gl.uniform4fv(u.uLiveBounds, this.liveBoundsArr);
-        gl.uniform2fv(u.uLiveLonLat, this.liveLonLatArr);
-      }
+      gl.uniform1i(u.uHasUrbanEpoch, this.uploadedUrbanEpoch ? 1 : 0);
+      gl.uniform1i(u.uHasFabricAtlas, this.uploadedFabricAtlas ? 1 : 0);
+
       gl.uniform1i(u.uHasMetroHf, activeMetroHf ? 1 : 0);
       if (activeMetroHf) {
         const mm = activeMetroHf.meta;

@@ -237,6 +237,8 @@ class AtlasApp {
       : null;
     this.glTerrain = (typeof window !== "undefined" && window.GLTerrainRenderer) ? new window.GLTerrainRenderer() : null;
     this.coastHiRes = null;
+    this.urbanEpoch = null;
+    this.urbanFabricAtlas = null;
     this.pfLoading = false;
     this._satTerrainKey = null;
     this.urbanHinterland = null;
@@ -281,11 +283,31 @@ class AtlasApp {
       if (mhi) this.metroHfIndex = mhi;
       if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
       if (rhi) this.regionHfIndex = rhi;
-      this.fetchRetry("data/coast_hires.bin?v=1", 2)
+      this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
           if (ab) {
             this.coastHiRes = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
+      this.fetchRetry("data/urban_epoch.bin?v=1", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.urbanEpoch = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
+      this.fetchRetry("data/urban_fabric_atlas.bin?v=1", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.urbanFabricAtlas = new Uint8Array(ab);
             this._satTerrainKey = null;
             this.staticFrameKey = null;
             this.render();
@@ -4032,9 +4054,10 @@ class AtlasApp {
         }
       }
 
-      // Prepare 12 Regional Real-OSM Urban + Road + Harbour Rasters (lazy-loaded on demand at zNow >= 6x, ZERO startup cost!)
+      // In WebGL2 unified 2-layer mode, skip redundant region_hf / liveOsm / city_mini_hf CPU prep!
+      const useGlFast = !!(this.glTerrain && this.glTerrain.ready);
       const activeRegions = [];
-      if (zNow >= 6.0 && this.regionHfIndex && this.regionHfIndex.regions) {
+      if (!useGlFast && zNow >= 6.0 && this.regionHfIndex && this.regionHfIndex.regions) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
@@ -4061,7 +4084,7 @@ class AtlasApp {
       // Pre-fetch & pre-index visible live z=12 OpenFreeMap street-layout tiles ONCE per frame (ZERO trig/Map/String inside pixel loop, ZERO fetching while moving!)
       let activeLiveTiles = [];
       const liveVis = zNow <= 160 ? 0.0 : Math.min(1.0, (zNow - 160) / 80.0);
-      if (zNow >= 160 && !isGlobe && this.liveOsm) {
+      if (!useGlFast && zNow >= 160 && !isGlobe && this.liveOsm) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const lon0L = gGrid.lon0 + Math.min(vgx0, vgx1) * degPerColG;
@@ -4074,7 +4097,7 @@ class AtlasApp {
       // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
       const miniVis = zNow <= 10.0 ? 0.0 : Math.min(1.0, (zNow - 10.0) / 10.0);
-      if (zNow >= 10.0 && this._miniHfList && this._miniHfList.length) {
+      if (!useGlFast && zNow >= 10.0 && this._miniHfList && this._miniHfList.length) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.6, maxGx = Math.max(vgx0, vgx1) + 0.6;
@@ -4142,16 +4165,11 @@ class AtlasApp {
         }
       }
 
-      // Fast WebGL2 GPU Fractal + 10m Coast + Contiguous 2-Tier OSM Heightfield Path (< 2ms/frame = locked 60-120fps!)
+      // Fast Unified 2-Layer WebGL2 GPU Path (urban_epoch.bin + 6-style heightfield fabric atlas -> ZERO region switching, ZERO live tile lag!)
       if (this.glTerrain && this.glTerrain.ready) {
-        // When panning/zooming stops at z >= 160x, trigger one post-move pass so Web Worker streams in live z=12 OSM tiles!
-        if (isMoving && zNow >= 160 && !isGlobe && this.liveOsm) {
-          clearTimeout(this._liveTileIdleTmr);
-          this._liveTileIdleTmr = setTimeout(() => { this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }, 165);
-        }
         const metroForGl = activeMetros.length ? activeMetros[0] : null;
         const coreForGl = activeHfs.length ? activeHfs[0] : null;
-        if (this.glTerrain.render(this, ctx, W, H, curYear, activeRegions, activeLiveTiles, metroForGl, coreForGl, urbBoost)) {
+        if (this.glTerrain.render(this, ctx, W, H, curYear, metroForGl, coreForGl)) {
           return;
         }
       }
