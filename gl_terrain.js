@@ -358,11 +358,10 @@
           : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
 
         if (uHasFabricAtlas == 1 && uZoom >= 80.0) {
-          // Sample seamlessly tileable OSM-calibrated 256x256 heightfield swatch (gently terrain-warped -> zero repetition!)
+          // Sample seamlessly mirror-tiled real-OSM 256x256 heightfield swatch at the EXACT 1:1 texel scale of city_hf (~1140 texels/grid-unit -> 4.45)!
           float fabVis = clamp((uZoom - 80.0) / 70.0, 0.0, 1.0);
           int fabSlot = (uCurYear >= 1935.0 && density < 0.48) ? 5 : regSt;
-          // 1 swatch = ~0.075 grid units (~1.6km) -> crisp real-scale streets & palazzo/townhouse blocks!
-          vec2 fuv = vec2(gx, gy) * 13.5 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.22;
+          vec2 fuv = vec2(gx, gy) * 4.45;
           ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
           vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
           int fMat = int(fp.r + 0.5);
@@ -370,22 +369,22 @@
           float blkDens = fp.b / 255.0;
           float blkVar = fp.a / 255.0;
 
-          // Radial density thinning: outer suburban lots organically revert to gardens/trees/countryside!
-          bool built = (fMat == 3 || fMat == 4) ? (density > 0.14) : (blkDens >= (1.0 - density) * 0.88);
+          // Contiguous stone/grey street underlay in urban cores, organically thinning to gardens/countryside at outer suburban fringe
+          bool built = (density > 0.52) ? true : ((fMat == 3 || fMat == 4 || fMat == 2) ? (density > 0.20) : (blkDens >= (1.0 - density) * 0.92));
           if (built) {
             vec3 fCol;
             if (fMat == 2) {
-              fCol = vec3(208.0, 194.0, 160.0);
-            } else if (fMat == 3 || fMat == 4) {
-              fCol = uCurYear >= 1910.0 ? vec3(198.0, 192.0, 180.0) : vec3(216.0, 204.0, 172.0);
-            } else if (fMat == 6) {
-              bool isTr = hash2(tc.x, tc.y, 719) > 0.60;
+              fCol = vec3(212.0, 198.0, 164.0);
+            } else if (fMat == 3 || fMat == 4 || fMat == 5) {
+              fCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(220.0, 208.0, 174.0);
+            } else if (fMat == 6 || fMat == 0) {
+              bool isTr = hash2(tc.x, tc.y, 719) > 0.64;
               fCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
             } else {
-              bool isModR = (fabSlot == 5) || (uCurYear >= 1940.0 && density < 0.60 && blkVar > 0.55);
+              bool isModR = (fabSlot == 5) || (uCurYear >= 1940.0 && density < 0.55 && blkVar > 0.55);
               fCol = styleRoofColor(regSt, fMat == 8 ? 1 : 0, isModR);
             }
-            // EXACT SAME NW-lit heightfield slope + SE cast shadow shader as city_hf!
+            // EXACT SAME NW-lit heightfield slope + 2-step SE cast shadow shader as city_hf!
             ivec2 tcNW = (tc + 255) & 255;
             ivec2 tcSE = (tc + 1) & 255;
             ivec2 tcNW2 = (tc + 254) & 255;
@@ -393,11 +392,10 @@
             float hSE = texelFetch(uFabricAtlas, ivec3(tcSE, fabSlot), 0).g * 10.2;
             float hNW2 = texelFetch(uFabricAtlas, ivec3(tcNW2, fabSlot), 0).g * 10.2;
             float gr = (hash2(tc.x, tc.y, 19) - 0.5) * 12.0;
-            float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
+            float lit = clamp((hVal - hNW) * 15.0 - (hSE - hVal) * 9.0, -32.0, 32.0);
             fCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
             if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) fCol *= vec3(0.66, 0.66, 0.68);
-            float fMix = clamp(density * 1.35, 0.0, 0.94) * fabVis;
-            // Blend smoothly from regional satellite conurbation (z < 150) into heightfield fabric (z >= 150)
+            float fMix = clamp(density * 1.55, 0.0, 1.0) * fabVis;
             if (fabVis < 0.99) {
               vec3 satCol = styleRoofColor(regSt, 0, uCurYear >= 1940.0 && density < 0.55);
               float sLit = (hash2(int(floor(gx * 72.0)), int(floor(gy * 72.0)), 521) - 0.5) * 20.0;
@@ -466,23 +464,25 @@
               bool isTr = hash2(int(floor(gx * tF)), int(floor(gy * tF)), 719) > 0.62;
               mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
             } else {
-              // Use the exact same OSM-calibrated heightfield fabric inside metro_hf urban blocks at high zoom!
+              // Use the exact same 1:1 real-OSM heightfield fabric inside metro_hf urban blocks at high zoom!
               if (uHasFabricAtlas == 1 && uZoom >= 140.0) {
                 int fabSlot = (uCurYear >= 1935.0 && ep < 135.0) ? 5 : st;
-                vec2 fuv = vec2(gx, gy) * 13.5 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.20;
+                vec2 fuv = vec2(gx, gy) * 4.45;
                 ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
                 vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
                 int fMat = int(fp.r + 0.5);
                 float fh = fp.g / 25.0;
-                if (fMat == 2) mCol = vec3(208.0, 194.0, 160.0);
-                else if (fMat == 3 || fMat == 4) mCol = uCurYear >= 1910.0 ? vec3(198.0, 192.0, 180.0) : vec3(216.0, 204.0, 172.0);
-                else if (fMat == 6) { bool isTr = hash2(tc.x, tc.y, 719) > 0.60; mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0); }
+                if (fMat == 2) mCol = vec3(212.0, 198.0, 164.0);
+                else if (fMat == 3 || fMat == 4 || fMat == 5) mCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(220.0, 208.0, 174.0);
+                else if (fMat == 6 || fMat == 0) { bool isTr = hash2(tc.x, tc.y, 719) > 0.64; mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0); }
                 else mCol = styleRoofColor(st, fMat == 8 ? 1 : 0, fabSlot == 5);
                 float fhNW = texelFetch(uFabricAtlas, ivec3((tc + 255) & 255, fabSlot), 0).g * 10.2;
                 float fhSE = texelFetch(uFabricAtlas, ivec3((tc + 1) & 255, fabSlot), 0).g * 10.2;
-                float fLit = clamp((fh - fhNW) * 14.0 - (fhSE - fh) * 8.0, -28.0, 28.0);
-                mCol += vec3(fLit, fLit * 0.92, fLit * 0.80);
-                if (fhNW > fh + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
+                float fhNW2 = texelFetch(uFabricAtlas, ivec3((tc + 254) & 255, fabSlot), 0).g * 10.2;
+                float gr = (hash2(tc.x, tc.y, 19) - 0.5) * 12.0;
+                float fLit = clamp((fh - fhNW) * 15.0 - (fhSE - fh) * 9.0, -32.0, 32.0);
+                mCol += vec3(gr + fLit, gr + fLit * 0.92, gr * 0.8 + fLit * 0.80);
+                if (fhNW > fh + 0.9 || fhNW2 > fh + 2.3) mCol *= vec3(0.66, 0.66, 0.68);
               } else {
                 bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
                 mCol = styleRoofColor(st, mat == 8 ? 1 : 0, isOutMod);
