@@ -3528,12 +3528,12 @@ class AtlasApp {
             // Era threshold driven by real historical popK (e.g. Rome 100 CE 950k -> 148; 630 CE 35k -> 216; 2020 CE 2.85M -> 38!)
             const eraCut = curYear >= 1940 ? 38
               : Math.max(48, Math.min(234, Math.round(252 - Math.pow(Math.max(5, popK), 0.36) * 8.9)));
-            const roadCut = curYear >= 1945 ? 105 : (curYear >= 1800 ? 155 : 198);
+            const roadCut = curYear >= 1945 ? 115 : (curYear >= 1800 ? 130 : 148);
             const isMedC = meta.lat < 45.5;
             activeRasters.push({ meta, buf, sz: meta.sz || 256, eraCut, roadCut, isMedC, popK });
           } else if (!this.cityRasterLoading.has(ckey)) {
             this.cityRasterLoading.add(ckey);
-            this.fetchRetry(`data/city_rasters/${ckey}.bin?v=1`, 2).then((res) => res && res.ok ? res.arrayBuffer() : null).then((ab) => {
+            this.fetchRetry(`data/city_rasters/${ckey}.bin?v=2`, 2).then((res) => res && res.ok ? res.arrayBuffer() : null).then((ab) => {
               if (ab) {
                 this.cityRasterData.set(ckey, new Uint8Array(ab));
                 this.staticFrameKey = null;
@@ -3760,19 +3760,25 @@ class AtlasApp {
                 // 2. Era-evolving fractal pixel-art urban insulae, pitched roofs, courtyards & road-hugging outbuildings!
                 const epFactor = Math.max(0, Math.min(1, (epoch - (ar.eraCut - 18)) / 36.0));
                 const dens = Math.min(1.0, ((built - 42) / 170.0) * epFactor);
-                // Organic urban block grid warped slightly by terrain fBm
-                const bFreq = zNow >= 300 ? 195.0 : 125.0;
+                // Organic urban block grid warped slightly by terrain fBm — refines into courtyard insulae at street zoom!
+                const bFreq = zNow >= 2500 ? 440.0 : (zNow >= 800 ? 280.0 : (zNow >= 260 ? 185.0 : 120.0));
                 const bx = gx * bFreq + (fbm3 - 0.5) * 1.1;
                 const by = gy * bFreq + (fbm4 - 0.5) * 1.1;
                 const bcx = Math.floor(bx), bcy = Math.floor(by);
                 const blx = bx - bcx, bly = by - bcy;
                 const lotH = hash2(bcx, bcy, 919);
-                const isLane = blx < 0.16 || bly < 0.16;
+                const isLane = blx < 0.17 || bly < 0.17;
+                const isCourtyard = zNow >= 1400 && blx > 0.36 && blx < 0.66 && bly > 0.36 && bly < 0.66 && lotH > 0.30;
                 if (lotH < dens * 0.92 + 0.08) {
                   let ur, ug, ub;
                   if (isLane) {
                     // Narrow historic cobblestone / dirt lane between blocks
-                    ur = 158; ug = 148; ub = 124;
+                    ur = 152; ug = 142; ub = 118;
+                  } else if (isCourtyard) {
+                    // Sunlit Roman/Med interior courtyard garden or travertine atrium!
+                    ur = (lotH > 0.62) ? 104 : 184;
+                    ug = (lotH > 0.62) ? 124 : 172;
+                    ub = (lotH > 0.62) ? 74  : 146;
                   } else {
                     // Crisp NW-lit pitched pixel-art roof or travertine courtyard
                     const sunSide = (blx + bly) < 1.05 ? 14 : -14;
@@ -4858,7 +4864,12 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. Clean Satellite Town & Historic Landmark Labels for Metro Basins (zoom >= 48x!)
+    // 6f. True-Coordinate Era-Evolving Great Historical Monuments in Top-Down Pixel Art (zoom >= 320x!)
+    if (this.zoom >= 320 && this.mode !== "plague") {
+      this.drawGreatMonuments(ctx, W, H);
+    }
+
+    // 6g. Clean Satellite Town & Historic Landmark Labels for Metro Basins (zoom >= 48x!)
     //     (Roads, rivers, urban cores, outbuildings & conurbations are now rendered directly inside the fractal terrain shader!)
     if (this.zoom >= 48 && this.cityRasterIndex && this.mode !== "plague") {
       this.drawMetroLabelsOnly(ctx, W, H);
@@ -5189,6 +5200,212 @@ class AtlasApp {
           const br = (b === 0 ? 0 : (0.55 + (b % 3) * 0.45)) * bSz * 1.3;
           ctx.fillRect(sxH + Math.cos(ba) * br - bSz * 0.5, syH + Math.sin(ba) * br - bSz * 0.5, bSz, bSz);
         }
+      }
+    }
+    ctx.restore();
+  }
+
+  // True-coordinate top-down NW-lit pixel-art architectural monuments (Colosseum, Circus Maximus, Pantheon,
+  // Roman Forum, Baths of Caracalla, St. Peter's, Castel Sant'Angelo, Hagia Sophia, Parthenon, Great Pyramids...)
+  drawGreatMonuments(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
+    const llToScr = (lat, lon) => this.gridToScreen((lon - g.lon0) / degPerCol, (lat - g.lat0) / degPerRow);
+    // Measure exact pixels per 100 meters at Rome's latitude so every monument scales at 100% TRUE geographic size!
+    const monuments = [
+      // ROME
+      { name: "Colosseum", kind: "colosseum", lat: 41.8902, lon: 12.4922, fy: 80, rM: 95, rot: -0.22 },
+      { name: "Circus Maximus", kind: "circus", lat: 41.8859, lon: 12.4854, fy: -300, rM: 285, rot: 0.62 },
+      { name: "Pantheon", kind: "pantheon", lat: 41.8986, lon: 12.4769, fy: 125, rM: 42, rot: 0.0 },
+      { name: "Roman Forum", kind: "forum", lat: 41.8925, lon: 12.4853, fy: -500, rM: 125, rot: -0.45 },
+      { name: "Baths of Caracalla", kind: "baths", lat: 41.8790, lon: 12.4924, fy: 216, rM: 155, rot: -0.58 },
+      { name: "Castel Sant'Angelo", kind: "castel", lat: 41.9031, lon: 12.4663, fy: 139, rM: 58, rot: 0.15 },
+      { name: "St. Peter's Basilica", kind: "stpeters", lat: 41.9022, lon: 12.4539, fy: 330, rM: 135, rot: 0.05 },
+      // CONSTANTINOPLE
+      { name: "Hagia Sophia", kind: "hagiasophia", lat: 41.0086, lon: 28.9802, fy: 537, rM: 68, rot: 0.55 },
+      { name: "Hippodrome", kind: "circus", lat: 41.0063, lon: 28.9756, fy: 203, rM: 215, rot: 0.52 },
+      // ATHENS
+      { name: "Parthenon", kind: "temple", lat: 37.9715, lon: 23.7257, fy: -438, rM: 52, rot: -0.20 },
+      // CAIRO / GIZA
+      { name: "Great Pyramid of Khufu", kind: "pyramid", lat: 29.9792, lon: 31.1342, fy: -2560, rM: 115, rot: 0.0 },
+      { name: "Pyramid of Khafre", kind: "pyramid", lat: 29.9760, lon: 31.1308, fy: -2530, rM: 108, rot: 0.0 },
+      { name: "Pyramid of Menkaure", kind: "pyramid", lat: 29.9725, lon: 31.1283, fy: -2510, rM: 54, rot: 0.0 },
+      // LONDON & PARIS
+      { name: "Tower of London", kind: "castle", lat: 51.5081, lon: -0.0759, fy: 1078, rM: 75, rot: 0.08 },
+      { name: "Notre-Dame de Paris", kind: "cathedral", lat: 48.8530, lon: 2.3499, fy: 1163, rM: 65, rot: -0.42 },
+    ];
+
+    ctx.save();
+    ctx.font = "700 10px Inter, system-ui, sans-serif";
+    for (const m of monuments) {
+      if (yr < m.fy) continue;
+      const [sx, sy] = llToScr(m.lat, m.lon);
+      if (!Number.isFinite(sx) || sx < -260 || sx > W + 260 || sy < -260 || sy > H + 260) continue;
+      const [sxE, syE] = llToScr(m.lat, m.lon + (m.rM / (111320 * Math.cos(m.lat * Math.PI / 180))));
+      const rPx = Math.max(4, Math.hypot(sxE - sx, syE - sy));
+      if (rPx < 4.5) continue;
+
+      ctx.save();
+      ctx.translate(Math.round(sx), Math.round(sy));
+      ctx.rotate(m.rot || 0);
+
+      if (m.kind === "colosseum") {
+        const ruined = yr >= 550;
+        // Ground shadow
+        ctx.fillStyle = "rgba(18, 14, 10, 0.36)";
+        ctx.beginPath(); ctx.ellipse(rPx * 0.14, rPx * 0.14, rPx * 1.04, rPx * 0.84, 0, 0, Math.PI * 2); ctx.fill();
+        // Outer travertine stone arcade ring
+        ctx.fillStyle = "#dfd3b6";
+        ctx.beginPath(); ctx.ellipse(0, 0, rPx, rPx * 0.80, 0, 0, Math.PI * 2); ctx.fill();
+        // Shaded SE outer facade & radial seating bays
+        ctx.strokeStyle = "#8a7b5e"; ctx.lineWidth = Math.max(1.2, rPx * 0.08);
+        ctx.beginPath(); ctx.ellipse(0, 0, rPx * 0.94, rPx * 0.74, 0, ruined ? 0.3 : 0, ruined ? Math.PI * 1.45 : Math.PI * 2); ctx.stroke();
+        // Tiered cavea seating
+        ctx.fillStyle = "#c4b494";
+        ctx.beginPath(); ctx.ellipse(0, 0, rPx * 0.82, rPx * 0.64, 0, 0, Math.PI * 2); ctx.fill();
+        // Radial vault spokes
+        ctx.strokeStyle = "rgba(74, 62, 46, 0.45)"; ctx.lineWidth = Math.max(0.8, rPx * 0.03);
+        for (let a = 0; a < 16; a++) {
+          const ang = (a / 16) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * rPx * 0.46, Math.sin(ang) * rPx * 0.34);
+          ctx.lineTo(Math.cos(ang) * rPx * 0.96, Math.sin(ang) * rPx * 0.76);
+          ctx.stroke();
+        }
+        // Central sunlit arena sand oval (or hypogeum ruins in medieval+)
+        ctx.fillStyle = ruined ? "#8c8369" : "#e8d29c";
+        ctx.beginPath(); ctx.ellipse(0, 0, rPx * 0.48, rPx * 0.35, 0, 0, Math.PI * 2); ctx.fill();
+      } else if (m.kind === "circus") {
+        const ruined = yr >= 560;
+        const w = rPx * 1.85, h = rPx * 0.46;
+        ctx.fillStyle = "rgba(16, 14, 10, 0.30)";
+        ctx.fillRect(-w * 0.48 + 3, -h * 0.5 + 3, w * 0.96, h);
+        // Stone seating stadium or green meadow depression
+        ctx.fillStyle = ruined ? "#7d8c56" : "#d8ccb0";
+        ctx.beginPath(); ctx.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.48); ctx.fill();
+        // Racetrack oval
+        ctx.fillStyle = ruined ? "#8d9c64" : "#e5cf99";
+        ctx.beginPath(); ctx.roundRect(-w * 0.42, -h * 0.34, w * 0.84, h * 0.68, h * 0.34); ctx.fill();
+        // Central spina barrier + obelisk
+        if (!ruined) {
+          ctx.fillStyle = "#b8a888";
+          ctx.fillRect(-w * 0.28, -h * 0.07, w * 0.56, h * 0.14);
+          ctx.fillStyle = "#f5efe0";
+          ctx.fillRect(-2, -2, 4, 4);
+        }
+      } else if (m.kind === "pantheon") {
+        // SE Shadow
+        ctx.fillStyle = "rgba(18, 14, 10, 0.38)";
+        ctx.beginPath(); ctx.arc(rPx * 0.18, rPx * 0.18, rPx, 0, Math.PI * 2); ctx.fill();
+        // North columned portico
+        ctx.fillStyle = "#c96e48";
+        ctx.fillRect(-rPx * 0.75, -rPx * 1.55, rPx * 1.5, rPx * 0.68);
+        ctx.fillStyle = "#e8dfc8";
+        ctx.fillRect(-rPx * 0.75, -rPx * 1.55, rPx * 1.5, rPx * 0.16);
+        // Circular marble rotunda + lead-grey dome + central oculus
+        ctx.fillStyle = "#d9ceb2";
+        ctx.beginPath(); ctx.arc(0, 0, rPx, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#a89f8e";
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.78, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#26221e";
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.20, 0, Math.PI * 2); ctx.fill();
+      } else if (m.kind === "forum") {
+        const ruined = yr >= 550;
+        const w = rPx * 1.6, h = rPx * 0.82;
+        ctx.fillStyle = ruined ? "rgba(148, 142, 114, 0.65)" : "#e3d8bc";
+        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+        // Colonnaded Basilica Julia & Temple of Saturn roofs
+        ctx.fillStyle = ruined ? "#b8ad92" : "#c76842";
+        ctx.fillRect(-w * 0.44, -h * 0.44, w * 0.56, h * 0.24);
+        ctx.fillRect(-w * 0.36, h * 0.18, w * 0.62, h * 0.26);
+        ctx.fillStyle = "#f2ead6";
+        ctx.fillRect(w * 0.22, -h * 0.38, w * 0.22, h * 0.36);
+      } else if (m.kind === "baths") {
+        const ruined = yr >= 540;
+        const w = rPx * 1.4, h = rPx * 1.1;
+        ctx.fillStyle = ruined ? "#8d8a6c" : "#d8ccb0";
+        ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+        ctx.fillStyle = ruined ? "#a89b7e" : "#c46844";
+        ctx.fillRect(-w * 0.34, -h * 0.32, w * 0.68, h * 0.64);
+        if (!ruined) {
+          ctx.fillStyle = "#4898b8";
+          ctx.fillRect(-w * 0.16, -h * 0.24, w * 0.32, h * 0.18);
+        }
+      } else if (m.kind === "castel") {
+        // Hadrian's circular drum + (after 1500) pentagonal papal star bastion!
+        if (yr >= 1500) {
+          ctx.fillStyle = "#a89a82";
+          ctx.beginPath();
+          for (let i = 0; i < 5; i++) {
+            const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+            ctx.lineTo(Math.cos(a) * rPx * 1.25, Math.sin(a) * rPx * 1.25);
+          }
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.fillStyle = "#d9ccb0";
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.78, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#b85c3a";
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.42, 0, Math.PI * 2); ctx.fill();
+      } else if (m.kind === "stpeters") {
+        const isRen = yr >= 1506;
+        // Bernini's Oval Colonnade Piazza (1656+)
+        if (yr >= 1656) {
+          ctx.strokeStyle = "#e6dcc2"; ctx.lineWidth = Math.max(2, rPx * 0.14);
+          ctx.beginPath(); ctx.ellipse(rPx * 0.95, 0, rPx * 0.68, rPx * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = "#d8cdb2";
+          ctx.beginPath(); ctx.ellipse(rPx * 0.95, 0, rPx * 0.56, rPx * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        // Nave & Transept
+        ctx.fillStyle = isRen ? "#e5dcc4" : "#c46842";
+        ctx.fillRect(-rPx * 0.85, -rPx * 0.32, rPx * 1.4, rPx * 0.64);
+        ctx.fillRect(-rPx * 0.35, -rPx * 0.78, rPx * 0.52, rPx * 1.56);
+        // Michelangelo's Great Dome
+        if (isRen) {
+          ctx.fillStyle = "#8a96a0";
+          ctx.beginPath(); ctx.arc(-rPx * 0.12, 0, rPx * 0.36, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#f2ead6";
+          ctx.beginPath(); ctx.arc(-rPx * 0.12, 0, rPx * 0.12, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (m.kind === "hagiasophia") {
+        ctx.fillStyle = "#d68666";
+        ctx.fillRect(-rPx * 0.85, -rPx * 0.72, rPx * 1.7, rPx * 1.44);
+        ctx.fillStyle = "#8c969e";
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.48, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(-rPx * 0.44, 0, rPx * 0.30, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(rPx * 0.44, 0, rPx * 0.30, 0, Math.PI * 2); ctx.fill();
+        if (yr >= 1453) {
+          ctx.fillStyle = "#f0ead8";
+          for (const [mx, my] of [[-0.9, -0.8], [0.9, -0.8], [-0.9, 0.8], [0.9, 0.8]]) {
+            ctx.beginPath(); ctx.arc(mx * rPx, my * rPx, Math.max(2, rPx * 0.10), 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      } else if (m.kind === "pyramid") {
+        // Iconic NW-lit 4-facet limestone pyramid!
+        ctx.fillStyle = "#f0dfb6"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, -rPx); ctx.lineTo(rPx, -rPx); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#e0cb9a"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, -rPx); ctx.lineTo(-rPx, rPx); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#bfa676"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(rPx, -rPx); ctx.lineTo(rPx, rPx); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#9e8558"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, rPx); ctx.lineTo(rPx, rPx); ctx.closePath(); ctx.fill();
+      } else if (m.kind === "temple") {
+        ctx.fillStyle = "#ebe3cc";
+        ctx.fillRect(-rPx, -rPx * 0.52, rPx * 2, rPx * 1.04);
+        ctx.fillStyle = yr >= 1687 ? "#b5ac94" : "#d8ceba";
+        ctx.fillRect(-rPx * 0.82, -rPx * 0.34, rPx * 1.64, rPx * 0.68);
+      } else if (m.kind === "castle" || m.kind === "cathedral") {
+        ctx.fillStyle = "#948d82";
+        ctx.fillRect(-rPx * 0.85, -rPx * 0.55, rPx * 1.7, rPx * 1.1);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(-rPx * 0.35, -rPx * 0.35, rPx * 0.7, rPx * 0.7);
+      }
+      ctx.restore();
+
+      // Clean monument caption
+      if (rPx >= 10) {
+        ctx.fillStyle = "rgba(12, 10, 8, 0.86)";
+        ctx.fillText(m.name, Math.round(sx + rPx * 0.6 + 5), Math.round(sy + 4));
+        ctx.fillStyle = "#fef3c7";
+        ctx.fillText(m.name, Math.round(sx + rPx * 0.6 + 4), Math.round(sy + 3));
       }
     }
     ctx.restore();
