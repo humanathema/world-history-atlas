@@ -216,6 +216,7 @@ class AtlasApp {
     this.textualPriors = null;
     this.prosopography = null;
     this.osmOldTowns = {};
+    this.urbanHinterland = null;
     this.mesoByNode = new Map();
     const indexMeso = () => {
       this.mesoByNode.clear();
@@ -245,10 +246,16 @@ class AtlasApp {
       const [tr, cg] = await Promise.all([optJson("data/terrain_roads.json?v=1"), optJson("data/city_graphs.json?v=1")]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
-      const [tp, pr, osm] = await Promise.all([optJson("data/textual_milieu_priors.json?v=1"), optJson("data/prosopography.json?v=1"), optJson("data/osm_oldtowns.json?v=1")]);
+      const [tp, pr, osm, uh] = await Promise.all([
+        optJson("data/textual_milieu_priors.json?v=1"),
+        optJson("data/prosopography.json?v=1"),
+        optJson("data/osm_oldtowns.json?v=1"),
+        optJson("data/urban_hinterland.json?v=1"),
+      ]);
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
       if (osm) this.osmOldTowns = osm.cities || {};
+      if (uh) this.urbanHinterland = uh.cities || null;
       this.render();
     };
     setTimeout(loadExtras, 150);
@@ -4517,6 +4524,11 @@ class AtlasApp {
       ctx.restore();
     }
 
+    // 6e. Seamless Time-Evolving Urban Hinterland: Stitched Arterial Roads, Agricultural Field Patchwork & Roadside Hamlets (zoom >= 18x!)
+    if (this.zoom >= 18 && this.urbanHinterland && this.mode !== "plague") {
+      this.drawTimeEvolvingHinterland(ctx, W, H);
+    }
+
     // 7. Seamless True-Scale OSM Historic Streets, Rivers & Real Building Footprints (zoom >= 280x!)
     //    Plotted in 100% TRUE geographic (gx, gy) coordinates — zero fake scaling!
     if (this.zoom >= 280 && this.osmOldTowns) {
@@ -4531,6 +4543,157 @@ class AtlasApp {
     // Update scale badge
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
     document.getElementById("scaleBadge").textContent = `${modeLabel} · ${this.zoom.toFixed(0)}×`;
+  }
+
+  drawTimeEvolvingHinterland(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1); // negative
+    const kmToDegLat = 1.0 / 111.0;
+
+    // Interpolate current era urban radius (km) smoothly across 100 -> 1000 -> 1550 -> 1880 -> 2020
+    const eraYrs = [100, 1000, 1550, 1880, 2020];
+    const interpRadius = (eras) => {
+      if (yr <= eraYrs[0]) return eras["100"].r_km * (yr < -500 ? 0.65 : 0.92);
+      if (yr >= eraYrs[eraYrs.length - 1]) return eras["2020"].r_km;
+      for (let i = 0; i < eraYrs.length - 1; i++) {
+        if (yr >= eraYrs[i] && yr <= eraYrs[i + 1]) {
+          const f = (yr - eraYrs[i]) / (eraYrs[i + 1] - eraYrs[i]);
+          return eras[String(eraYrs[i])].r_km * (1 - f) + eras[String(eraYrs[i + 1])].r_km * f;
+        }
+      }
+      return 2.0;
+    };
+
+    const isModern = yr >= 1930;
+    const isIndustrial = yr >= 1830 && yr < 1930;
+    const isEarlyMod = yr >= 1500 && yr < 1830;
+    const isAncient = yr < 500;
+
+    // Era-calibrated building & field palettes (swap 1-for-1 with Gemini pixel-art sprite sheets later!)
+    const urbanBlockCol = isModern
+      ? "rgba(148, 163, 184, 0.72)"   // 21st c. concrete/glass metropolitan blocks
+      : (isIndustrial ? "rgba(138, 104, 88, 0.72)" // 19th c. soot-brick
+        : (isEarlyMod ? "rgba(168, 118, 86, 0.70)" // Renaissance brick/plaster
+          : (isAncient ? "rgba(196, 126, 84, 0.72)" // Classical terracotta
+            : "rgba(136, 120, 104, 0.72)")));       // Medieval slate/timber
+
+    const agPalette = {
+      strip_field:     ["rgba(146,158,86,0.44)", "rgba(176,162,92,0.42)", "rgba(116,138,76,0.44)", "rgba(160,144,88,0.42)"],
+      olive_terrace:   ["rgba(162,152,96,0.42)", "rgba(132,142,84,0.42)", "rgba(182,160,104,0.40)", "rgba(148,136,86,0.42)"],
+      irrigated_basin: ["rgba(112,146,82,0.45)", "rgba(154,158,92,0.42)", "rgba(96,136,78,0.45)", "rgba(168,154,102,0.40)"],
+      rice_paddy:      ["rgba(92,154,96,0.46)",  "rgba(116,164,98,0.44)", "rgba(78,138,94,0.46)", "rgba(134,168,104,0.42)"],
+      pasture:         ["rgba(104,136,74,0.38)", "rgba(118,144,80,0.38)", "rgba(94,126,68,0.38)", "rgba(128,148,84,0.38)"],
+    };
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const key of Object.keys(this.urbanHinterland)) {
+      const uh = this.urbanHinterland[key];
+      const [sxC, syC] = this.gridToScreen(uh.gx, uh.gy);
+      if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
+
+      const cosLat = Math.max(0.25, Math.cos((uh.lat * Math.PI) / 180));
+      const kmToGx = (kmToDegLat / cosLat) / degPerCol;
+      const kmToGy = -kmToDegLat / degPerRow; // degPerRow is negative -> positive screen Y per south km
+      const toScrKm = (xKm, yKm) => this.gridToScreen(uh.gx + xKm * kmToGx, uh.gy + yKm * kmToGy);
+
+      const [sx1, sy1] = toScrKm(1.0, 0.0);
+      const pxPerKm = Math.hypot(sx1 - sxC, sy1 - syC);
+      if (pxPerKm < 1.6) continue;
+
+      const rCur = interpRadius(uh.eras);
+      const agScale = yr < -500 ? 0.55 : (yr < 500 ? 0.78 : (yr < 1500 ? 0.90 : 1.0));
+
+      // 1. Coherent Road-Aligned Agricultural Field Patchwork (or Urban Sprawl Blocks once absorbed by rCur!)
+      for (let i = 0; i < uh.fields.length; i++) {
+        const [cx, cy, wf, hf, ang, kind, tone, distC] = uh.fields[i];
+        if (distC > 15.5 * agScale) continue;
+        const [fx, fy] = toScrKm(cx, cy);
+        if (fx < -80 || fx > W + 80 || fy < -80 || fy > H + 80) continue;
+        const absorbed = distC <= rCur;
+        const pw = Math.max(2.0, wf * pxPerKm);
+        const ph = Math.max(1.5, hf * pxPerKm);
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.rotate(ang);
+        if (absorbed) {
+          // Dynamically evolved urban district block replacing former farmland!
+          ctx.fillStyle = urbanBlockCol;
+          ctx.fillRect(-pw * 0.45, -ph * 0.45, pw * 0.90, ph * 0.90);
+          ctx.strokeStyle = isModern ? "rgba(226, 232, 240, 0.45)" : "rgba(38, 28, 20, 0.45)";
+          ctx.lineWidth = Math.max(0.6, Math.min(1.6, pxPerKm * 0.08));
+          ctx.strokeRect(-pw * 0.45, -ph * 0.45, pw * 0.90, ph * 0.90);
+        } else {
+          const pal = agPalette[kind] || agPalette.strip_field;
+          ctx.fillStyle = pal[tone % pal.length];
+          ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+          // Hedgerow / irrigation channel parcel boundary
+          ctx.strokeStyle = kind === "irrigated_basin" ? "rgba(42, 92, 128, 0.42)" : "rgba(46, 68, 34, 0.36)";
+          ctx.lineWidth = Math.max(0.5, Math.min(1.4, pxPerKm * 0.06));
+          ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
+        }
+        ctx.restore();
+      }
+
+      // 2. Era-Evolving Concentric Ring-Roads / City Walls (walls in Antiquity/Medieval -> ring highways in Modern!)
+      for (const rg of uh.rings) {
+        if (yr < rg.min_yr || rg.r_km > rCur * 1.12) continue;
+        ctx.beginPath();
+        for (let k = 0; k < rg.pts.length; k++) {
+          const [rx, ry] = toScrKm(rg.pts[k][0], rg.pts[k][1]);
+          if (k === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.lineWidth = Math.max(1.1, Math.min(3.8, pxPerKm * (isModern ? 0.22 : 0.16)));
+        ctx.strokeStyle = isModern ? "rgba(226, 232, 240, 0.72)" : (yr <= 1650 && rg.r_km <= rCur ? "rgba(186, 174, 150, 0.78)" : "rgba(214, 194, 152, 0.65)");
+        ctx.stroke();
+      }
+
+      // 3. Stitched Arterial Approaches (connect urban core seamlessly out to regional roads + rail >= 1840!)
+      for (const art of uh.arterials) {
+        ctx.beginPath();
+        for (let k = 0; k < art.pts.length; k++) {
+          const [ax, ay] = toScrKm(art.pts[k][0], art.pts[k][1]);
+          if (k === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        const lwA = Math.max(1.2, Math.min(4.2, pxPerKm * 0.20));
+        ctx.lineWidth = lwA + 1.2;
+        ctx.strokeStyle = "rgba(18, 16, 14, 0.55)";
+        ctx.stroke();
+        ctx.lineWidth = lwA;
+        ctx.strokeStyle = isModern ? "rgba(226, 232, 240, 0.85)" : "rgba(232, 212, 168, 0.82)";
+        ctx.stroke();
+        // Industrial & Modern Railway Spur entering city core (>= 1840 CE)
+        if (yr >= 1840 && art.is_rail) {
+          ctx.setLineDash([3, 3]);
+          ctx.lineWidth = Math.max(1.0, lwA * 0.55);
+          ctx.strokeStyle = "rgba(30, 41, 59, 0.92)";
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // 4. Roadside Hamlets & Ribbon Villages (cluster outside walls, coalesce into suburbs in 1880-2020!)
+      for (let i = 0; i < uh.hamlets.length; i++) {
+        const [hx, hy, nBldg, fyHam, distH] = uh.hamlets[i];
+        if (yr < fyHam) continue;
+        const [sxH, syH] = toScrKm(hx, hy);
+        if (sxH < -40 || sxH > W + 40 || syH < -40 || syH > H + 40) continue;
+        const isSuburb = distH <= rCur * 1.15;
+        const bSz = Math.max(1.5, Math.min(5.0, pxPerKm * (isSuburb ? 0.26 : 0.18)));
+        ctx.fillStyle = isSuburb ? urbanBlockCol : (isAncient ? "rgba(188, 126, 86, 0.82)" : "rgba(156, 134, 108, 0.82)");
+        for (let b = 0; b < Math.min(8, nBldg); b++) {
+          const ba = (b / Math.max(1, nBldg)) * Math.PI * 2 + i;
+          const br = (b === 0 ? 0 : (0.55 + (b % 3) * 0.45)) * bSz * 1.3;
+          ctx.fillRect(sxH + Math.cos(ba) * br - bSz * 0.5, syH + Math.sin(ba) * br - bSz * 0.5, bSz, bSz);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   drawTrueScaleCityPlans(ctx, W, H) {
