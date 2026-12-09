@@ -4537,11 +4537,6 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6e. Seamless Unrotated 90-deg Nadir Pixel-Art Landscape & Agricultural Patchwork (zoom >= 14x, driven by HYDE + biome + era!)
-    if (this.zoom >= 14 && this.landscapeSheet && this.mode !== "plague") {
-      this.drawNadirLandscapeTiles(ctx, W, H);
-    }
-
     // 6f. Crisp Upright Era-Evolving City & Steppe Ordo Landmark Sprites (zoom 5.5x -> 120x, fades cleanly into OSM streets!)
     if (this.zoom >= 5.5 && this.zoom <= 130 && (this.citiesEurSheet || this.citiesGlobalSheet) && this.mode !== "plague") {
       this.drawCityLandmarkSprites(ctx, W, H);
@@ -4647,9 +4642,9 @@ class AtlasApp {
     if (fade <= 0.04) return;
 
     const placed = [];
-    const baseSz = Math.max(24, Math.min(54, 18 + Math.log1p(this.zoom) * 8.5));
+    const baseSz = Math.max(28, Math.min(62, 22 + Math.log1p(this.zoom) * 10.0));
     ctx.save();
-    ctx.globalAlpha = 0.94 * fade;
+    ctx.globalAlpha = 0.96 * fade;
 
     for (let i = 0; i < this.world.nodes.length; i++) {
       const nd = this.world.nodes[i];
@@ -4674,6 +4669,12 @@ class AtlasApp {
       }
       if (hit) continue;
       placed.push([sx, sy, sz]);
+
+      // Soft ground contact shadow so upright city/steppe landmarks sit naturally on the satellite terrain
+      ctx.fillStyle = "rgba(6, 10, 14, 0.34)";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + sz * 0.14, sz * 0.36, sz * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
 
       const lat = nd.lat, lon = nd.lon;
       const isSteppe = isSteppeNode || (lat >= 43 && lon >= 44 && lon <= 118 && urb < 80);
