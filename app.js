@@ -229,6 +229,12 @@ class AtlasApp {
     this.regionHfIndex = null;
     this.regionHfData = new Map();
     this.regionHfLoading = new Set();
+    this.liveOsm = (typeof window !== "undefined" && window.LiveOsmTileEngine)
+      ? new window.LiveOsmTileEngine(() => {
+          clearTimeout(this._hfRedrawTmr);
+          this._hfRedrawTmr = setTimeout(() => { this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }, 45);
+        })
+      : null;
     this.coastHiRes = null;
     this.pfLoading = false;
     this._satTerrainKey = null;
@@ -4260,9 +4266,8 @@ class AtlasApp {
                + (useF4 ? (fbm4 - 0.5) * 0.036 : 0) + (useF5 ? (fbm5 - 0.5) * 0.020 : 0)
                + (useF6 ? (fbm6 - 0.5) * 0.011 : 0) + (useF7 ? (fbm7 - 0.5) * 0.006 : 0));
 
-          // Real-OSM Regional Harbour & Estuary Carving (Sydney Harbour + Sydney Heads, SF Bay, Tokyo Bay, NY Harbor, Auckland, etc.):
-          // Ensures narrow coastal rias and estuaries open cleanly into the ocean with ZERO stranded inland water puddles!
-          let regSample = 0, regStyle = null, regU = 0, regV = 0, regW = 0, regH = 0;
+          // Real-OSM Regional Harbour & Estuary Carving (bilinearly smoothed so Sydney Harbour / SF Bay / Tokyo Bay open cleanly with ZERO blocky stairs!):
+          let regUrbBi = 0, regHubBi = 0, regStyle = null;
           if (activeRegions.length) {
             for (let ri = 0; ri < activeRegions.length; ri++) {
               const rg = activeRegions[ri];
@@ -4270,19 +4275,27 @@ class AtlasApp {
               if (gx < rm.gx0 || gx > rm.gx1 || gy < rm.gy0 || gy > rm.gy1) continue;
               const ruf = (gx - rm.gx0) / (rm.gx1 - rm.gx0);
               const rvf = (gy - rm.gy0) / (rm.gy1 - rm.gy0);
-              const rx = Math.max(0, Math.min(rg.w - 1, Math.floor(ruf * rg.w)));
-              const ry = Math.max(0, Math.min(rg.h - 1, Math.floor(rvf * rg.h)));
-              regSample = rg.buf[ry * rg.w + rx];
-              regStyle = rg.style;
-              regU = ruf; regV = rvf; regW = rg.w; regH = rg.h;
-              const wBits = regSample & 3;
-              if (wBits === 2) {
-                // Real OSM ocean/harbour/estuary -> carve straight into ocean bathymetry!
-                coastVal = Math.min(coastVal, 0.34);
-              } else if (wBits === 0 && coastVal < 0.48 && landBi > 0.10) {
-                // Preserve real OSM coastal peninsulas/headlands (e.g. Sydney North/South Head, Manhattan, Hong Kong Island)
-                coastVal = Math.max(coastVal, 0.53);
+              const rfx = Math.max(0, Math.min(rg.w - 1.001, ruf * (rg.w - 1)));
+              const rfy = Math.max(0, Math.min(rg.h - 1.001, rvf * (rg.h - 1)));
+              const rx0 = rfx | 0, ry0 = rfy | 0;
+              const txR = rfx - rx0, tyR = rfy - ry0;
+              const rIdx = ry0 * rg.w + rx0;
+              const v00 = rg.buf[rIdx], v10 = rg.buf[rIdx + 1];
+              const v01 = rg.buf[rIdx + rg.w], v11 = rg.buf[rIdx + rg.w + 1];
+              const o00 = (v00 & 3) === 2 ? 1 : 0, o10 = (v10 & 3) === 2 ? 1 : 0;
+              const o01 = (v01 & 3) === 2 ? 1 : 0, o11 = (v11 & 3) === 2 ? 1 : 0;
+              const ocBi = (o00 * (1 - txR) + o10 * txR) * (1 - tyR) + (o01 * (1 - txR) + o11 * txR) * tyR;
+              const ocWobble = ocBi + (fbm2 - 0.5) * 0.14 + (fbm3 - 0.5) * 0.08 + (useF4 ? (fbm4 - 0.5) * 0.05 : 0);
+              if (ocWobble > 0.52) {
+                // Smoothly carve real OSM harbour/estuary straight into ocean bathymetry (ZERO square Lego steps!)
+                coastVal = Math.min(coastVal, 0.48 - (ocWobble - 0.52) * 0.65);
+              } else if (ocWobble < 0.25 && coastVal < 0.48 && landBi > 0.12) {
+                coastVal = Math.max(coastVal, 0.52);
               }
+              const u00 = (v00 >> 2) & 7, u10 = (v10 >> 2) & 7, u01 = (v01 >> 2) & 7, u11 = (v11 >> 2) & 7;
+              regUrbBi = ((u00 * (1 - txR) + u10 * txR) * (1 - tyR) + (u01 * (1 - txR) + u11 * txR) * tyR) / 7.0;
+              regHubBi = (((v00 >> 7) * (1 - txR) + (v10 >> 7) * txR) * (1 - tyR) + ((v01 >> 7) * (1 - txR) + (v11 >> 7) * txR) * tyR);
+              regStyle = rg.style;
               break;
             }
           }
@@ -4626,119 +4639,116 @@ class AtlasApp {
             }
           }
 
-          // 0) ONE-PASS REGIONAL REAL-OSM URBAN + ROAD + RIVER LAYER (China, US Eastern Seaboard, England, Europe, Japan, India, Sydney!)
-          //    Renders real OSM urban footprints & road networks with the EXACT SAME 3D NW-lit heightmap building-block grammar as city_hf!
-          let handledByRegion = false;
-          if (regSample !== 0) {
-            const wBits = regSample & 3;
-            const urbQ = (regSample >> 2) & 7;
-            const rdBits = (regSample >> 5) & 3;
-            const isHub = (regSample >> 7) & 1;
-
-            // Real OSM regional rivers/lakes (connects seamlessly to 10m rivers & metro_hf!)
-            if (wBits === 1) {
-              const hiR = ((Math.floor(gx * 240) + Math.floor(gy * 240)) % 5) === 0 && hash2(Math.floor(gx * 120), Math.floor(gy * 120), 41) > 0.62;
-              r = hiR ? 54 : 32; g = hiR ? 110 : 82; b = hiR ? 148 : 122;
-              handledByRegion = true;
+          // 0) HISTORICALLY-GATED REGIONAL REAL-OSM URBANISATION (strictly macro/regional z < 180x, smooth bilinear — ZERO 100 CE modern sprawl, ZERO blocky z=8 rivers/roads!)
+          const nidReg = nmap ? nmap[iy * cols + ix] : -1;
+          const histCityGrav = nidReg >= 0 ? (urbBoost[nidReg] || 0) : 0;
+          if (regUrbBi > 0.04 && zNow < 220) {
+            // Historical evolution gating:
+            // - Before 1750 CE: ONLY show urbanisation inside historically attested active cities (histCityGrav > 0.06)!
+            //   (ZERO anachronistic Ruhr/Randstad/modern suburbs in 100 CE!)
+            // - 1750 -> 2020 CE: smoothly bloom real OSM megaregions (China, BosWash, England, Europe, Sydney) in lockstep with industrial/modern growth!
+            let eraAllow = 0.0;
+            if (curYear < 1750) {
+              eraAllow = histCityGrav > 0.06 ? Math.min(1.0, (histCityGrav - 0.06) * 3.5) : 0.0;
             } else {
-              // Historical era gating so ancient/medieval eras light up historic cores while modern eras bloom into full megaregions!
-              let showUrb = false;
-              if (urbQ > 0) {
-                if (curYear >= 1945) showUrb = true;
-                else if (curYear >= 1820) showUrb = (urbQ >= 2 && (hClear > 0.05 || isHub));
-                else if (curYear >= 1500) showUrb = (hClear > 0.08 && (isHub ? urbQ >= 3 : urbQ >= 5));
-                else showUrb = (hClear > 0.12 && (isHub ? urbQ >= 4 : urbQ >= 6));
+              const modProg = Math.min(1.0, (curYear - 1750) / 235.0);
+              const eraThresh = 0.72 - modProg * 0.64; // 0.72 in 1750 -> 0.08 in 1985-2020
+              const organicU = regUrbBi + (fbm2 - 0.5) * 0.16 + (fbm3 - 0.5) * 0.08;
+              if (organicU > eraThresh) {
+                eraAllow = Math.min(1.0, (organicU - eraThresh) / 0.22);
+              } else if (histCityGrav > 0.06) {
+                eraAllow = Math.min(1.0, (histCityGrav - 0.06) * 3.5);
               }
-              const showRd = rdBits > 0 && (
-                (rdBits === 3 && curYear >= 1945) ||
-                (rdBits === 2 && (curYear >= 1820 || (curYear >= -200 && hClear > 0.22))) ||
-                (rdBits === 1 && (curYear >= 1880 || (curYear >= 1000 && hClear > 0.30)))
-              );
+            }
+            // Fade out cleanly above z=130x as live z=13 real-OSM street tiles take over!
+            const regZFade = zNow <= 130 ? 1.0 : Math.max(0.0, 1.0 - (zNow - 130) / 90.0);
+            const uBlend = Math.min(0.84, eraAllow * regZFade * (0.40 + regUrbBi * 0.48));
+            if (uBlend > 0.03) {
+              const st = regStyle || "nweurope";
+              const txU = Math.floor(gx * 72), tyU = Math.floor(gy * 72);
+              const tLit = (hash2(txU, tyU, 521) - 0.5) * 22 + (hash2(txU - 1, tyU - 1, 521) > 0.72 ? -14 : 0);
+              let ur, ug, ub;
+              if (st === "eastasia") { ur = 114 + regUrbBi * 28; ug = 118 + regUrbBi * 24; ub = 126 + regUrbBi * 22; }
+              else if (st === "islamic") { ur = 186 + regUrbBi * 18; ug = 158 + regUrbBi * 16; ub = 116 + regUrbBi * 14; }
+              else if (st === "southasia") { ur = 176 + regUrbBi * 18; ug = 138 + regUrbBi * 16; ub = 104 + regUrbBi * 12; }
+              else if (st === "nweurope") { ur = 142 + regUrbBi * 34; ug = 134 + regUrbBi * 30; ub = 126 + regUrbBi * 26; }
+              else { ur = 176 + regUrbBi * 24; ug = 106 + regUrbBi * 20; ub = 78 + regUrbBi * 16; }
+              r = r * (1 - uBlend) + (ur + tLit) * uBlend;
+              g = g * (1 - uBlend) + (ug + tLit * 0.92) * uBlend;
+              b = b * (1 - uBlend) + (ub + tLit * 0.85) * uBlend;
+            }
+          }
 
-              if (showUrb) {
-                handledByRegion = true;
-                const st = regStyle || "nweurope";
-                const isModSub = curYear >= 1920 && urbQ <= 3;
-                let ur, ug, ub;
-                if (zNow >= 140) {
-                  // Unified 3D NW-lit pixel-art heightmap building-block grammar (matches city_hf & metro_hf!)
-                  const qx = Math.floor(gx * 24), qy = Math.floor(gy * 24);
-                  const qi = (qx * 7 + qy * 13) & 3;
-                  const bScale = zNow >= 420 ? 185.0 : 125.0;
-                  const brx = (gx * QCOS[qi] - gy * QSIN[qi]) * bScale;
-                  const bry = (gx * QSIN[qi] + gy * QCOS[qi]) * bScale;
-                  const bix = Math.floor(brx), biy = Math.floor(bry);
-                  const blx = brx - bix, bly = bry - biy;
-                  const cellH = hash2(bix, biy, 577);
-                  const mergeX = hash2(bix >> 1, biy, 619) > 0.56 && (bix & 1) === 1;
-                  const mergeY = hash2(bix, biy >> 1, 631) > 0.56 && (biy & 1) === 1;
-                  // Lower-density suburbs leave organic green gardens/parks between street blocks
-                  const openProb = urbQ >= 5 ? 0.08 : (urbQ >= 3 ? 0.24 : 0.42);
-                  if (cellH < openProb) {
-                    const isTree = hash2(bix, biy, 719) > 0.55;
-                    ur = isTree ? 54 : 84; ug = isTree ? 86 : 114; ub = isTree ? 42 : 62;
-                  } else if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
-                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.72 : 1.0;
-                    ur = (curYear >= 1910 ? 194 : 214) * sh;
-                    ug = (curYear >= 1910 ? 188 : 200) * sh;
-                    ub = (curYear >= 1910 ? 176 : 168) * sh;
+          // 0b) LIVE ON-DEMAND REAL-OSM z=13 STREET-LAYOUT + MATERIAL-CULTURE BUILDING TILES (active zNow >= 140x, 100% of Earth, ZERO disk space!)
+          //     Fetches real OSM streets, rivers, parks & building blocks on demand and renders procedural regional architecture inside the real street network!
+          if (zNow >= 140 && this.liveOsm) {
+            const lonL = gGrid.lon0 + gx * degPerColG;
+            const latL = gGrid.lat0 + gy * degPerRowG;
+            const [tfx, tfy] = this.liveOsm.lonLatToTileFloat(lonL, latL);
+            const ttx = tfx | 0, tty = tfy | 0;
+            const tile = this.liveOsm.getTile(ttx, tty);
+            if (tile && !tile.empty) {
+              const lxT = Math.max(0, Math.min(255, ((tfx - ttx) * 256) | 0));
+              const lyT = Math.max(0, Math.min(255, ((tfy - tty) * 256) | 0));
+              const tMat = tile.mat[lyT * 256 + lxT];
+              if (tMat > 0) {
+                const liveVis = zNow <= 140 ? 0.0 : Math.min(1.0, (zNow - 140) / 65.0);
+                // Historical era gating: real OSM rivers/parks always show; urban blocks & streets strictly follow historical era!
+                const allowLiveUrb = curYear >= 1945
+                  ? true
+                  : (curYear >= 1820 ? (hClear > 0.08 || histCityGrav > 0.04) : (histCityGrav > 0.07));
+                const allowLiveMot = curYear >= 1945;
+                if (tMat === 1) {
+                  // Articulated real z=13 OSM river / canal / harbour water!
+                  const hiW = (((lxT + lyT) % 5) === 0 && hash2(lxT, lyT, 41) > 0.58);
+                  r = r * (1 - liveVis) + (hiW ? 56 : 34) * liveVis;
+                  g = g * (1 - liveVis) + (hiW ? 114 : 84) * liveVis;
+                  b = b * (1 - liveVis) + (hiW ? 152 : 124) * liveVis;
+                } else if (tMat === 2 && allowLiveUrb) {
+                  const isTr = hash2(lxT, lyT, 719) > 0.62;
+                  const pr = isTr ? 52 : 84, pg = isTr ? 86 : 116, pb = isTr ? 40 : 62;
+                  r = r * (1 - liveVis * 0.85) + pr * liveVis * 0.85;
+                  g = g * (1 - liveVis * 0.85) + pg * liveVis * 0.85;
+                  b = b * (1 - liveVis * 0.85) + pb * liveVis * 0.85;
+                } else if ((tMat === 3 && allowLiveUrb) || (tMat === 4 && allowLiveMot)) {
+                  // Crisp real OSM street / highway network!
+                  const isNW = (lxT > 0 && tile.mat[lyT * 256 + lxT - 1] >= 5) || (lyT > 0 && tile.mat[(lyT - 1) * 256 + lxT] >= 5);
+                  const shS = isNW ? 0.74 : 1.0;
+                  const sr = (curYear >= 1910 ? (tMat === 4 ? 204 : 190) : 216) * shS;
+                  const sg = (curYear >= 1910 ? (tMat === 4 ? 202 : 186) : 202) * shS;
+                  const sb = (curYear >= 1910 ? (tMat === 4 ? 196 : 176) : 170) * shS;
+                  r = r * (1 - liveVis) + sr * liveVis;
+                  g = g * (1 - liveVis) + sg * liveVis;
+                  b = b * (1 - liveVis) + sb * liveVis;
+                } else if ((tMat === 5 || tMat === 6) && allowLiveUrb) {
+                  // Procedural material-culture roof architecture strictly inside real OSM building footprints & street blocks!
+                  const isEA = lonL >= 98 && latL < 45;
+                  const isIsl = latL < 38 && lonL >= -12 && lonL <= 66;
+                  const isSA = lonL >= 66 && lonL < 98 && latL < 35;
+                  const isMed = latL < 44.5 && lonL >= -10 && lonL <= 42;
+                  const isModRoof = curYear >= 1935 && hash2(lxT >> 1, lyT >> 1, 521) > 0.56;
+                  const mNW = (lxT > 0 && lyT > 0) ? tile.mat[(lyT - 1) * 256 + (lxT - 1)] : 0;
+                  const mSE = (lxT < 255 && lyT < 255) ? tile.mat[(lyT + 1) * 256 + (lxT + 1)] : 0;
+                  const bHash = hash2(lxT, lyT, 577);
+                  let cr, cg, cb;
+                  if (tMat === 6 && bHash < 0.28) {
+                    // Inner block courtyard / garden / tree between real streets
+                    cr = bHash < 0.14 ? 62 : 94; cg = bHash < 0.14 ? 94 : 118; cb = bHash < 0.14 ? 48 : 66;
                   } else {
-                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
-                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
-                    const dEdge = Math.min(dNW, dSE);
-                    if (dEdge > 0.22 && cellH > 0.36) {
-                      const inSh = dNW < 0.30 ? 0.68 : 1.0;
-                      if (cellH > 0.66) { ur = 80 * inSh; ug = 114 * inSh; ub = 58 * inSh; }
-                      else { ur = 202 * inSh; ug = 188 * inSh; ub = 156 * inSh; }
-                    } else {
-                      const subRoof = cellH > 0.58 ? 1 : 0;
-                      if (isModSub && cellH > 0.52) { ur = subRoof ? 146 : 164; ug = subRoof ? 150 : 158; ub = subRoof ? 156 : 152; }
-                      else if (st === "eastasia") { ur = subRoof ? 104 : 92; ug = subRoof ? 110 : 98; ub = subRoof ? 122 : 112; }
-                      else if (st === "islamic") { ur = subRoof ? 186 : 204; ug = subRoof ? 154 : 174; ub = subRoof ? 108 : 126; }
-                      else if (st === "southasia") { ur = subRoof ? 186 : 196; ug = subRoof ? 110 : 156; ub = subRoof ? 82 : 114; }
-                      else if (st === "nweurope") { ur = subRoof ? 152 : 128; ug = subRoof ? 100 : 114; ub = subRoof ? 86 : 110; }
-                      else { ur = subRoof ? 178 : 198; ug = subRoof ? 84 : 98; ub = subRoof ? 54 : 64; }
-                      const slopeLit = dNW <= dSE ? 20 : -18;
-                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 10 : 0;
-                      ur += slopeLit + ridge; ug += (slopeLit + ridge) * 0.90; ub += (slopeLit + ridge) * 0.78;
-                    }
+                    const subR = bHash > 0.55 ? 1 : 0;
+                    if (isModRoof) { cr = subR ? 148 : 166; cg = subR ? 152 : 160; cb = subR ? 158 : 154; }
+                    else if (isEA) { cr = subR ? 104 : 90; cg = subR ? 110 : 98; cb = subR ? 122 : 112; }
+                    else if (isIsl) { cr = subR ? 186 : 204; cg = subR ? 154 : 174; cb = subR ? 108 : 126; }
+                    else if (isSA) { cr = subR ? 186 : 196; cg = subR ? 110 : 156; cb = subR ? 82 : 114; }
+                    else if (isMed) { cr = subR ? 178 : 198; cg = subR ? 84 : 98; cb = subR ? 54 : 64; }
+                    else { cr = subR ? 154 : 126; cg = subR ? 98 : 112; cb = subR ? 82 : 108; }
+                    // 3D NW-lit roof bevel & SE cast shadow from real OSM building/street adjacency!
+                    const lit3d = (mNW < 5 ? 18 : 0) + (mSE < 5 ? -18 : 0) + (bHash - 0.5) * 18;
+                    cr += lit3d; cg += lit3d * 0.90; cb += lit3d * 0.78;
                   }
-                } else {
-                  // Crisp satellite pixel-art urban conurbation at regional zoom (6x -> 140x, zero TV static!)
-                  const densW = Math.min(1.0, urbQ / 6.0);
-                  const txU = Math.floor(gx * 65), tyU = Math.floor(gy * 65);
-                  const tLit = (hash2(txU, tyU, 521) - 0.5) * 24 + (hash2(txU - 1, tyU - 1, 521) > 0.74 ? -14 : 0);
-                  if (st === "eastasia") { ur = 116 + densW * 26; ug = 120 + densW * 22; ub = 128 + densW * 20; }
-                  else if (st === "islamic") { ur = 188 + densW * 16; ug = 160 + densW * 14; ub = 118 + densW * 12; }
-                  else if (st === "southasia") { ur = 176 + densW * 18; ug = 138 + densW * 16; ub = 104 + densW * 12; }
-                  else if (st === "nweurope") { ur = 144 + densW * 32; ug = 136 + densW * 28; ub = 128 + densW * 24; }
-                  else { ur = 176 + densW * 22; ug = 108 + densW * 18; ub = 80 + densW * 14; }
-                  ur += tLit; ug += tLit * 0.92; ub += tLit * 0.85;
-                }
-                const uBlend = Math.min(0.92, 0.42 + (urbQ / 7.0) * 0.50);
-                r = r * (1 - uBlend) + ur * uBlend;
-                g = g * (1 - uBlend) + ug * uBlend;
-                b = b * (1 - uBlend) + ub * uBlend;
-              }
-
-              // Real OSM regional motorway/trunk/primary road network cutting cleanly through cities & countryside!
-              if (showRd) {
-                // Keep road thin at close zoom (only paint center spine of the z8 texel when zNow >= 180x!)
-                let onSpine = true;
-                if (zNow >= 180) {
-                  const subX = Math.abs((regU * regW) % 1.0 - 0.5);
-                  const subY = Math.abs((regV * regH) % 1.0 - 0.5);
-                  const spH = rdBits === 3 ? 0.22 : (rdBits === 2 ? 0.16 : 0.12);
-                  onSpine = (subX <= spH || subY <= spH);
-                }
-                if (onSpine) {
-                  const rr = rdBits === 3 ? 214 : (rdBits === 2 ? 204 : 188);
-                  const rg = rdBits === 3 ? 210 : (rdBits === 2 ? 194 : 178);
-                  const rb = rdBits === 3 ? 198 : (rdBits === 2 ? 172 : 154);
-                  const rdA = rdBits === 3 ? 0.78 : (rdBits === 2 ? 0.62 : 0.46);
-                  r = r * (1 - rdA) + rr * rdA;
-                  g = g * (1 - rdA) + rg * rdA;
-                  b = b * (1 - rdA) + rb * rdA;
+                  r = r * (1 - liveVis) + cr * liveVis;
+                  g = g * (1 - liveVis) + cg * liveVis;
+                  b = b * (1 - liveVis) + cb * liveVis;
                 }
               }
             }
