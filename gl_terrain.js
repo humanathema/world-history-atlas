@@ -358,11 +358,16 @@
           : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
 
         if (uHasFabricAtlas == 1 && uZoom >= 80.0) {
-          // Sample seamlessly mirror-tiled real-OSM 256x256 heightfield swatch at the EXACT 1:1 texel scale of city_hf (~1140 texels/grid-unit -> 4.45)!
+          // Sample real-OSM 256x256 heightfield swatch with per-district random rotation + offset (ZERO kaleidoscope/mirror repetition!)
           float fabVis = clamp((uZoom - 80.0) / 70.0, 0.0, 1.0);
           int fabSlot = (uCurYear >= 1935.0 && density < 0.48) ? 5 : regSt;
-          vec2 fuv = vec2(gx, gy) * 4.45;
-          ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
+          vec2 fuvRaw = vec2(gx, gy) * 4.45;
+          ivec2 dCell = ivec2(floor(fuvRaw * 2.0));
+          int rotId = int(hash2(dCell.x, dCell.y, 821) * 4.0) & 3;
+          vec2 offJ = vec2(hash2(dCell.x, dCell.y, 823), hash2(dCell.x, dCell.y, 827));
+          vec2 lf = fract(fuvRaw * 2.0);
+          vec2 rlf = rotId == 0 ? lf : (rotId == 1 ? vec2(lf.y, 1.0 - lf.x) : (rotId == 2 ? vec2(1.0 - lf.x, 1.0 - lf.y) : vec2(1.0 - lf.y, lf.x)));
+          ivec2 tc = ivec2(mod(floor((rlf * 0.5 + offJ) * 256.0), 256.0));
           vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
           int fMat = int(fp.r + 0.5);
           float hVal = fp.g / 25.0;
@@ -464,25 +469,49 @@
               bool isTr = hash2(int(floor(gx * tF)), int(floor(gy * tF)), 719) > 0.62;
               mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
             } else {
-              // Use the exact same 1:1 real-OSM heightfield fabric inside metro_hf urban blocks at high zoom!
-              if (uHasFabricAtlas == 1 && uZoom >= 140.0) {
-                int fabSlot = (uCurYear >= 1935.0 && ep < 135.0) ? 5 : st;
-                vec2 fuv = vec2(gx, gy) * 4.45;
-                ivec2 tc = ivec2(mod(floor(fuv * 256.0), 256.0));
-                vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
-                int fMat = int(fp.r + 0.5);
-                float fh = fp.g / 25.0;
-                if (fMat == 2) mCol = vec3(212.0, 198.0, 164.0);
-                else if (fMat == 3 || fMat == 4 || fMat == 5) mCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(220.0, 208.0, 174.0);
-                else if (fMat == 6 || fMat == 0) { bool isTr = hash2(tc.x, tc.y, 719) > 0.64; mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0); }
-                else mCol = styleRoofColor(st, fMat == 8 ? 1 : 0, fabSlot == 5);
-                float fhNW = texelFetch(uFabricAtlas, ivec3((tc + 255) & 255, fabSlot), 0).g * 10.2;
-                float fhSE = texelFetch(uFabricAtlas, ivec3((tc + 1) & 255, fabSlot), 0).g * 10.2;
-                float fhNW2 = texelFetch(uFabricAtlas, ivec3((tc + 254) & 255, fabSlot), 0).g * 10.2;
-                float gr = (hash2(tc.x, tc.y, 19) - 0.5) * 12.0;
-                float fLit = clamp((fh - fhNW) * 15.0 - (fhSE - fh) * 9.0, -32.0, 32.0);
+              // Rationally extend city_hf's exact 18m pixel-art heightfield architecture DIRECTLY inside metro_hf's real OSM blocks!
+              // Preserves metro_hf's real streets, rivers & parks contiguously out from the core with ZERO mirror-tessellation!
+              if (uZoom >= 140.0) {
+                // Exact 18m heightfield pixel grid matching city_hf (~1140 texels/grid-unit)
+                ivec2 pC = ivec2(floor(vec2(gx, gy) * 1140.0));
+                // Group into organic 3x3 / 4x3 building footprints with 1-texel warm stone/grey alley underlay between blocks!
+                ivec2 bCell = pC >> 2;
+                ivec2 bLoc = pC & 3;
+                float bHash = hash2(bCell.x, bCell.y, 577);
+                bool mergeX = hash2(bCell.x >> 1, bCell.y, 619) > 0.52 && (bCell.x & 1) == 1;
+                bool mergeY = hash2(bCell.x, bCell.y >> 1, 631) > 0.52 && (bCell.y & 1) == 1;
+                bool isAlley = ((!mergeX && bLoc.x == 0) || (!mergeY && bLoc.y == 0));
+                bool isGarden = !isAlley && bHash < (ep < 140.0 ? 0.24 : 0.10);
+                // Compute true 3D heightfield value (0.3 on stone alley, 0.8 on garden, 2.5..5.6 on roofs) + NW/SE neighbors!
+                float hHere = isAlley ? 0.3 : (isGarden ? 0.8 : (2.4 + bHash * 3.2 + (bLoc.x == 2 && bLoc.y == 2 ? 0.7 : 0.0)));
+                ivec2 pNW = pC - ivec2(1, 1);
+                ivec2 bNW = pNW >> 2, lNW = pNW & 3;
+                float bhNW = hash2(bNW.x, bNW.y, 577);
+                bool mXNW = hash2(bNW.x >> 1, bNW.y, 619) > 0.52 && (bNW.x & 1) == 1;
+                bool mYNW = hash2(bNW.x, bNW.y >> 1, 631) > 0.52 && (bNW.y & 1) == 1;
+                bool aNW = ((!mXNW && lNW.x == 0) || (!mYNW && lNW.y == 0));
+                float fhNW = aNW ? 0.3 : (bhNW < (ep < 140.0 ? 0.24 : 0.10) ? 0.8 : (2.4 + bhNW * 3.2 + (lNW.x == 2 && lNW.y == 2 ? 0.7 : 0.0)));
+                ivec2 pSE = pC + ivec2(1, 1);
+                ivec2 bSE = pSE >> 2, lSE = pSE & 3;
+                float bhSE = hash2(bSE.x, bSE.y, 577);
+                bool mXSE = hash2(bSE.x >> 1, bSE.y, 619) > 0.52 && (bSE.x & 1) == 1;
+                bool mYSE = hash2(bSE.x, bSE.y >> 1, 631) > 0.52 && (bSE.y & 1) == 1;
+                bool aSE = ((!mXSE && lSE.x == 0) || (!mYSE && lSE.y == 0));
+                float fhSE = aSE ? 0.3 : (bhSE < (ep < 140.0 ? 0.24 : 0.10) ? 0.8 : (2.4 + bhSE * 3.2 + (lSE.x == 2 && lSE.y == 2 ? 0.7 : 0.0)));
+
+                if (isAlley) {
+                  mCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(216.0, 204.0, 172.0);
+                } else if (isGarden) {
+                  bool isTr = hash2(pC.x, pC.y, 719) > 0.58;
+                  mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
+                } else {
+                  bool isOutMod = uCurYear >= 1925.0 && ep < 135.0 && hash2(bCell.x, bCell.y, 521) > 0.46;
+                  mCol = styleRoofColor(st, (mat == 8 || bHash > 0.55) ? 1 : 0, isOutMod);
+                }
+                float gr = (hash2(pC.x, pC.y, 19) - 0.5) * 12.0;
+                float fLit = clamp((hHere - fhNW) * 14.0 - (fhSE - hHere) * 8.0, -30.0, 30.0);
                 mCol += vec3(gr + fLit, gr + fLit * 0.92, gr * 0.8 + fLit * 0.80);
-                if (fhNW > fh + 0.9 || fhNW2 > fh + 2.3) mCol *= vec3(0.66, 0.66, 0.68);
+                if (fhNW > hHere + 0.9) mCol *= vec3(0.66, 0.66, 0.68);
               } else {
                 bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
                 mCol = styleRoofColor(st, mat == 8 ? 1 : 0, isOutMod);
@@ -512,12 +541,15 @@
         int mat = int(px.r + 0.5);
         float hVal = px.g / 25.0;
         float ep = px.b;
-        float rDist = length((vec2(uf, vf) - 0.5) * 2.0) + (fbm2 - 0.5) * 0.24;
-        float edgeFade = rDist <= 0.55 ? 1.0 : max(0.0, 1.0 - (rDist - 0.55) / 0.45);
+        float rDist = length((vec2(uf, vf) - 0.5) * 2.0) + (fbm2 - 0.5) * 0.18;
+        // Keep iconic historic monuments (Colosseum, Forum, Circus Maximus, Pantheon, Hagia Sophia, etc. -> mat==2)
+        // and the inner historic core permanently locked (rDist <= 0.74 -> edgeFade = 1.0) so they NEVER disappear or get swallowed by generic fabric!
+        bool isLandmark = (mat == 2) || (hVal >= 4.8 && rDist < 0.85);
+        float edgeFade = isLandmark ? 1.0 : (rDist <= 0.72 ? 1.0 : max(0.0, 1.0 - (rDist - 0.72) / 0.28));
         float coreVis = clamp((uZoom - 40.0) / 50.0, 0.0, 1.0);
         float eraCut = uCoreParams.x * 255.0;
-        bool activeCore = (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
-        if (edgeFade > 0.01 && activeCore && !(mat == 0 && rDist > 0.45)) {
+        bool activeCore = isLandmark || (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
+        if (edgeFade > 0.01 && activeCore && !(mat == 0 && rDist > 0.52)) {
           int st = int(uCoreParams.y + 0.5);
           vec3 cCol;
           if (mat == 1) {
