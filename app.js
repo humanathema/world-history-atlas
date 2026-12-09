@@ -1604,13 +1604,25 @@ class AtlasApp {
           const pts = [];
           for (let k = 0; k < poly.length; k++) pts.push(this.gridToScreen(poly[k][0], poly[k][1]));
           if (usePixNet) {
-            ctx.moveTo(snapP(pts[0][0]), snapP(pts[0][1]));
-            for (let k = 1; k < pts.length; k++) {
-              const p0 = pts[k - 1], p1 = pts[k];
+            // Smooth 8-way 22km grid corners with Chaikin midpoint subdivision so regional roads curve organically instead of 45°/90° zigzags!
+            const smoothPts = [pts[0]];
+            for (let k = 1; k < pts.length - 1; k++) {
+              const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
+              if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > maxJump) {
+                smoothPts.push(p1);
+              } else {
+                smoothPts.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+                smoothPts.push([p1[0] * 0.75 + p2[0] * 0.25, p1[1] * 0.75 + p2[1] * 0.25]);
+              }
+            }
+            smoothPts.push(pts[pts.length - 1]);
+            ctx.moveTo(snapP(smoothPts[0][0]), snapP(smoothPts[0][1]));
+            for (let k = 1; k < smoothPts.length; k++) {
+              const p0 = smoothPts[k - 1], p1 = smoothPts[k];
               if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || inLoadedCore((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5)) {
                 ctx.moveTo(snapP(p1[0]), snapP(p1[1]));
               } else {
-                tracePixSeg(p0[0], p0[1], p1[0], p1[1], (eSeed + k * 17) & 65535, pixSubDepth, 0.16);
+                tracePixSeg(p0[0], p0[1], p1[0], p1[1], (eSeed + k * 17) & 65535, Math.max(1, pixSubDepth), 0.20);
                 any = true;
               }
             }
@@ -4258,52 +4270,48 @@ class AtlasApp {
             }
           }
 
-          // 19th-20th c. Regional Conurbation Spread & Commuter Towns in Developed Lowlands (e.g. Southern England, Benelux, Kanto, N. Italy)
-          // Organic interconnected towns & ribbon suburbs interrupted by greenbelt strands of farmland & woodland!
-          if (!isForested && zNow >= 10 && curYear >= 1820 && roughBi < 64 && elevBi < 145 && hClear > 0.34) {
-            const subWave = Math.min(1.0, (curYear - 1820) / 145.0) * Math.min(1.0, (hClear - 0.32) / 0.48);
-            const sprawlF = fbm2 * 0.56 + fbm3 * 0.44 + (useF4 ? (fbm4 - 0.5) * 0.12 : 0);
-            const sprawlCut = 0.77 - subWave * 0.38;
-            if (sprawlF > sprawlCut) {
-              const sDepth = Math.min(1.0, (sprawlF - sprawlCut) / 0.14);
+          // Continuous HYDE-Driven Settlement Hierarchy (mapped directly to real historical deforestation/clearance `hClear`!):
+          // Starts as tiny rural hamlets (hClear 0.18-0.38) -> nucleated market villages (0.38-0.62) -> coalescing modern towns/conurbations (0.62+ & >=1800)
+          if (!isForested && zNow >= 12 && roughBi < 72 && elevBi < 155 && hClear > 0.20) {
+            const eraUrbBoost = curYear <= 1750 ? 0.0 : Math.min(0.32, ((curYear - 1750) / 250.0) * 0.32);
+            const urbDensity = Math.min(1.0, Math.max(0.0, (hClear - 0.18) * 1.15) + eraUrbBoost * Math.max(0, hClear - 0.30));
+            // Real-world geography: urbanisation clusters around real cities, river valleys, coasts & branching ridged corridors (NEVER uniform!)
+            const nidHere = nmap ? nmap[iy * cols + ix] : -1;
+            const cityGrav = nidHere >= 0 ? (urbBoost[nidHere] || 0) * 1.15 : 0;
+            const coastGrav = (landBi > 0.48 && landBi < 0.88) ? 0.12 : 0;
+            const valleyGrav = (elevBi < 48 && roughBi < 22) ? 0.10 : 0;
+            const corridor = (1.0 - Math.abs(fbm1 * 2.0 - 1.0)) * 0.55 + (1.0 - Math.abs(fbm2 * 2.0 - 1.0)) * 0.45;
+            const cluster = fbm3 * 0.60 + (useF4 ? fbm4 * 0.40 : 0.20);
+            const nucField = corridor * 0.52 + cluster * 0.48 + cityGrav + coastGrav + valleyGrav;
+            const nucCut = 1.04 - urbDensity * 0.36;
+            if (nucField > nucCut) {
+              const sDepth = Math.min(1.0, (nucField - nucCut) / 0.12);
               const latU = gGrid.lat0 + gy * degPerRowG, lonU = gGrid.lon0 + gx * degPerColG;
               const isEA = lonU >= 98 && latU < 42, isMd = latU < 44.5 && lonU >= -10 && lonU <= 42;
-              const bx = gx * 360, by = gy * 360;
+              const bx = gx * 380, by = gy * 380;
               const blx = bx - Math.floor(bx), bly = by - Math.floor(by);
               const ch = hash2(Math.floor(bx), Math.floor(by), 641);
               let ur, ug, ub;
-              if (zNow >= 140 && (blx < 0.16 || bly < 0.16)) {
-                ur = 192; ug = 188; ub = 178;
+              if (zNow >= 120 && (blx < 0.18 || bly < 0.18)) {
+                ur = curYear >= 1910 ? 192 : 208; ug = curYear >= 1910 ? 188 : 194; ub = curYear >= 1910 ? 178 : 164;
               } else if (curYear >= 1945 && ch > 0.58) {
-                ur = 152; ug = 156; ub = 162; // Modernist suburban/industrial slab
+                ur = 152; ug = 156; ub = 162;
               } else if (isEA) {
                 ur = ch > 0.5 ? 104 : 92; ug = ch > 0.5 ? 110 : 98; ub = ch > 0.5 ? 120 : 112;
               } else if (isMd) {
-                ur = ch > 0.5 ? 190 : 174; ug = ch > 0.5 ? 96 : 84; ub = ch > 0.5 ? 62 : 54;
+                ur = ch > 0.5 ? 192 : 176; ug = ch > 0.5 ? 96 : 84; ub = ch > 0.5 ? 62 : 54;
+              } else if (lonU >= 66 && lonU < 98 && latU < 35) {
+                ur = ch > 0.5 ? 192 : 178; ug = ch > 0.5 ? 152 : 120; ub = ch > 0.5 ? 108 : 88;
+              } else if (lonU >= -12 && lonU <= 66 && latU >= 12 && latU <= 37) {
+                ur = ch > 0.5 ? 202 : 186; ug = ch > 0.5 ? 172 : 154; ub = ch > 0.5 ? 124 : 108;
               } else {
-                ur = ch > 0.5 ? 148 : 124; ug = ch > 0.5 ? 102 : 112; ub = ch > 0.5 ? 86 : 110; // NW European brick & slate
+                ur = ch > 0.5 ? 148 : 124; ug = ch > 0.5 ? 102 : 112; ub = ch > 0.5 ? 86 : 110;
               }
-              const sLit = zNow >= 140 ? ((blx < 0.5 && bly < 0.5) ? 16 : -14) : ((fbm5 - 0.5) * 18);
-              const sMix = Math.min(0.88, sDepth * (0.55 + subWave * 0.35));
+              const sLit = zNow >= 120 ? ((blx < 0.5 && bly < 0.5) ? 18 : -16) : ((fbm5 - 0.5) * 18);
+              const sMix = Math.min(0.88, sDepth * (0.48 + urbDensity * 0.42));
               r = r * (1 - sMix) + (ur + sLit) * sMix;
               g = g * (1 - sMix) + (ug + sLit * 0.9) * sMix;
               b = b * (1 - sMix) + (ub + sLit * 0.8) * sMix;
-            }
-          }
-
-          // Organic Secondary Country Road & Arterial Web across settled lowlands (connects towns & conurbations naturally, grows denser over time!)
-          if (zNow >= 18 && hClear > 0.16 && roughBi < 88 && elevBi < 165) {
-            const rdHalf = Math.max(0.004, Math.min(0.022, 0.28 / Math.sqrt(zNow)));
-            const onPrimaryWeb = Math.abs(fbm2 - 0.50) < rdHalf;
-            const onSecWeb = curYear >= 1650 && hClear > 0.32 && Math.abs(fbm3 - 0.50) < rdHalf * 0.9;
-            if (onPrimaryWeb || onSecWeb) {
-              const rMix = Math.min(0.72, 0.35 + hClear * 0.45);
-              const rr = curYear >= 1910 ? 196 : 210;
-              const rg = curYear >= 1910 ? 192 : 196;
-              const rb = curYear >= 1910 ? 182 : 164;
-              r = r * (1 - rMix) + rr * rMix;
-              g = g * (1 - rMix) + rg * rMix;
-              b = b * (1 - rMix) + rb * rMix;
             }
           }
 
@@ -5148,10 +5156,10 @@ class AtlasApp {
         }
       }
       const rivPixBlend = z <= 16 ? 0.0 : Math.min(1.0, (z - 16) / 95.0);
-      const rivSnapStep = z >= 120 ? 3 : (z >= 28 ? 2 : 0);
-      const snapR = (v) => rivSnapStep ? Math.round(v / rivSnapStep) * rivSnapStep : v;
-      const meanderAmp = z <= 14 ? 0.0 : Math.min(0.28, (z - 14) / 140.0 * 0.28);
-      const rivMaxDepth = z < 16 ? 0 : (z < 45 ? 1 : (z < 140 ? 2 : (z < 450 ? 3 : 4)));
+      const usePixRiver = z >= 55;
+      const rivPixStep = z >= 140 ? 3 : 2;
+      const meanderAmp = z <= 14 ? 0.0 : Math.min(0.34, (z - 14) / 110.0 * 0.34);
+      const rivMaxDepth = z < 16 ? 0 : (z < 45 ? 1 : (z < 120 ? 2 : (z < 360 ? 3 : 4)));
       const zRivGrow = z <= 20 ? zMul : Math.min(5.6, zMul + Math.log1p((z - 20) * 0.065) * 1.15);
       const bWidths = [0.48 * zRivGrow, 0.92 * zRivGrow, 1.62 * zRivGrow, 2.55 * zRivGrow];
       const mixRivCol = (r0, g0, b0, a) => {
@@ -5166,11 +5174,54 @@ class AtlasApp {
         mixRivCol(14, 40, 66, 0.94),
         mixRivCol(12, 34, 58, 0.98),
       ];
+      // Quantized fractal pixel-art river buffer for close zoom (z >= 55x): ZERO smooth vector straight lines, runs smoothly even during pan!
+      const pixBankNW = usePixRiver ? [] : null;
+      const pixWater = usePixRiver ? [] : null;
+      const pixGlint = usePixRiver ? [] : null;
+      const pixSeen = usePixRiver ? new Set() : null;
+      const stampRivPix = (x0, y0, x1, y1, seed, depth, baseRad) => {
+        const dx = x1 - x0, dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        if (depth > 0 && len > rivPixStep * 4.5 && len < maxJumpRiv) {
+          const h = (hash2(seed, depth, 607) - 0.5) * meanderAmp;
+          const mx = (x0 + x1) * 0.5 - dy * h;
+          const my = (y0 + y1) * 0.5 + dx * h;
+          stampRivPix(x0, y0, mx, my, (seed * 2 + 1) & 65535, depth - 1, baseRad);
+          stampRivPix(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1, baseRad);
+          return;
+        }
+        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) return;
+        const steps = Math.max(1, Math.min(240, Math.ceil(len / (rivPixStep * 0.85))));
+        const invS = 1 / steps;
+        for (let s = 0; s <= steps; s++) {
+          const t = s * invS;
+          const px = x0 + dx * t, py = y0 + dy * t;
+          if (px < -16 || px > W + 16 || py < -16 || py > H + 16) continue;
+          const qx = Math.round(px / rivPixStep);
+          const qy = Math.round(py / rivPixStep);
+          const wMod = 0.74 + 0.52 * hash2((qx >> 2) + seed, qy >> 2, 823);
+          const effR = baseRad * wMod;
+          const rad = effR < 0.55 ? 0 : Math.round(effR);
+          for (let oy = -rad; oy <= rad; oy++) {
+            for (let ox = -rad; ox <= rad; ox++) {
+              if (rad >= 2 && ox * ox + oy * oy > (rad + 0.35) * (rad + 0.35)) continue;
+              const gxP = qx + ox, gyP = qy + oy;
+              const pk = (gxP + 4096) * 8192 + (gyP + 4096);
+              if (pixSeen.has(pk)) continue;
+              pixSeen.add(pk);
+              const sxP = gxP * rivPixStep, syP = gyP * rivPixStep;
+              pixWater.push(sxP, syP);
+              if (rad >= 1 && (ox === -rad || oy === -rad)) pixBankNW.push(sxP - rivPixStep, syP - rivPixStep);
+              if (rad >= 1 && ((gxP + gyP) % 5) === 0 && hash2(gxP, gyP, 41) > 0.58) pixGlint.push(sxP, syP);
+            }
+          }
+        }
+      };
       const traceMeander = (x0, y0, x1, y1, seed, depth) => {
         const dx = x1 - x0, dy = y1 - y0;
         const len = Math.hypot(dx, dy);
         if (depth <= 0 || len <= 16 || len > maxJumpRiv) {
-          ctx.lineTo(snapR(x1), snapR(y1));
+          ctx.lineTo(x1, y1);
           return;
         }
         const h = (hash2(seed, depth, 607) - 0.5) * meanderAmp;
@@ -5180,13 +5231,16 @@ class AtlasApp {
         traceMeander(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1);
       };
 
-      ctx.lineCap = rivSnapStep ? "square" : "round";
-      ctx.lineJoin = rivSnapStep ? "miter" : "round";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const zBoostRiv = usePixRiver ? Math.min(2.1, 0.70 + Math.log1p((z - 55) * 0.015) * 0.58) : 0;
+      const biBaseRad = [0.0, 0.58, 1.30, 2.30];
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
-        const lw = Math.max(0.45, Math.min(bi === 0 ? 3.2 : (bi === 1 ? 6.0 : (bi === 2 ? 10.5 : 16.0)), bWidths[bi]));
-        ctx.beginPath();
+        const lw = Math.max(0.45, Math.min(bi === 0 ? 2.4 : (bi === 1 ? 4.8 : (bi === 2 ? 8.0 : 12.0)), bWidths[bi]));
+        const pixRad = usePixRiver ? (biBaseRad[bi] * zBoostRiv) : 0;
+        if (!usePixRiver) ctx.beginPath();
         let anySeg = false;
         for (let i = 0; i < arr.length; i += 6) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3], mgx = arr[i + 4], mgy = arr[i + 5];
@@ -5214,27 +5268,28 @@ class AtlasApp {
             }
           }
           if (inRealHf) continue;
-          ctx.moveTo(snapR(x0), snapR(y0));
-          if (rivMaxDepth > 0) traceMeander(x0, y0, x1, y1, (bi * 9973 + i * 7) & 65535, rivMaxDepth);
-          else ctx.lineTo(snapR(x1), snapR(y1));
-          anySeg = true;
-        }
-        if (anySeg) {
-          // Subtle NW bank shadow at close zoom so pixel rivers blend seamlessly into terrain!
-          if (rivPixBlend > 0.15 && lw >= 2.2) {
-            ctx.lineWidth = lw + 2.0;
-            ctx.strokeStyle = `rgba(30, 50, 32, ${(0.34 * rivPixBlend).toFixed(2)})`;
-            ctx.stroke();
+          if (usePixRiver) {
+            stampRivPix(x0, y0, x1, y1, (bi * 9973 + i * 7) & 65535, rivMaxDepth, pixRad);
+          } else {
+            ctx.moveTo(x0, y0);
+            if (rivMaxDepth > 0) traceMeander(x0, y0, x1, y1, (bi * 9973 + i * 7) & 65535, rivMaxDepth);
+            else ctx.lineTo(x1, y1);
+            anySeg = true;
           }
+        }
+        if (!usePixRiver && anySeg) {
           ctx.lineWidth = lw;
           ctx.strokeStyle = bCols[bi];
           ctx.stroke();
-          if (rivPixBlend > 0.15 && lw >= 2.4) {
-            ctx.lineWidth = Math.max(1.0, lw * 0.34);
-            ctx.strokeStyle = `rgba(66, 128, 166, ${(0.46 * rivPixBlend).toFixed(2)})`;
-            ctx.stroke();
-          }
         }
+      }
+      if (usePixRiver && pixWater.length) {
+        ctx.fillStyle = `rgba(32, 52, 34, ${(0.28 + rivPixBlend * 0.22).toFixed(2)})`;
+        for (let i = 0; i < pixBankNW.length; i += 2) ctx.fillRect(pixBankNW[i], pixBankNW[i + 1], rivPixStep, rivPixStep);
+        ctx.fillStyle = mixRivCol(14, 40, 66, 0.96);
+        for (let i = 0; i < pixWater.length; i += 2) ctx.fillRect(pixWater[i], pixWater[i + 1], rivPixStep, rivPixStep);
+        ctx.fillStyle = `rgba(60, 120, 158, ${(0.35 + rivPixBlend * 0.42).toFixed(2)})`;
+        for (let i = 0; i < pixGlint.length; i += 2) ctx.fillRect(pixGlint[i], pixGlint[i + 1], rivPixStep, rivPixStep);
       }
       // Pass 3: Polity-Controlled Navigable River Spines — macro/regional ONLY (z < 20x) & uses cached _rivProjArr!
       if (z < 20 && this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
