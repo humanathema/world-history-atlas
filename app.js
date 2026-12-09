@@ -293,7 +293,7 @@ class AtlasApp {
             this.render();
           }
         }).catch(() => {});
-      this.fetchRetry("data/urban_epoch.bin?v=2", 2)
+      this.fetchRetry("data/urban_epoch.bin?v=3", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
           if (ab) {
@@ -8402,14 +8402,14 @@ class AtlasApp {
         const dy = e.clientY - this.dragStart[1];
         if (Math.abs(dx) + Math.abs(dy) > 3) this.dragMoved = true;
         if (this.projection === "globe") {
-          const degPerPx = 0.28 / Math.max(0.7, this.zoom);
-          let nLon = (this.dragStart[4] - dx * degPerPx) % 360.0;
+          // Exact 1:1 spherical drag scale — NEVER reset camX/camY here (prevents violent camera snap after off-center wheel zoom!)
+          const degPerPx = (180.0 / Math.PI) / Math.max(20.0, this.rows * 0.46 * this.zoom);
+          const lonScale = degPerPx / Math.max(0.25, Math.cos(this.dragStart[5] * Math.PI / 180));
+          let nLon = (this.dragStart[4] - dx * lonScale) % 360.0;
           if (nLon > 180.0) nLon -= 360.0;
           if (nLon < -180.0) nLon += 360.0;
           this.globeLon = nLon;
           this.globeLat = Math.max(-80.0, Math.min(80.0, this.dragStart[5] + dy * degPerPx));
-          this.camX = this.cols * 0.5;
-          this.camY = this.rows * 0.5;
         } else {
           this.camX = this.dragStart[2] - dx / this.zoom;
           this.camY = this.dragStart[3] - dy / this.zoom;
