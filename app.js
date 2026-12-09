@@ -293,7 +293,7 @@ class AtlasApp {
             this.render();
           }
         }).catch(() => {});
-      this.fetchRetry("data/urban_epoch.bin?v=1", 2)
+      this.fetchRetry("data/urban_epoch.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
           if (ab) {
