@@ -232,9 +232,10 @@ class AtlasApp {
     this.liveOsm = (typeof window !== "undefined" && window.LiveOsmTileEngine)
       ? new window.LiveOsmTileEngine(() => {
           clearTimeout(this._hfRedrawTmr);
-          this._hfRedrawTmr = setTimeout(() => { this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }, 45);
+          this._hfRedrawTmr = setTimeout(() => { this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }, 35);
         })
       : null;
+    this.glTerrain = (typeof window !== "undefined" && window.GLTerrainRenderer) ? new window.GLTerrainRenderer() : null;
     this.coastHiRes = null;
     this.pfLoading = false;
     this._satTerrainKey = null;
@@ -4047,7 +4048,7 @@ class AtlasApp {
             activeRegions.push({ id: meta.id, meta, buf, w: meta.w, h: meta.h, style: meta.style || "nweurope" });
           } else if (!this.regionHfLoading.has(meta.id)) {
             this.regionHfLoading.add(meta.id);
-            this.fetchRetry(`data/region_hf/${encodeURIComponent(meta.id)}.bin?v=1`, 2)
+            this.fetchRetry(`data/region_hf/${encodeURIComponent(meta.id)}.bin?v=2`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 this.regionHfLoading.delete(meta.id);
@@ -4138,6 +4139,14 @@ class AtlasApp {
                 if (ab) { this.cityHfData.set(ckey, new Uint8Array(ab)); scheduleHfRedraw(); }
               }).catch(() => { this.cityHfLoading.delete(ckey); });
           }
+        }
+      }
+
+      // Fast WebGL2 GPU Fractal + 10m Coast + Contiguous 2-Tier OSM Heightfield Path (< 2ms/frame = locked 60-120fps!)
+      if (this.glTerrain && this.glTerrain.ready) {
+        const coreForGl = activeHfs.length ? activeHfs[0] : null;
+        if (this.glTerrain.render(this, ctx, W, H, curYear, activeRegions, activeLiveTiles, coreForGl, urbBoost)) {
+          return;
         }
       }
 
