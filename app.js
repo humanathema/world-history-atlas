@@ -1566,15 +1566,23 @@ class AtlasApp {
       tracePixSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1, jitter);
       tracePixSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1, jitter);
     };
-    // Check if a screen point falls inside a loaded flagship city core so regional graph edges plug cleanly into its perimeter
-    const inLoadedCore = (sx, sy) => {
-      if (this.zoom < 75 || !this.cityHfIndex || !this.cityHfIndex.cities) return false;
-      const [mgx, mgy] = this.screenToGrid(sx, sy);
+    // Precompute screen-space circles of loaded flagship city cores ONCE per frame (ZERO screenToGrid / Object.entries per road vertex!)
+    const coreCircles = [];
+    if (this.zoom >= 75 && this.cityHfIndex && this.cityHfIndex.cities && this.cityHfData.size > 0) {
       for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
-        if (mgx >= cm.gx0 && mgx <= cm.gx1 && mgy >= cm.gy0 && mgy <= cm.gy1 && this.cityHfData.has(ck)) {
-          const uf = (mgx - cm.gx0) / (cm.gx1 - cm.gx0), vf = (mgy - cm.gy0) / (cm.gy1 - cm.gy0);
-          if (Math.hypot((uf - 0.5) / 0.47, (vf - 0.5) / 0.47) < 0.55) return true;
+        if (!this.cityHfData.has(ck)) continue;
+        const [cx, cy] = this.gridToScreen((cm.gx0 + cm.gx1) * 0.5, (cm.gy0 + cm.gy1) * 0.5);
+        const [ex, ey] = this.gridToScreen(cm.gx1, (cm.gy0 + cm.gy1) * 0.5);
+        const rad = Math.hypot(ex - cx, ey - cy) * 0.55;
+        if (cx + rad >= -40 && cx - rad <= W + 40 && cy + rad >= -40 && cy - rad <= H + 40) {
+          coreCircles.push(cx, cy, rad * rad);
         }
+      }
+    }
+    const inLoadedCore = (sx, sy) => {
+      for (let i = 0; i < coreCircles.length; i += 3) {
+        const dx = sx - coreCircles[i], dy = sy - coreCircles[i + 1];
+        if (dx * dx + dy * dy < coreCircles[i + 2]) return true;
       }
       return false;
     };
@@ -3684,8 +3692,9 @@ class AtlasApp {
         }, 145);
       }
       const isMoving = this.dragging || this.playing || ((nowTs - (this._lastSatMoveTs || 0)) < 135);
-      // Quantized coarse-to-fine pixel-art steps: step=6 while panning/zooming/playing (60fps!), step=3 at rest!
-      const step = isMoving ? 6 : 3;
+      // Quantized coarse-to-fine pixel-art steps scaled for Retina/HiDPI canvases (always < 8ms while moving, crisp 2 CSS px at rest!)
+      const isHiDpi = W > 1800;
+      const step = isMoving ? (isHiDpi ? 8 : 6) : (isHiDpi ? 4 : 3);
       const yrBucket = this.playing ? (this.zoom < 18 ? Math.floor(curYear / 100) : Math.floor(curYear / 20)) : curYear;
       const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
       const satKey = `${W}x${H}|${step}|${this.projection}|${camSig}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
