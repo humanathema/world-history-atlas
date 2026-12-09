@@ -4538,7 +4538,7 @@ class AtlasApp {
               if (mat === 6 && ep < mh.eraCut - 18) continue;
 
               const rNorm = Math.hypot((uf - 0.5) / 0.46, (vf - 0.5) / 0.46) + (fbm2 - 0.5) * 0.22;
-              const edgeFade = mat === 1
+              let edgeFade = mat === 1
                 ? Math.min(1.0, Math.min(uf, 1 - uf, vf, 1 - vf) / 0.14)
                 : (rNorm <= 0.58 ? 1.0 : Math.max(0.0, 1.0 - (rNorm - 0.58) / 0.40));
               if (edgeFade <= 0.01) continue;
