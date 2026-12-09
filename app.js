@@ -3651,7 +3651,7 @@ class AtlasApp {
     renderFractalSatelliteTerrain(ctx, W, H) {
       const isGlobe = this.projection === "globe";
       const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
-      const camSig = `${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}`;
+      const camSig = `${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}`;
       const nowTs = performance.now();
       if (this._lastSatCamSig !== camSig) {
         this._lastSatCamSig = camSig;
@@ -4774,7 +4774,7 @@ class AtlasApp {
     const W = this.canvas.width;
     const H = this.canvas.height;
     const o = this.opts;
-    const staticKey = `${W}x${H}|${this.projection}|${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
+    const staticKey = `${W}x${H}|${this.projection}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
       // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
@@ -7729,8 +7729,19 @@ class AtlasApp {
   bindUI() {
     window.addEventListener("resize", () => this.resize());
 
+    // Coalesce high-frequency 120Hz mousemove / trackpad wheel events into 1 smooth rAF render per frame!
+    const scheduleRender = () => {
+      if (this._rafRenderPending) return;
+      this._rafRenderPending = true;
+      requestAnimationFrame(() => {
+        this._rafRenderPending = false;
+        this.render();
+      });
+    };
+
     // Pan & zoom (or 3D spherical rotation when in 'globe' mode!)
     this.canvas.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
       this.dragging = true;
       this.dragMoved = false;
       this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat];
@@ -7753,7 +7764,7 @@ class AtlasApp {
           this.camX = this.dragStart[2] - dx / this.zoom;
           this.camY = this.dragStart[3] - dy / this.zoom;
         }
-        this.render();
+        scheduleRender();
       } else if (!this.pinnedInsp) {
         const rect = this.canvas.getBoundingClientRect();
         const [gx, gy] = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
@@ -7762,43 +7773,43 @@ class AtlasApp {
     });
     window.addEventListener("mouseup", (e) => {
       if (this.dragging && !this.dragMoved) {
-        // Click pins the Inspector on this location so you can freely scroll/read the Town Chronicle!
+        // Click pins the Inspector on this location without hijacking or snapping the camera!
         const rect = this.canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
         const [cgx, cgy] = this.screenToGrid(sx, sy);
         this.pinnedInsp = { gx: cgx, gy: cgy };
         this.updateInspector(cgx, cgy);
-        for (const nd of this.world.nodes) {
-          if (/^(desert|steppe|forest|farmland)\s+\d/.test(nd.name)) continue;
-          const [nx, ny] = this.gridToScreen(nd.gx, nd.gy);
-          if (Math.hypot(sx - nx, sy - ny) < 12) {
-            const [ppx, ppy] = this.gridToProj(nd.gx, nd.gy);
-            this.camX = ppx;
-            this.camY = ppy;
-            this.zoom = Math.max(24.0, this.zoom);
-            this.render();
-            break;
-          }
-        }
       }
       const wasDrag = this.dragging && this.dragMoved;
       this.dragging = false;
-      if (wasDrag) { this.staticFrameKey = null; this.render(); }
+      if (wasDrag) { this.staticFrameKey = null; scheduleRender(); }
     });
+    window.addEventListener("blur", () => { this.dragging = false; });
 
     this.canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
+      // Normalize mouse wheel vs. smooth Mac trackpad pixel deltas (and ignore deltaY === 0 horizontal scroll!)
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 24;
+      else if (e.deltaMode === 2) dy *= 300;
+      if (Math.abs(dy) < 0.01) return;
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
-      const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
-      this.zoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
+      // Smooth proportional exponential zoom (gentle on Mac trackpads, responsive on mouse wheels, ZERO giant jumps!)
+      const clampedDy = Math.max(-140, Math.min(140, dy));
+      const factor = Math.exp(-clampedDy * (e.ctrlKey ? 0.0085 : 0.0028));
+      const nextZoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
+      if (!Number.isFinite(nextZoom) || nextZoom === this.zoom) return;
+      this.zoom = nextZoom;
       const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
-      this.camX += pxBefore - pxAfter;
-      this.camY += pyBefore - pyAfter;
-      this.render();
+      if (Number.isFinite(pxBefore) && Number.isFinite(pxAfter) && Number.isFinite(pyBefore) && Number.isFinite(pyAfter)) {
+        this.camX += pxBefore - pxAfter;
+        this.camY += pyBefore - pyAfter;
+      }
+      scheduleRender();
     }, { passive: false });
 
     // Mobile & touch controls: 1-finger pan / 3D globe rotation, 2-finger pinch-to-zoom, tap to inspect
