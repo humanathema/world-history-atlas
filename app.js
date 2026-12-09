@@ -1670,12 +1670,38 @@ class AtlasApp {
           for (let k = 0; k < hMeta.years.length; k++) if (hMeta.years[k] <= curYrH) hIdx = k;
           hydeOff = hIdx * this.rows * this.cols;
         }
-        const drawDendriticRoads = (list) => {
+        const getRoadProj = (key, list) => {
+          if (this.projection === "globe") return null;
+          if (!this._roadProjCache || this._roadProjKey !== this.projection) {
+            this._roadProjKey = this.projection;
+            this._roadProjCache = new Map();
+          }
+          let arr = this._roadProjCache.get(key);
+          if (!arr) {
+            arr = list.map((pts) => {
+              const out = new Float32Array(pts.length * 2);
+              for (let k = 0; k < pts.length; k++) {
+                const [px, py] = this.latLonToProj(pts[k][1], pts[k][0]);
+                out[k * 2] = px; out[k * 2 + 1] = py;
+              }
+              return out;
+            });
+            this._roadProjCache.set(key, arr);
+          }
+          return arr;
+        };
+        const drawDendriticRoads = (list, cacheKey) => {
           if (!list || !list.length || !polPixH) return;
+          const projArr = getRoadProj(cacheKey, list);
           const byPid = new Map();
           for (let i = 0; i < list.length; i++) {
             const pts = list[i];
             if (!pts || pts.length < 2) continue;
+            const rp = projArr ? projArr[i] : null;
+            const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+            const lastIdx = (pts.length - 1) * 2;
+            const [xL, yL] = rp ? this.projToScreen(rp[lastIdx], rp[lastIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[pts.length - 1][1], pts[pts.length - 1][0]));
+            if ((x0 < -80 && xL < -80) || (x0 > W + 80 && xL > W + 80) || (y0 < -80 && yL < -80) || (y0 > H + 80 && yL > H + 80)) continue;
             const mid = pts[pts.length >> 1];
             const gx = Math.round(((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0)) * (this.cols - 1));
             const gy = Math.round(((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0)) * (this.rows - 1));
@@ -1684,17 +1710,15 @@ class AtlasApp {
             const pid = polPixH[pixIdx];
             if (!pid) continue;
             if (this.hoverPolity && pid !== this.hoverPolity) continue;
-            // Local landscape embedding density [0..1] from real HYDE agricultural clearing!
             const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
-            // Combine road span + local HYDE civilizational density into 4 smooth dendritic tiers
             const score = span * 1.4 + dens * 0.48;
             const tier = score >= 0.72 ? 0 : (score >= 0.45 ? 1 : (score >= 0.25 ? 2 : 3));
             if (tier === 2 && z < 3.4) continue;
             if (tier === 3 && z < 6.0) continue;
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
-            rec[tier].push(pts);
+            rec[tier].push(i);
           }
           ctx.lineCap = usePixNet ? "square" : "round";
           ctx.lineJoin = usePixNet ? "miter" : "round";
@@ -1704,7 +1728,6 @@ class AtlasApp {
             { lw: Math.max(0.8, Math.min(1.7, 0.85 * zScale)), op: 0.68, foliageW:  4.2 * Math.min(1.4, zScale), foliageOp: 0.08, casing: false },
             { lw: Math.max(0.5, Math.min(1.1, 0.55 * zScale)), op: 0.52, foliageW:  0.0,                         foliageOp: 0.00, casing: false },
           ];
-          // Blend toward sunlit stone/earth at close zoom while keeping >= 48% vivid polity color so empire control propagates visibly!
           const landBlend = z <= 18 ? 0.0 : Math.min(0.52, (z - 18) / 90.0);
           for (const [pid, tiers] of byPid.entries()) {
             const rgb = this.polRgb.get(pid);
@@ -1716,33 +1739,31 @@ class AtlasApp {
             const g = Math.round(pg * (1 - landBlend) + 200 * landBlend);
             const b = Math.round(pb * (1 - landBlend) + 160 * landBlend);
             for (let t = 3; t >= 0; t--) {
-              const segs = tiers[t];
-              if (!segs.length) continue;
+              const segIdxs = tiers[t];
+              if (!segIdxs.length) continue;
               const sp = tierSpecs[t];
               ctx.beginPath();
               let anyH = false;
-              for (let i = 0; i < segs.length; i++) {
-                const pts = segs[i];
-                const [x0, y0] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                const last = pts[pts.length - 1];
-                const [xL, yL] = this.projToScreen(...this.latLonToProj(last[1], last[0]));
-                if ((x0 < -60 && xL < -60) || (x0 > W + 60 && xL > W + 60) || (y0 < -60 && yL < -60) || (y0 > H + 60 && yL > H + 60)) continue;
+              for (let s = 0; s < segIdxs.length; s++) {
+                const idx = segIdxs[s];
+                const pts = list[idx];
+                const rp = projArr ? projArr[idx] : null;
+                const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
                 ctx.moveTo(usePixNet ? snapP(x0) : x0, usePixNet ? snapP(y0) : y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
-                  const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+                  const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   if (Math.hypot(xk - px, yk - py) > maxJump || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
                     ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
                   } else {
-                    if (usePixNet) tracePixSeg(px, py, xk, yk, (pid * 131 + i * 31 + k) & 65535, pixSubDepth, 0.16);
-                    else ctx.lineTo(xk, yk);
+                    if (usePixNet && pixSubDepth > 0) tracePixSeg(px, py, xk, yk, (pid * 131 + idx * 31 + k) & 65535, pixSubDepth, 0.16);
+                    else ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
                     anyH = true;
                   }
                   px = xk; py = yk;
                 }
               }
               if (anyH) {
-                // Soft space-filling "foliage" canopy along densely embedded real roads (fades out at close landscape zoom!)
                 if (sp.foliageW > 0 && landBlend < 0.92) {
                   ctx.lineWidth = sp.foliageW;
                   ctx.strokeStyle = `rgba(${pr},${pg},${pb},${(sp.foliageOp * baseAlpha * (1 - landBlend)).toFixed(2)})`;
@@ -1762,46 +1783,68 @@ class AtlasApp {
             }
           }
         };
-        if (curYrH >= -250) drawDendriticRoads(this.histRoads.darmc);
-        if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya);
+        if (curYrH >= -250) drawDendriticRoads(this.histRoads.darmc, "darmc");
+        if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-2. Real Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), tinted by controlling polity!
+      // 0a-2. Real Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), pre-projected & tinted by controlling polity!
       if (this.modernTransport && z >= 2.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
           const gGrid = this.world.grid;
-          const drawModLayer = (list, lw, op) => {
+          const drawModLayer = (list, cacheKey, lw, op) => {
             if (!list || !list.length) return;
+            let projArr = null;
+            if (this.projection !== "globe") {
+              if (!this._roadProjCache || this._roadProjKey !== this.projection) {
+                this._roadProjKey = this.projection;
+                this._roadProjCache = new Map();
+              }
+              projArr = this._roadProjCache.get(cacheKey);
+              if (!projArr) {
+                projArr = list.map((pts) => {
+                  const out = new Float32Array(pts.length * 2);
+                  for (let k = 0; k < pts.length; k++) {
+                    const [px, py] = this.latLonToProj(pts[k][1], pts[k][0]);
+                    out[k * 2] = px; out[k * 2 + 1] = py;
+                  }
+                  return out;
+                });
+                this._roadProjCache.set(cacheKey, projArr);
+              }
+            }
             const byPid = new Map();
             for (let i = 0; i < list.length; i++) {
               const pts = list[i];
-              const p0 = pts[0], pL = pts[pts.length - 1];
-              const [x0, y0] = this.projToScreen(...this.latLonToProj(p0[1], p0[0]));
-              const [xL, yL] = this.projToScreen(...this.latLonToProj(pL[1], pL[0]));
+              const rp = projArr ? projArr[i] : null;
+              const lastIdx = (pts.length - 1) * 2;
+              const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+              const [xL, yL] = rp ? this.projToScreen(rp[lastIdx], rp[lastIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[pts.length - 1][1], pts[pts.length - 1][0]));
               if ((x0 < -40 && xL < -40) || (x0 > W + 40 && xL > W + 40) || (y0 < -40 && yL < -40) || (y0 > H + 40 && yL > H + 40)) continue;
               const mid = pts[pts.length >> 1];
               const gx = Math.min(this.cols - 1, Math.max(0, Math.round((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
               const gy = Math.min(this.rows - 1, Math.max(0, Math.round((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
               const pid = polPixM ? polPixM[gy * this.cols + gx] : 0;
               if (!byPid.has(pid)) byPid.set(pid, []);
-              byPid.get(pid).push(pts);
+              byPid.get(pid).push(i);
             }
-            for (const [pid, arr] of byPid.entries()) {
+            for (const [pid, idxs] of byPid.entries()) {
               const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
               const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
               const a = isHov ? 0.92 : (this.hoverPolity > 0 ? 0.14 : op * baseAlpha);
               if (a <= 0.02) continue;
               ctx.beginPath();
-              for (let i = 0; i < arr.length; i++) {
-                const pts = arr[i];
-                let [px, py] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                ctx.moveTo(px, py);
+              for (let s = 0; s < idxs.length; s++) {
+                const idx = idxs[s];
+                const pts = list[idx];
+                const rp = projArr ? projArr[idx] : null;
+                let [px, py] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+                ctx.moveTo(usePixNet ? snapP(px) : px, usePixNet ? snapP(py) : py);
                 for (let k = 1; k < pts.length; k++) {
-                  const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
-                  else ctx.lineTo(xk, yk);
+                  const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+                  if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                  else ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
                   px = xk; py = yk;
                 }
               }
@@ -1813,44 +1856,19 @@ class AtlasApp {
             }
           };
           const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
-          drawModLayer(this.modernTransport.rail_major, Math.max(0.85, Math.min(1.8, 0.95 * zScale)), 0.68 * railProg);
+          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(0.85, Math.min(1.8, 0.95 * zScale)), 0.68 * railProg);
           if (curYrM >= 1885 && z >= 3.2) {
             const regProg = Math.min(1.0, (curYrM - 1880) / 45.0);
-            drawModLayer(this.modernTransport.rail_reg, Math.max(0.65, Math.min(1.3, 0.72 * zScale)), 0.56 * regProg);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.65, Math.min(1.3, 0.72 * zScale)), 0.56 * regProg);
           }
           if (curYrM >= 1935 && z >= 3.0) {
             const hwyProg = Math.min(1.0, (curYrM - 1930) / 50.0);
-            drawModLayer(this.modernTransport.road_major, Math.max(0.75, Math.min(1.5, 0.80 * zScale)), 0.58 * hwyProg);
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.75, Math.min(1.5, 0.80 * zScale)), 0.58 * hwyProg);
           }
         }
       }
 
-      // 0b. Persistent Cumulative Baseline Infrastructure (consistent weight & dark casing at macro zoom
-      //     so non-polity corridors read as warm neutral parchment-ivory — same visual grammar, zero fading!)
-      if (cache.persistentSubs && cache.persistentSubs.length && z >= 1.8 && this.netWeight > 0.05) {
-        ctx.beginPath();
-        let anyPS = false;
-        for (let i = 0; i < cache.persistentSubs.length; i++) {
-          const [wHub, pts] = cache.persistentSubs[i];
-          if (z < 2.6 && wHub < 1.10) continue;
-          const s0 = this.gridToScreen(pts[0][0], pts[0][1]);
-          const sL = this.gridToScreen(pts[pts.length - 1][0], pts[pts.length - 1][1]);
-          if ((s0[0] < -40 && sL[0] < -40) || (s0[0] > W + 40 && sL[0] > W + 40) || (s0[1] < -40 && sL[1] < -40) || (s0[1] > H + 40 && sL[1] > H + 40)) continue;
-          ctx.moveTo(s0[0], s0[1]);
-          let prev = s0;
-          for (let k = 1; k < pts.length; k++) {
-            const sk = this.gridToScreen(pts[k][0], pts[k][1]);
-            if (Math.hypot(sk[0] - prev[0], sk[1] - prev[1]) > maxJump) ctx.moveTo(sk[0], sk[1]);
-            else { ctx.lineTo(sk[0], sk[1]); anyPS = true; }
-            prev = sk;
-          }
-        }
-        if (anyPS) {
-          ctx.lineWidth = Math.max(0.75, Math.min(1.4, 0.85 * zScale));
-          ctx.strokeStyle = `rgba(232, 220, 192, ${(0.52 * baseAlpha).toFixed(2)})`;
-          ctx.stroke();
-        }
-      }
+      // 0b. Persistent Cumulative Baseline Infrastructure (removed legacy stubby persistentSubs valley spurs!)
       if (cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
         const lwP = Math.max(1.25, Math.min(2.2, 1.35 * zScale));
         if (baseCaseA > 0.08) {
@@ -3823,10 +3841,10 @@ class AtlasApp {
         }
       }
 
-      // Prepare 840 Low-Res Real-OSM World City Heightfields — pre-fetched & visible at true geographic scale (zNow >= 5.0x)!
+      // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
-      const miniVis = zNow <= 5.0 ? 0.0 : Math.min(1.0, (zNow - 5.0) / 8.0);
-      if (zNow >= 5.0 && this._miniHfList && this._miniHfList.length) {
+      const miniVis = zNow <= 10.0 ? 0.0 : Math.min(1.0, (zNow - 10.0) / 10.0);
+      if (zNow >= 10.0 && this._miniHfList && this._miniHfList.length) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.6, maxGx = Math.max(vgx0, vgx1) + 0.6;
@@ -4892,50 +4910,78 @@ class AtlasApp {
         if (tier === 3) ripWide.push(spts);
         else if (tier === 2 && z >= 2.5) ripMed.push(spts);
 
-        // Split multi-segment rivers into headwater -> mid -> mouth tapered sub-chains
+        // Split multi-segment rivers into headwater -> mid -> mouth tapered sub-chains (ZERO screenToGrid calls!)
+        const gG = this.world.grid;
+        const invDegCol = (this.cols - 1) / (gG.lon1 - gG.lon0);
+        const invDegRow = (this.rows - 1) / (gG.lat1 - gG.lat0);
         const nSeg = n - 1;
         for (let k = 0; k < nSeg; k++) {
           const pA = spts[k], pB = spts[k + 1];
+          if ((pA[0] < -80 && pB[0] < -80) || (pA[0] > W + 80 && pB[0] > W + 80) || (pA[1] < -80 && pB[1] < -80) || (pA[1] > H + 80 && pB[1] > H + 80)) continue;
           if (Math.hypot(pB[0] - pA[0], pB[1] - pA[1]) > maxJumpRiv) continue;
+          // Fast native (lon, lat) -> (gx, gy) midpoint (pure arithmetic, zero inverse trig!)
+          const mgx = (0.5 * (pts[k][0] + pts[k + 1][0]) - gG.lon0) * invDegCol;
+          const mgy = (0.5 * (pts[k][1] + pts[k + 1][1]) - gG.lat0) * invDegRow;
+          if (z >= 10) {
+            const mc = Math.round(mgx), mr = Math.round(mgy);
+            if (mc >= 0 && mc < this.cols && mr >= 0 && mr < this.rows && this.terrain[(mr * this.cols + mc) * 4] <= 1) continue;
+          }
           const t = nSeg > 1 ? k / (nSeg - 1) : 1.0;
           const w = w0 + (w1 - w0) * t;
           const bi = w >= 2.0 ? 3 : (w >= 1.25 ? 2 : (w >= 0.78 ? 1 : 0));
-          wBuckets[bi].push(pA[0], pA[1], pB[0], pB[1]);
+          wBuckets[bi].push(pA[0], pA[1], pB[0], pB[1], mgx, mgy);
         }
       }
 
-      // Pass 1: Lush satellite riparian alluvial vegetation corridors (green river valleys & oases!)
-      const strokeRip = (list, lw, col) => {
-        if (!list.length) return;
-        ctx.beginPath();
-        for (let i = 0; i < list.length; i++) {
-          const sp = list[i];
-          ctx.moveTo(sp[0][0], sp[0][1]);
-          for (let k = 1; k < sp.length; k++) {
-            if (Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][1] - sp[k - 1][1]) > maxJumpRiv) ctx.moveTo(sp[k][0], sp[k][1]);
-            else ctx.lineTo(sp[k][0], sp[k][1]);
+      // Pass 1: Riparian alluvial green corridors — ONLY at macro/regional zoom (z < 18x; fractal pixel terrain handles close zoom!)
+      if (z < 18) {
+        const ripAlpha = z <= 10 ? 1.0 : Math.max(0.0, 1.0 - (z - 10) / 8.0);
+        const strokeRip = (list, lw, col) => {
+          if (!list.length) return;
+          ctx.beginPath();
+          for (let i = 0; i < list.length; i++) {
+            const sp = list[i];
+            ctx.moveTo(sp[0][0], sp[0][1]);
+            for (let k = 1; k < sp.length; k++) {
+              if (Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][1] - sp[k - 1][1]) > maxJumpRiv) ctx.moveTo(sp[k][0], sp[k][1]);
+              else ctx.lineTo(sp[k][0], sp[k][1]);
+            }
           }
+          ctx.lineWidth = lw;
+          ctx.strokeStyle = col;
+          ctx.stroke();
+        };
+        if (ripWide.length) {
+          strokeRip(ripWide, Math.max(3.6, Math.min(14.0, 4.6 * zMul)), `rgba(62, 106, 46, ${(0.24 * ripAlpha).toFixed(2)})`);
+          strokeRip(ripWide, Math.max(2.2, Math.min(8.5, 2.7 * zMul)), `rgba(44, 88, 38, ${(0.34 * ripAlpha).toFixed(2)})`);
         }
-        ctx.lineWidth = lw;
-        ctx.strokeStyle = col;
-        ctx.stroke();
-      };
-      if (ripWide.length) {
-        strokeRip(ripWide, Math.max(3.6, Math.min(14.0, 4.6 * zMul)), "rgba(62, 106, 46, 0.24)");
-        strokeRip(ripWide, Math.max(2.2, Math.min(8.5, 2.7 * zMul)), "rgba(44, 88, 38, 0.34)");
-      }
-      if (ripMed.length) {
-        strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
+        if (ripMed.length) {
+          strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), `rgba(56, 98, 44, ${(0.24 * ripAlpha).toFixed(2)})`);
+        }
       }
 
-      // Pass 2: Commensurate Multi-Scale Rivers — sleek dark ocean-blue naturally tapering dendritic network up to z < 75x,
-      // seamlessly evolving into a quantized fractal pixel-art meandering river renderer (preserving dendritic tapering!) at z >= 75x!
-      const useFracRiv = z >= 75 && !this.dragging && !this.playing && ((performance.now() - (this._lastSatMoveTs || 0)) >= 135);
-      const rivPixStep = z >= 140 ? 3 : 2;
-      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 28)))) : 0;
-      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 75) / 85.0) : 0.0;
-      const zRivScale = zMul;
-      const bWidths = [0.50 * zRivScale, 0.95 * zRivScale, 1.65 * zRivScale, 2.55 * zRivScale];
+      // Pass 2: ONE Unified, Commensurate Multi-Scale River Renderer (ZERO binary 75x cliff, ZERO flipping while dragging, ZERO screenToGrid!)
+      // Smoothly tapers dendritic width & ramps deterministic meanders + pixel snapping continuously from 1x -> 10,000x!
+      const loadedMetros = [];
+      if (z >= 4 && this.metroHfIndex && this.metroHfIndex.cities && this.metroHfData.size > 0) {
+        for (const [ck, cm] of Object.entries(this.metroHfIndex.cities)) {
+          const mbuf = this.metroHfData.get(ck);
+          if (mbuf) loadedMetros.push({ cm, mbuf, padX: (cm.gx1 - cm.gx0) * 0.06, padY: (cm.gy1 - cm.gy0) * 0.06, mw: cm.w || 400, mh: cm.h || 260 });
+        }
+      }
+      const loadedCores = [];
+      if (z >= 45 && this.cityHfIndex && this.cityHfIndex.cities && this.cityHfData.size > 0) {
+        for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
+          if (this.cityHfData.has(ck)) loadedCores.push({ cm, padX: (cm.gx1 - cm.gx0) * 0.10, padY: (cm.gy1 - cm.gy0) * 0.10 });
+        }
+      }
+      const rivPixBlend = z <= 16 ? 0.0 : Math.min(1.0, (z - 16) / 95.0);
+      const rivSnapStep = z >= 120 ? 3 : (z >= 28 ? 2 : 0);
+      const snapR = (v) => rivSnapStep ? Math.round(v / rivSnapStep) * rivSnapStep : v;
+      const meanderAmp = z <= 14 ? 0.0 : Math.min(0.28, (z - 14) / 140.0 * 0.28);
+      const rivMaxDepth = z < 16 ? 0 : (z < 45 ? 1 : (z < 140 ? 2 : (z < 450 ? 3 : 4)));
+      const zRivGrow = z <= 20 ? zMul : Math.min(5.6, zMul + Math.log1p((z - 20) * 0.065) * 1.15);
+      const bWidths = [0.48 * zRivGrow, 0.92 * zRivGrow, 1.62 * zRivGrow, 2.55 * zRivGrow];
       const mixRivCol = (r0, g0, b0, a) => {
         const mr = Math.round(r0 * (1 - rivPixBlend) + 34 * rivPixBlend);
         const mg = Math.round(g0 * (1 - rivPixBlend) + 84 * rivPixBlend);
@@ -4943,170 +4989,116 @@ class AtlasApp {
         return `rgba(${mr}, ${mg}, ${mb}, ${a})`;
       };
       const bCols = [
-        mixRivCol(22, 54, 84, 0.74),
-        mixRivCol(17, 46, 74, 0.85),
+        mixRivCol(22, 54, 84, 0.76),
+        mixRivCol(17, 46, 74, 0.86),
         mixRivCol(14, 40, 66, 0.94),
         mixRivCol(12, 34, 58, 0.98),
       ];
-      // Collect quantized pixel blocks for true pixel-art rivers (zero smooth vector diagonals, preserves dendritic tapering!)
-      const pixBankNW = useFracRiv ? [] : null;
-      const pixWater = useFracRiv ? [] : null;
-      const pixGlint = useFracRiv ? [] : null;
-      const pixSeen = useFracRiv ? new Set() : null;
-      const stampPixSeg = (x0, y0, x1, y1, seed, depth, baseRad) => {
+      const traceMeander = (x0, y0, x1, y1, seed, depth) => {
         const dx = x1 - x0, dy = y1 - y0;
         const len = Math.hypot(dx, dy);
-        if (depth > 0 && len > rivPixStep * 4.5 && len < maxJumpRiv) {
-          const h = (hash2(seed, depth, 607) - 0.5) * 0.34;
-          const mx = (x0 + x1) * 0.5 - dy * h;
-          const my = (y0 + y1) * 0.5 + dx * h;
-          stampPixSeg(x0, y0, mx, my, (seed * 2 + 1) & 65535, depth - 1, baseRad);
-          stampPixSeg(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1, baseRad);
+        if (depth <= 0 || len <= 16 || len > maxJumpRiv) {
+          ctx.lineTo(snapR(x1), snapR(y1));
           return;
         }
-        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) return;
-        const steps = Math.max(1, Math.ceil(len / (rivPixStep * 0.85)));
-        const invS = 1 / steps;
-        for (let s = 0; s <= steps; s++) {
-          const t = s * invS;
-          const px = x0 + dx * t, py = y0 + dy * t;
-          if (px < -16 || px > W + 16 || py < -16 || py > H + 16) continue;
-          const qx = Math.round(px / rivPixStep);
-          const qy = Math.round(py / rivPixStep);
-          const wMod = 0.78 + 0.44 * hash2((qx >> 2) + seed, qy >> 2, 823);
-          const effR = baseRad * wMod;
-          const rad = effR < 0.55 ? 0 : Math.round(effR);
-          for (let oy = -rad; oy <= rad; oy++) {
-            for (let ox = -rad; ox <= rad; ox++) {
-              if (rad >= 2 && ox * ox + oy * oy > (rad + 0.35) * (rad + 0.35)) continue;
-              const gxP = qx + ox, gyP = qy + oy;
-              const pk = (gxP + 4096) * 8192 + (gyP + 4096);
-              if (pixSeen.has(pk)) continue;
-              pixSeen.add(pk);
-              const sxP = gxP * rivPixStep, syP = gyP * rivPixStep;
-              pixWater.push(sxP, syP);
-              if (rad >= 1 && (ox === -rad || oy === -rad)) pixBankNW.push(sxP - rivPixStep, syP - rivPixStep);
-              if (rad >= 1 && ((gxP + gyP) % 5) === 0 && hash2(gxP, gyP, 41) > 0.58) pixGlint.push(sxP, syP);
-            }
-          }
-        }
+        const h = (hash2(seed, depth, 607) - 0.5) * meanderAmp;
+        const mx = (x0 + x1) * 0.5 - dy * h;
+        const my = (y0 + y1) * 0.5 + dx * h;
+        traceMeander(x0, y0, mx, my, (seed * 2 + 1) & 65535, depth - 1);
+        traceMeander(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1);
       };
 
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      const zBoostRiv = useFracRiv ? Math.min(2.1, 0.72 + Math.log1p((z - 75) * 0.015) * 0.58) : 0;
-      const biBaseRad = [0.0, 0.62, 1.35, 2.35];
+      ctx.lineCap = rivSnapStep ? "square" : "round";
+      ctx.lineJoin = rivSnapStep ? "miter" : "round";
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
-        const lw = Math.max(0.45, Math.min(4.8, bWidths[bi]));
-        const pixRad = useFracRiv ? (biBaseRad[bi] * zBoostRiv) : 0;
-        if (!useFracRiv) ctx.beginPath();
-        for (let i = 0; i < arr.length; i += 4) {
-          const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
-          // Skip coarse Natural Earth river segments ONLY where a loaded real-OSM metro/core heightfield actually draws water nearby!
-          if (z >= 4 && (this.cityHfIndex || this.metroHfIndex)) {
-            const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-            let inRealHf = false;
-            if (this.metroHfIndex && this.metroHfIndex.cities) {
-              for (const [ck, cm] of Object.entries(this.metroHfIndex.cities)) {
-                const padX = (cm.gx1 - cm.gx0) * 0.06, padY = (cm.gy1 - cm.gy0) * 0.06;
-                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY) {
-                  const mbuf = this.metroHfData.get(ck);
-                  if (mbuf) {
-                    const mw = cm.w || 400, mh = cm.h || 260;
-                    const hx = Math.max(0, Math.min(mw - 1, Math.floor(((mgx - cm.gx0) / (cm.gx1 - cm.gx0)) * mw)));
-                    const hy = Math.max(0, Math.min(mh - 1, Math.floor(((mgy - cm.gy0) / (cm.gy1 - cm.gy0)) * mh)));
-                    let nearOsmWater = false;
-                    for (let dy = -16; dy <= 16 && !nearOsmWater; dy += 4) {
-                      const yy = hy + dy;
-                      if (yy < 0 || yy >= mh) continue;
-                      for (let dx = -16; dx <= 16; dx += 4) {
-                        const xx = hx + dx;
-                        if (xx >= 0 && xx < mw && mbuf[(yy * mw + xx) * 4] === 1) { nearOsmWater = true; break; }
-                      }
-                    }
-                    if (nearOsmWater) { inRealHf = true; break; }
-                  }
+        const lw = Math.max(0.45, Math.min(bi === 0 ? 3.2 : (bi === 1 ? 6.0 : (bi === 2 ? 10.5 : 16.0)), bWidths[bi]));
+        ctx.beginPath();
+        let anySeg = false;
+        for (let i = 0; i < arr.length; i += 6) {
+          const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3], mgx = arr[i + 4], mgy = arr[i + 5];
+          let inRealHf = false;
+          for (let mi = 0; mi < loadedMetros.length; mi++) {
+            const lm = loadedMetros[mi], cm = lm.cm;
+            if (mgx >= cm.gx0 + lm.padX && mgx <= cm.gx1 - lm.padX && mgy >= cm.gy0 + lm.padY && mgy <= cm.gy1 - lm.padY) {
+              const hx = Math.max(0, Math.min(lm.mw - 1, Math.floor(((mgx - cm.gx0) / (cm.gx1 - cm.gx0)) * lm.mw)));
+              const hy = Math.max(0, Math.min(lm.mh - 1, Math.floor(((mgy - cm.gy0) / (cm.gy1 - cm.gy0)) * lm.mh)));
+              for (let dy = -12; dy <= 12 && !inRealHf; dy += 6) {
+                const yy = hy + dy;
+                if (yy < 0 || yy >= lm.mh) continue;
+                for (let dx = -12; dx <= 12; dx += 6) {
+                  const xx = hx + dx;
+                  if (xx >= 0 && xx < lm.mw && lm.mbuf[(yy * lm.mw + xx) * 4] === 1) { inRealHf = true; break; }
                 }
               }
+              if (inRealHf) break;
             }
-            if (!inRealHf && z >= 70 && this.cityHfIndex && this.cityHfIndex.cities) {
-              for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
-                const padX = (cm.gx1 - cm.gx0) * 0.10, padY = (cm.gy1 - cm.gy0) * 0.10;
-                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.cityHfData.has(ck)) {
-                  inRealHf = true; break;
-                }
-              }
+          }
+          if (!inRealHf && loadedCores.length) {
+            for (let ci = 0; ci < loadedCores.length; ci++) {
+              const lc = loadedCores[ci], cm = lc.cm;
+              if (mgx >= cm.gx0 + lc.padX && mgx <= cm.gx1 - lc.padX && mgy >= cm.gy0 + lc.padY && mgy <= cm.gy1 - lc.padY) { inRealHf = true; break; }
             }
-            if (inRealHf) continue;
           }
-          // Skip segments whose midpoint falls in open ocean (prevents estuaries sticking out into the sea!)
-          if (z >= 10) {
-            const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
-            const mc = Math.round(mgx), mr = Math.round(mgy);
-            if (mc >= 0 && mc < this.cols && mr >= 0 && mr < this.rows && this.terrain[(mr * this.cols + mc) * 4] <= 1) continue;
-          }
-          if (useFracRiv) {
-            stampPixSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth, pixRad);
-          } else {
-            ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
-          }
+          if (inRealHf) continue;
+          ctx.moveTo(snapR(x0), snapR(y0));
+          if (rivMaxDepth > 0) traceMeander(x0, y0, x1, y1, (bi * 9973 + i * 7) & 65535, rivMaxDepth);
+          else ctx.lineTo(snapR(x1), snapR(y1));
+          anySeg = true;
         }
-        if (!useFracRiv) {
+        if (anySeg) {
+          // Subtle NW bank shadow at close zoom so pixel rivers blend seamlessly into terrain!
+          if (rivPixBlend > 0.15 && lw >= 2.2) {
+            ctx.lineWidth = lw + 2.0;
+            ctx.strokeStyle = `rgba(30, 50, 32, ${(0.34 * rivPixBlend).toFixed(2)})`;
+            ctx.stroke();
+          }
           ctx.lineWidth = lw;
           ctx.strokeStyle = bCols[bi];
           ctx.stroke();
+          if (rivPixBlend > 0.15 && lw >= 2.4) {
+            ctx.lineWidth = Math.max(1.0, lw * 0.34);
+            ctx.strokeStyle = `rgba(66, 128, 166, ${(0.46 * rivPixBlend).toFixed(2)})`;
+            ctx.stroke();
+          }
         }
       }
-      if (useFracRiv && pixWater.length) {
-        // 1. Subtle NW shadowed bank / wet reed rim
-        ctx.fillStyle = `rgba(32, 52, 34, ${(0.28 + rivPixBlend * 0.22).toFixed(2)})`;
-        for (let i = 0; i < pixBankNW.length; i += 2) ctx.fillRect(pixBankNW[i], pixBankNW[i + 1], rivPixStep, rivPixStep);
-        // 2. Main quantized pixel-art river channel (100% matching metro_hf & city_hf water!)
-        ctx.fillStyle = mixRivCol(14, 40, 66, 0.96);
-        for (let i = 0; i < pixWater.length; i += 2) ctx.fillRect(pixWater[i], pixWater[i + 1], rivPixStep, rivPixStep);
-        // 3. Sunlit pixel-art water ripple glint
-        ctx.fillStyle = `rgba(60, 120, 158, ${(0.35 + rivPixBlend * 0.42).toFixed(2)})`;
-        for (let i = 0; i < pixGlint.length; i += 2) ctx.fillRect(pixGlint[i], pixGlint[i + 1], rivPixStep, rivPixStep);
-      }
-      // Pass 3: Polity-Controlled Navigable River Spines (Nile, Tigris-Euphrates, Dnieper, Volga, Yangtze, Niger, Rhine...)
-      // Draws a delicate luminous polity-coloured navigation thread INSIDE the deep navy water channel so
-      // river-bound civilizations visibly connect along their navigable waterways!
-      if (this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
+      // Pass 3: Polity-Controlled Navigable River Spines — macro/regional ONLY (z < 20x) & uses cached _rivProjArr!
+      if (z < 20 && this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
         const netCacheR = this.buildPolityNetworkCache();
         const polPixR = this.curPolGrid;
         const rgbMapR = netCacheR.rgbByPid;
         const navByPid = new Map();
         const gG = this.world.grid;
+        const invC = (this.cols - 1) / (gG.lon1 - gG.lon0), invR = (this.rows - 1) / (gG.lat1 - gG.lat0);
         for (let ri = 0; ri < rivList.length; ri++) {
           const rv = rivList[ri];
           if (rv[0] !== 3) continue;
           const fy = rv[3], ty = rv[4], pts = rv[5];
           if (curYrRoute < fy || curYrRoute > ty) continue;
-          const [x0, y0] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-          const last = pts[pts.length - 1];
-          const [xL, yL] = this.projToScreen(...this.latLonToProj(last[1], last[0]));
-          const mid = pts[pts.length >> 1];
-          const [xM, yM] = this.projToScreen(...this.latLonToProj(mid[1], mid[0]));
+          const rp = rivProj ? rivProj[ri] : null;
+          const lastIdx = (pts.length - 1) * 2, midIdx = (pts.length >> 1) * 2;
+          const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+          const [xL, yL] = rp ? this.projToScreen(rp[lastIdx], rp[lastIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[pts.length - 1][1], pts[pts.length - 1][0]));
+          const [xM, yM] = rp ? this.projToScreen(rp[midIdx], rp[midIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[pts.length >> 1][1], pts[pts.length >> 1][0]));
           if ((x0 < -80 && xL < -80 && xM < -80) || (x0 > W + 80 && xL > W + 80 && xM > W + 80) ||
               (y0 < -80 && yL < -80 && yM < -80) || (y0 > H + 80 && yL > H + 80 && yM > H + 80)) continue;
           for (let k = 0; k < pts.length - 1; k++) {
             const pA = pts[k], pB = pts[k + 1];
-            const gx = Math.min(this.cols - 1, Math.max(0, Math.round((0.5 * (pA[0] + pB[0]) - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
-            const gy = Math.min(this.rows - 1, Math.max(0, Math.round((0.5 * (pA[1] + pB[1]) - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
+            const gx = Math.min(this.cols - 1, Math.max(0, Math.round((0.5 * (pA[0] + pB[0]) - gG.lon0) * invC)));
+            const gy = Math.min(this.rows - 1, Math.max(0, Math.round((0.5 * (pA[1] + pB[1]) - gG.lat0) * invR)));
             const pid = polPixR ? polPixR[gy * this.cols + gx] : 0;
             if (pid <= 0 || !rgbMapR.has(pid)) continue;
-            const [sxA, syA] = this.projToScreen(...this.latLonToProj(pA[1], pA[0]));
-            const [sxB, syB] = this.projToScreen(...this.latLonToProj(pB[1], pB[0]));
+            const [sxA, syA] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pA[1], pA[0]));
+            const [sxB, syB] = rp ? this.projToScreen(rp[(k + 1) * 2], rp[(k + 1) * 2 + 1]) : this.projToScreen(...this.latLonToProj(pB[1], pB[0]));
             if (Math.hypot(sxB - sxA, syB - syA) > maxJumpRiv) continue;
             if (!navByPid.has(pid)) navByPid.set(pid, []);
             navByPid.get(pid).push(sxA, syA, sxB, syB);
           }
         }
         const navLw = Math.max(0.75, Math.min(1.6, 0.80 * zMul));
-        const navOp = Math.min(0.85, 0.28 + this.netWeight * 0.55);
+        const navOp = Math.min(0.85, 0.28 + this.netWeight * 0.55) * (z <= 12 ? 1.0 : Math.max(0.0, 1.0 - (z - 12) / 8.0));
         for (const [pid, arr] of navByPid.entries()) {
           const rgb = rgbMapR.get(pid);
           if (!rgb) continue;
@@ -5268,8 +5260,9 @@ class AtlasApp {
       }
     }
 
-    // Latent Stateless / Pre-Polity Settled Populations (from real HYDE agricultural density outside mapped polities!)
-    if (this.opts.polities && this.mode === "polities" && this.hydeClear && this.hydeMeta && this.curPolGrid && this.zoom <= 14.0) {
+    // Latent Stateless / Pre-Polity Settled Populations (skip while actively dragging/zooming for 60fps regional pan!)
+    const isMovingHud = this.dragging || this.playing || ((performance.now() - (this._lastSatMoveTs || 0)) < 135);
+    if (!isMovingHud && this.opts.polities && this.mode === "polities" && this.hydeClear && this.hydeMeta && this.curPolGrid && this.zoom <= 14.0) {
       const hm = this.hydeMeta;
       const hRows = hm.rows || 135, hCols = hm.cols || 360;
       const yrs = hm.years || [-3000];
@@ -5411,8 +5404,8 @@ class AtlasApp {
     // Organism vascular resource inflows & outward military tendrils
     this.drawOrganismFlows(ctx, W, H);
 
-    // Dated satellite towns & modern conurbation sprawl
-    this.drawSatellitesAndConurbations(ctx, W, H, curYrRoute);
+    // Dated satellite towns & modern conurbation sprawl — macro/regional ONLY (z < 12x; real-OSM cities + pixel hamlets handle close zoom!)
+    if (this.zoom < 12) this.drawSatellitesAndConurbations(ctx, W, H, curYrRoute);
 
     // Network nodes / pixel cities / plague pulses
     const polPix = this.curPolGrid;
@@ -5794,8 +5787,8 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6d. Real Tobler ETOPO-2022 Least-Cost Satellite Roads & Dated Wikidata Castles/Abbeys (only when Meso-World is ON; collision-free labels!)
-    if (this.opts.meso && this.zoom >= 10 && this.terrainRoads) {
+    // Legacy partial terrainRoads vector overlay removed (superseded by unified real-OSM cities, pixel roads & drawFortificationsAndWalls!)
+    if (false && this.opts.meso && this.zoom >= 10 && this.terrainRoads) {
       const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
       ctx.save();
       ctx.lineWidth = Math.max(1.1, Math.min(2.4, this.zoom * 0.035));
