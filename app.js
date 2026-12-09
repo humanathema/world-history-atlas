@@ -217,6 +217,9 @@ class AtlasApp {
     this.prosopography = null;
     this.osmOldTowns = {};
     this.metroCorridors = null;
+    this.cityRasterIndex = null;
+    this.cityRasterData = new Map();
+    this.cityRasterLoading = new Set();
     this.urbanHinterland = null;
     this.mesoByNode = new Map();
     const indexMeso = () => {
@@ -247,16 +250,18 @@ class AtlasApp {
       const [tr, cg] = await Promise.all([optJson("data/terrain_roads.json?v=1"), optJson("data/city_graphs.json?v=1")]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
-      const [tp, pr, osm, mc] = await Promise.all([
+      const [tp, pr, osm, mc, crIdx] = await Promise.all([
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/osm_oldtowns.json?v=1"),
         optJson("data/metro_corridors.json?v=2"),
+        optJson("data/city_rasters/index.json?v=1"),
       ]);
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
       if (osm) this.osmOldTowns = osm.cities || {};
       if (mc) this.metroCorridors = mc;
+      if (crIdx) this.cityRasterIndex = crIdx;
       this.staticFrameKey = null;
       this.render();
     };
@@ -3500,6 +3505,45 @@ class AtlasApp {
       const degPerColG = (gGrid.lon1 - gGrid.lon0) / (cols - 1);
       const degPerRowG = (gGrid.lat1 - gGrid.lat0) / (rows - 1);
 
+      // Prepare visible real-structure City Rasters (lazy-loaded on demand when zooming into any flagship city!)
+      const activeRasters = [];
+      if (zNow >= 14 && this.cityRasterIndex && this.cityRasterIndex.cities) {
+        const [vgx0, vgy0] = this.screenToGrid(0, 0);
+        const [vgx1, vgy1] = this.screenToGrid(W, H);
+        const minGx = Math.min(vgx0, vgx1) - 1.5, maxGx = Math.max(vgx0, vgx1) + 1.5;
+        const minGy = Math.min(vgy0, vgy1) - 1.5, maxGy = Math.max(vgy0, vgy1) + 1.5;
+        for (const [ckey, meta] of Object.entries(this.cityRasterIndex.cities)) {
+          if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+          const buf = this.cityRasterData.get(ckey);
+          if (buf) {
+            // Find matching node for real historical population curve
+            let popK = 50;
+            for (let ni = 0; ni < this.world.nodes.length; ni++) {
+              const nmL = this.world.nodes[ni].name.toLowerCase();
+              if (nmL === ckey || (this.cityRasterIndex.aliases && this.cityRasterIndex.aliases[nmL] === ckey)) {
+                popK = this.getCityUrbanK(this.world.nodes[ni].id, curYear);
+                break;
+              }
+            }
+            // Era threshold driven by real historical popK (e.g. Rome 100 CE 950k -> 148; 630 CE 35k -> 216; 2020 CE 2.85M -> 38!)
+            const eraCut = curYear >= 1940 ? 38
+              : Math.max(48, Math.min(234, Math.round(252 - Math.pow(Math.max(5, popK), 0.36) * 8.9)));
+            const roadCut = curYear >= 1945 ? 105 : (curYear >= 1800 ? 155 : 198);
+            const isMedC = meta.lat < 45.5;
+            activeRasters.push({ meta, buf, sz: meta.sz || 256, eraCut, roadCut, isMedC, popK });
+          } else if (!this.cityRasterLoading.has(ckey)) {
+            this.cityRasterLoading.add(ckey);
+            this.fetchRetry(`data/city_rasters/${ckey}.bin?v=1`, 2).then((res) => res && res.ok ? res.arrayBuffer() : null).then((ab) => {
+              if (ab) {
+                this.cityRasterData.set(ckey, new Uint8Array(ab));
+                this.staticFrameKey = null;
+                this.render();
+              }
+            }).catch(() => {});
+          }
+        }
+      }
+
       for (let py = 0; py < sh; py++) {
         const sy = py * step + step * 0.5;
         for (let px = 0; px < sw; px++) {
@@ -3565,11 +3609,12 @@ class AtlasApp {
             r = 148; g = 158; b = 104; fPot = 0.0;
           }
 
-          // Multi-scale NW-lit fractal micro-relief (stays crisp and tactile at 200x, 1000x, and 5000x!)
-          const elevBi = (terr[i00 + 1] * (1 - fx) + terr[i10 + 1] * fx) * (1 - fy) + (terr[i01 + 1] * (1 - fx) + terr[i11 + 1] * fx) * fy;
+          // Smooth bilinear NW-lit fractal micro-relief (ZERO 22km grid-box seams in mountains!)
+          const e00 = terr[i00 + 1], e10 = terr[i10 + 1], e01 = terr[i01 + 1], e11 = terr[i11 + 1];
+          const elevBi = (e00 * (1 - fx) + e10 * fx) * (1 - fy) + (e01 * (1 - fx) + e11 * fx) * fy;
           const roughBi = (terr[i00 + 3] * (1 - fx) + terr[i10 + 3] * fx) * (1 - fy) + (terr[i01 + 3] * (1 - fx) + terr[i11 + 3] * fx) * fy;
-          const slopeX = (terr[i10 + 1] - terr[i00 + 1]) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
-          const slopeY = (terr[i01 + 1] - terr[i00 + 1]) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
+          const slopeX = ((e10 - e00) * (1 - fy) + (e11 - e01) * fy) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
+          const slopeY = ((e01 - e00) * (1 - fx) + (e11 - e10) * fx) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
           const microDetail = (useF4 ? (fbm4 - 0.5) * 10.0 : 0)
             + (useF5 ? (fbm5 - 0.5) * 9.0 : 0)
             + (useF6 ? (fbm6 - 0.5) * 8.5 : 0)
@@ -3678,6 +3723,87 @@ class AtlasApp {
               r = r * (1 - fBlend) + (pr + shade * 0.45) * fBlend;
               g = g * (1 - fBlend) + (pg + shade * 0.45) * fBlend;
               b = b * (1 - fBlend) + (pb + shade * 0.38) * fBlend;
+            }
+          }
+
+          // Fractal Pixel-Art City Structure Shader (anchored in real 256x256 OSM + DARMC city rasters!)
+          // Renders unbroken avenues, era-evolving urban insulae, courtyards, and outbuildings in the EXACT same pixel-art geometry!
+          if (activeRasters.length) {
+            for (let ci = 0; ci < activeRasters.length; ci++) {
+              const ar = activeRasters[ci];
+              const m = ar.meta;
+              if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
+              const u = ((gx - m.gx0) / (m.gx1 - m.gx0)) * (ar.sz - 1);
+              const v = ((gy - m.gy0) / (m.gy1 - m.gy0)) * (ar.sz - 1);
+              const ux0 = Math.max(0, Math.min(ar.sz - 2, u | 0));
+              const uy0 = Math.max(0, Math.min(ar.sz - 2, v | 0));
+              const ufx = u - ux0, ufy = v - uy0;
+              const q00 = (uy0 * ar.sz + ux0) * 4;
+              const q10 = q00 + 4;
+              const q01 = q00 + ar.sz * 4;
+              const q11 = q01 + 4;
+              const cb = ar.buf;
+              const built = (cb[q00] * (1 - ufx) + cb[q10] * ufx) * (1 - ufy) + (cb[q01] * (1 - ufx) + cb[q11] * ufx) * ufy;
+              const road  = (cb[q00 + 1] * (1 - ufx) + cb[q10 + 1] * ufx) * (1 - ufy) + (cb[q01 + 1] * (1 - ufx) + cb[q11 + 1] * ufx) * ufy;
+              const epoch = (cb[q00 + 2] * (1 - ufx) + cb[q10 + 2] * ufx) * (1 - ufy) + (cb[q01 + 2] * (1 - ufx) + cb[q11 + 2] * ufx) * ufy;
+
+              // 1. Continuous unbroken real OSM + DARMC arterial roads carved directly into pixel terrain!
+              if (road >= ar.roadCut) {
+                const rStr = Math.min(0.88, (road - ar.roadCut) / 55.0 + 0.45);
+                const rr = curYear >= 1850 ? 196 : 224;
+                const rg = curYear >= 1850 ? 200 : 206;
+                const rb = curYear >= 1850 ? 204 : 166;
+                r = r * (1 - rStr) + rr * rStr;
+                g = g * (1 - rStr) + rg * rStr;
+                b = b * (1 - rStr) + rb * rStr;
+              } else if (built > 42 && epoch >= ar.eraCut - 18) {
+                // 2. Era-evolving fractal pixel-art urban insulae, pitched roofs, courtyards & road-hugging outbuildings!
+                const epFactor = Math.max(0, Math.min(1, (epoch - (ar.eraCut - 18)) / 36.0));
+                const dens = Math.min(1.0, ((built - 42) / 170.0) * epFactor);
+                // Organic urban block grid warped slightly by terrain fBm
+                const bFreq = zNow >= 300 ? 195.0 : 125.0;
+                const bx = gx * bFreq + (fbm3 - 0.5) * 1.1;
+                const by = gy * bFreq + (fbm4 - 0.5) * 1.1;
+                const bcx = Math.floor(bx), bcy = Math.floor(by);
+                const blx = bx - bcx, bly = by - bcy;
+                const lotH = hash2(bcx, bcy, 919);
+                const isLane = blx < 0.16 || bly < 0.16;
+                if (lotH < dens * 0.92 + 0.08) {
+                  let ur, ug, ub;
+                  if (isLane) {
+                    // Narrow historic cobblestone / dirt lane between blocks
+                    ur = 158; ug = 148; ub = 124;
+                  } else {
+                    // Crisp NW-lit pitched pixel-art roof or travertine courtyard
+                    const sunSide = (blx + bly) < 1.05 ? 14 : -14;
+                    if (curYear < 500) {
+                      // Antiquity: Roman terracotta insulae + travertine forums/courtyards
+                      if (lotH < 0.14) { ur = 212 + sunSide; ug = 200 + sunSide; ub = 172 + sunSide; }
+                      else { ur = 196 + sunSide; ug = 104 + sunSide * 0.7; ub = 68 + sunSide * 0.5; }
+                    } else if (curYear < 1500) {
+                      // Medieval: weathered clay tile, stone & timber
+                      ur = (ar.isMedC ? 176 : 138) + sunSide;
+                      ug = (ar.isMedC ? 98 : 104) + sunSide * 0.7;
+                      ub = (ar.isMedC ? 66 : 84) + sunSide * 0.5;
+                    } else if (curYear < 1850) {
+                      // Early Modern / Renaissance: warm terracotta, ochre & slate
+                      ur = (ar.isMedC ? 188 : 124) + sunSide;
+                      ug = (ar.isMedC ? 108 : 114) + sunSide * 0.7;
+                      ub = (ar.isMedC ? 72 : 116) + sunSide * 0.6;
+                    } else {
+                      // Industrial & Modern conurbation: brick, concrete & slate
+                      const modT = (bcx * 7 + bcy * 13) & 3;
+                      ur = (modT === 0 ? 156 : (modT === 1 ? 132 : 148)) + sunSide;
+                      ug = (modT === 0 ? 106 : (modT === 1 ? 138 : 144)) + sunSide;
+                      ub = (modT === 0 ? 86  : (modT === 1 ? 148 : 142)) + sunSide;
+                    }
+                  }
+                  const uBlend = Math.min(0.92, dens * 1.15);
+                  r = r * (1 - uBlend) + ur * uBlend;
+                  g = g * (1 - uBlend) + ug * uBlend;
+                  b = b * (1 - uBlend) + ub * uBlend;
+                }
+              }
             }
           }
 
@@ -3929,26 +4055,25 @@ class AtlasApp {
         strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
       }
 
-      // Pass 2: Deep satellite / pixel-art meandering river channels (fractal-subdivided at close zoom >= 14x!)
-      const useFracRiv = z >= 14;
-      const rivSubDepth = z >= 250 ? 4 : (z >= 80 ? 3 : 2);
-      const zRivScale = useFracRiv ? Math.min(5.2, 2.1 + Math.log1p((z - 14) * 0.18) * 1.15) : zMul;
+      // Pass 2: Clean satellite / pixel-art meandering river channels (fractal-subdivided ONLY at close zoom >= 48x, never drawn over open sea!)
+      const useFracRiv = z >= 48;
+      const rivSubDepth = z >= 250 ? 3 : 2;
+      const zRivScale = useFracRiv ? Math.min(3.4, 2.0 + Math.log1p((z - 48) * 0.08) * 0.75) : zMul;
       const bWidths = [0.55 * zRivScale, 1.0 * zRivScale, 1.65 * zRivScale, 2.45 * zRivScale];
       const bCols = [
-        "rgba(28, 72, 106, 0.78)",
-        "rgba(24, 62, 94, 0.88)",
-        "rgba(20, 52, 82, 0.94)",
-        "rgba(18, 46, 74, 0.97)",
+        "rgba(26, 62, 92, 0.72)",
+        "rgba(20, 52, 80, 0.84)",
+        "rgba(16, 44, 70, 0.92)",
+        "rgba(13, 38, 62, 0.96)",
       ];
       const subRivSeg = (x0, y0, x1, y1, seed, depth) => {
         const dx = x1 - x0, dy = y1 - y0;
         const len = Math.hypot(dx, dy);
-        if (depth <= 0 || len < 10) {
+        if (depth <= 0 || len < 14) {
           ctx.lineTo(Math.round(x1), Math.round(y1));
           return;
         }
-        // Organic deterministic river meander (seeded by world segment, never jitters on pan/zoom!)
-        const h = (hash2(seed, depth, 607) - 0.5) * 0.30;
+        const h = (hash2(seed, depth, 607) - 0.5) * 0.24;
         const mx = (x0 + x1) * 0.5 - dy * h;
         const my = (y0 + y1) * 0.5 + dx * h;
         subRivSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
@@ -3957,30 +4082,26 @@ class AtlasApp {
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
-        const lw = Math.max(0.6, Math.min(useFracRiv ? 14.0 : 4.2, bWidths[bi]));
+        const lw = Math.max(0.55, Math.min(useFracRiv ? 8.5 : 4.2, bWidths[bi]));
         ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
+          // Skip segments whose midpoint falls in open ocean (prevents estuaries sticking out into the sea!)
+          if (z >= 10) {
+            const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            const mc = Math.round(mgx), mr = Math.round(mgy);
+            if (mc >= 0 && mc < this.cols && mr >= 0 && mr < this.rows && this.terrain[(mr * this.cols + mc) * 4] <= 1) continue;
+          }
           ctx.moveTo(useFracRiv ? Math.round(x0) : x0, useFracRiv ? Math.round(y0) : y0);
           if (useFracRiv) subRivSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth);
           else ctx.lineTo(x1, y1);
         }
-        if (useFracRiv) {
-          // Soft alluvial riverbank / sandy gravel bed blending river into pixel-art terrain
-          ctx.lineWidth = lw + Math.max(2.5, lw * 1.15);
-          ctx.strokeStyle = "rgba(64, 96, 52, 0.36)";
-          ctx.stroke();
-          ctx.lineWidth = lw + 1.4;
-          ctx.strokeStyle = "rgba(148, 138, 104, 0.38)";
-          ctx.stroke();
-        }
         ctx.lineWidth = lw;
         ctx.strokeStyle = bCols[bi];
         ctx.stroke();
-        if (useFracRiv && lw >= 2.2) {
-          // Sunlit water-glint centerline matching the fractal ocean palette
-          ctx.lineWidth = Math.max(1.0, lw * 0.40);
-          ctx.strokeStyle = "rgba(74, 134, 174, 0.48)";
+        if (useFracRiv && lw >= 2.4) {
+          ctx.lineWidth = Math.max(0.9, lw * 0.36);
+          ctx.strokeStyle = "rgba(68, 128, 168, 0.42)";
           ctx.stroke();
         }
       }
@@ -4737,15 +4858,10 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. High-Resolution Regional Metro Corridors, Real Meandering Rivers & Era-Evolving Conurbations (zoom >= 18x!)
-    if (this.zoom >= 18 && this.metroCorridors && this.mode !== "plague") {
-      this.drawMetroCorridors(ctx, W, H);
-    }
-
-    // 7. Seamless True-Scale Era-Evolving OSM Historic Streets & Pixel-Art Buildings (zoom >= 180x!)
-    //    Plotted in 100% TRUE geographic (gx, gy) coordinates — ZERO city plate, grows/shrinks with historical pop!
-    if (this.zoom >= 180 && this.osmOldTowns) {
-      this.drawTrueScaleCityPlans(ctx, W, H);
+    // 6f. Clean Satellite Town & Historic Landmark Labels for Metro Basins (zoom >= 48x!)
+    //     (Roads, rivers, urban cores, outbuildings & conurbations are now rendered directly inside the fractal terrain shader!)
+    if (this.zoom >= 48 && this.cityRasterIndex && this.mode !== "plague") {
+      this.drawMetroLabelsOnly(ctx, W, H);
     }
 
     // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
@@ -5072,6 +5188,49 @@ class AtlasApp {
           const ba = (b / Math.max(1, nBldg)) * Math.PI * 2 + i;
           const br = (b === 0 ? 0 : (0.55 + (b % 3) * 0.45)) * bSz * 1.3;
           ctx.fillRect(sxH + Math.cos(ba) * br - bSz * 0.5, syH + Math.sin(ba) * br - bSz * 0.5, bSz, bSz);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  drawMetroLabelsOnly(ctx, W, H) {
+    const cr = this.cityRasterIndex;
+    if (!cr || !cr.cities) return;
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const z = this.zoom;
+    ctx.save();
+    ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+    const placed = [];
+    for (const [ckey, meta] of Object.entries(cr.cities)) {
+      const [sxC, syC] = this.gridToScreen(meta.cgx, meta.cgy);
+      if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
+      for (const tw of (meta.towns || [])) {
+        if (tw.kind === "suburb" && yr < 1850) continue;
+        const [tx, ty] = this.gridToScreen(tw.gx, tw.gy);
+        if (tx < -20 || tx > W + 20 || ty < -20 || ty > H + 20) continue;
+        if (placed.some(([px, py]) => Math.abs(px - tx) < 82 && Math.abs(py - ty) < 16)) continue;
+        placed.push([tx, ty]);
+        ctx.fillStyle = "rgba(10, 12, 16, 0.82)";
+        ctx.fillText(tw.name, Math.round(tx + 5), Math.round(ty + 3));
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText(tw.name, Math.round(tx + 4), Math.round(ty + 2));
+      }
+      // Subtle historic core landmark labels at very close zoom (>= 380x)
+      const cGraph = z >= 380 && this.cityGraphs ? this.cityGraphs.get(ckey) : null;
+      if (cGraph && cGraph.nodes) {
+        const g = this.world.grid;
+        const rad = { rome: 0.0042, paris: 0.0040, constantinople: 0.0060 }[ckey] || 0.0055;
+        const dGx = (rad * 1.4) / Math.abs((g.lon1 - g.lon0) / (g.cols - 1));
+        const dGy = rad / Math.abs((g.lat1 - g.lat0) / (g.rows - 1));
+        for (const ln of cGraph.nodes) {
+          if (ln.kind === "home" || ln.kind === "field") continue;
+          const [lx, ly] = this.gridToScreen(meta.cgx + ln.x * 0.78 * dGx, meta.cgy - ln.y * 0.78 * dGy);
+          if (lx < -20 || lx > W + 20 || ly < -20 || ly > H + 20) continue;
+          ctx.fillStyle = "rgba(12, 10, 8, 0.85)";
+          ctx.fillText(ln.label, Math.round(lx + 5), Math.round(ly + 3));
+          ctx.fillStyle = "#fef3c7";
+          ctx.fillText(ln.label, Math.round(lx + 4), Math.round(ly + 2));
         }
       }
     }
