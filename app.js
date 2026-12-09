@@ -1486,13 +1486,33 @@ class AtlasApp {
             { lw: Math.max(0.8, Math.min(1.7, 0.85 * zScale)), op: 0.68, foliageW:  4.2 * Math.min(1.4, zScale), foliageOp: 0.08, casing: false },
             { lw: Math.max(0.5, Math.min(1.1, 0.55 * zScale)), op: 0.52, foliageW:  0.0,                         foliageOp: 0.00, casing: false },
           ];
+          const landBlend = z <= 22 ? 0.0 : Math.min(1.0, (z - 22) / 55.0);
+          // Deterministic terrain-hugging fractal midpoint subdivision for zoomed-in road segments (> 22 px)
+          const subRoadSeg = (x0, y0, x1, y1, seed, depth) => {
+            const dx = x1 - x0, dy = y1 - y0;
+            const len = Math.hypot(dx, dy);
+            if (depth <= 0 || len < 20 || len > maxJump) {
+              ctx.lineTo(Math.round(x1), Math.round(y1));
+              return;
+            }
+            const h = (hash2(seed, depth, 419) - 0.5) * 0.16;
+            const mx = (x0 + x1) * 0.5 - dy * h;
+            const my = (y0 + y1) * 0.5 + dx * h;
+            subRoadSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
+            subRoadSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1);
+          };
+          const useSub = z >= 32;
+          const subDepth = z >= 180 ? 3 : (z >= 70 ? 2 : 1);
           for (const [pid, tiers] of byPid.entries()) {
             const rgb = this.polRgb.get(pid);
             if (!rgb) continue;
-            // Keep rich saturated polity hue (scale chroma, never wash out to grey!)
-            const r = Math.min(255, Math.round(rgb[0] * 1.08));
-            const g = Math.min(255, Math.round(rgb[1] * 1.02));
-            const b = Math.min(255, Math.round(rgb[2] * 1.02));
+            // Macro (z <= 22): vivid saturated polity RGB; Close zoom (z >= 77): natural sunlit stone/earth road!
+            const pr = Math.min(255, Math.round(rgb[0] * 1.08));
+            const pg = Math.min(255, Math.round(rgb[1] * 1.02));
+            const pb = Math.min(255, Math.round(rgb[2] * 1.02));
+            const r = Math.round(pr * (1 - landBlend) + 216 * landBlend);
+            const g = Math.round(pg * (1 - landBlend) + 200 * landBlend);
+            const b = Math.round(pb * (1 - landBlend) + 160 * landBlend);
             for (let t = 3; t >= 0; t--) {
               const segs = tiers[t];
               if (!segs.length) continue;
@@ -1510,24 +1530,30 @@ class AtlasApp {
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
-                  else { ctx.lineTo(xk, yk); anyH = true; }
+                  else {
+                    if (useSub) subRoadSeg(px, py, xk, yk, (pid * 131 + i * 31 + k) & 65535, subDepth);
+                    else ctx.lineTo(xk, yk);
+                    anyH = true;
+                  }
                   px = xk; py = yk;
                 }
               }
               if (anyH) {
-                // Soft space-filling "foliage" canopy along densely embedded real roads!
-                if (sp.foliageW > 0) {
+                // Soft space-filling "foliage" canopy along densely embedded real roads (fades out at close landscape zoom!)
+                if (sp.foliageW > 0 && landBlend < 0.92) {
                   ctx.lineWidth = sp.foliageW;
-                  ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.foliageOp * baseAlpha).toFixed(2)})`;
+                  ctx.strokeStyle = `rgba(${pr},${pg},${pb},${(sp.foliageOp * baseAlpha * (1 - landBlend)).toFixed(2)})`;
                   ctx.stroke();
                 }
-                if (sp.casing) {
-                  ctx.lineWidth = sp.lw + 1.1;
-                  ctx.strokeStyle = `rgba(10, 14, 20, ${(0.38 * baseAlpha).toFixed(2)})`;
+                if (sp.casing || landBlend > 0.35) {
+                  ctx.lineWidth = sp.lw + (landBlend > 0.35 ? 1.4 : 1.1);
+                  ctx.strokeStyle = landBlend > 0.35
+                    ? `rgba(36, 30, 22, ${(0.44 * Math.max(baseAlpha, 0.7)).toFixed(2)})`
+                    : `rgba(10, 14, 20, ${(0.38 * baseAlpha).toFixed(2)})`;
                   ctx.stroke();
                 }
-                ctx.lineWidth = sp.lw;
-                ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * baseAlpha).toFixed(2)})`;
+                ctx.lineWidth = sp.lw * (1 + landBlend * 0.25);
+                ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.72)).toFixed(2)})`;
                 ctx.stroke();
               }
             }
@@ -1638,8 +1664,10 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        const alphaMul = isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha);
-        const caseMul = isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA);
+        // Smoothly fade abstract macro city-to-city wires as you zoom into pixel-art landscape scale (30x -> 105x)
+        const macroFade = z <= 30 ? 1.0 : Math.max(0.10, 1.0 - (z - 30) / 80.0);
+        const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
+        const caseMul = (isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA)) * macroFade;
         const wBoost = isHov ? 1.28 : 1.0;
         if (alphaMul <= 0.02) continue;
 
@@ -3901,25 +3929,60 @@ class AtlasApp {
         strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
       }
 
-      // Pass 2: Deep satellite navy / slate-teal water channels (headwater trickle -> wide mouth, zero polity colour clash!)
-      const bWidths = [0.55 * zMul, 1.0 * zMul, 1.65 * zMul, 2.45 * zMul];
+      // Pass 2: Deep satellite / pixel-art meandering river channels (fractal-subdivided at close zoom >= 14x!)
+      const useFracRiv = z >= 14;
+      const rivSubDepth = z >= 250 ? 4 : (z >= 80 ? 3 : 2);
+      const zRivScale = useFracRiv ? Math.min(5.2, 2.1 + Math.log1p((z - 14) * 0.18) * 1.15) : zMul;
+      const bWidths = [0.55 * zRivScale, 1.0 * zRivScale, 1.65 * zRivScale, 2.45 * zRivScale];
       const bCols = [
-        "rgba(26, 62, 92, 0.68)",
-        "rgba(20, 52, 80, 0.82)",
-        "rgba(16, 44, 70, 0.92)",
-        "rgba(13, 38, 62, 0.96)",
+        "rgba(28, 72, 106, 0.78)",
+        "rgba(24, 62, 94, 0.88)",
+        "rgba(20, 52, 82, 0.94)",
+        "rgba(18, 46, 74, 0.97)",
       ];
+      const subRivSeg = (x0, y0, x1, y1, seed, depth) => {
+        const dx = x1 - x0, dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        if (depth <= 0 || len < 10) {
+          ctx.lineTo(Math.round(x1), Math.round(y1));
+          return;
+        }
+        // Organic deterministic river meander (seeded by world segment, never jitters on pan/zoom!)
+        const h = (hash2(seed, depth, 607) - 0.5) * 0.30;
+        const mx = (x0 + x1) * 0.5 - dy * h;
+        const my = (y0 + y1) * 0.5 + dx * h;
+        subRivSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
+        subRivSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1);
+      };
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
+        const lw = Math.max(0.6, Math.min(useFracRiv ? 14.0 : 4.2, bWidths[bi]));
         ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
-          ctx.moveTo(arr[i], arr[i + 1]);
-          ctx.lineTo(arr[i + 2], arr[i + 3]);
+          const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
+          ctx.moveTo(useFracRiv ? Math.round(x0) : x0, useFracRiv ? Math.round(y0) : y0);
+          if (useFracRiv) subRivSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth);
+          else ctx.lineTo(x1, y1);
         }
-        ctx.lineWidth = Math.max(0.55, Math.min(4.2, bWidths[bi]));
+        if (useFracRiv) {
+          // Soft alluvial riverbank / sandy gravel bed blending river into pixel-art terrain
+          ctx.lineWidth = lw + Math.max(2.5, lw * 1.15);
+          ctx.strokeStyle = "rgba(64, 96, 52, 0.36)";
+          ctx.stroke();
+          ctx.lineWidth = lw + 1.4;
+          ctx.strokeStyle = "rgba(148, 138, 104, 0.38)";
+          ctx.stroke();
+        }
+        ctx.lineWidth = lw;
         ctx.strokeStyle = bCols[bi];
         ctx.stroke();
+        if (useFracRiv && lw >= 2.2) {
+          // Sunlit water-glint centerline matching the fractal ocean palette
+          ctx.lineWidth = Math.max(1.0, lw * 0.40);
+          ctx.strokeStyle = "rgba(74, 134, 174, 0.48)";
+          ctx.stroke();
+        }
       }
       // Pass 3: Polity-Controlled Navigable River Spines (Nile, Tigris-Euphrates, Dnieper, Volga, Yangtze, Niger, Rhine...)
       // Draws a delicate luminous polity-coloured navigation thread INSIDE the deep navy water channel so
