@@ -259,7 +259,7 @@ class AtlasApp {
         optJson("data/prosopography.json?v=1"),
         optJson("data/city_hf/index.json?v=1"),
         optJson("data/metro_hf/index.json?v=3"),
-        optJson("data/city_mini_hf/index.json?v=1"),
+        optJson("data/city_mini_hf/index.json?v=2"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -770,6 +770,159 @@ class AtlasApp {
 
   // Dated satellite towns: at 0% Network Weight, render as polity-coloured settlement constellations
   // across all regional/macro zooms; otherwise subtle hamlets at close street zoom (>= 18x).
+  drawFortificationsAndWalls(ctx, W, H, curYr) {
+    const z = this.zoom;
+    if (z < 6 || this.mode === "plague") return;
+    const step = z >= 120 ? 3 : 2;
+    const snap = (v) => Math.round(v / step) * step;
+
+    // 1. REAL HISTORICAL GREAT FRONTIER WALLS (NW-lit stone ramparts + periodic watchtowers + SE cast shadow!)
+    const WALLS = [
+      { y0: 122, y1: 410, pts: [[54.95, -3.21], [54.99, -2.72], [55.02, -2.32], [55.01, -1.96], [54.99, -1.53]] }, // Hadrian's Wall
+      { y0: 142, y1: 165, pts: [[55.93, -4.48], [55.96, -4.12], [56.00, -3.76], [56.01, -3.55]] }, // Antonine Wall
+      { y0: 85,  y1: 260, pts: [[50.52, 7.31], [50.32, 7.82], [50.38, 8.55], [50.10, 9.02], [49.42, 9.48], [48.98, 9.92], [49.02, 10.65], [48.91, 11.75]] }, // Limes Germanicus & Raetian Limes
+      { y0: -215, y1: 1900, pts: [[40.00, 119.76], [40.43, 116.56], [40.36, 115.99], [40.12, 113.30], [39.65, 111.45], [38.30, 109.72], [37.55, 105.18], [39.77, 98.29]] }, // Great Wall of China
+      { y0: 785, y1: 1100, pts: [[53.30, -3.38], [52.85, -3.10], [52.34, -3.05], [51.64, -2.67]] }, // Offa's Dyke
+      { y0: 737, y1: 1250, pts: [[54.48, 9.35], [54.50, 9.52], [54.52, 9.65]] }, // Danevirke
+      { y0: 420, y1: 750,  pts: [[37.13, 54.03], [37.24, 54.82], [37.42, 55.65]] }, // Great Wall of Gorgan
+      { y0: 507, y1: 700,  pts: [[41.07, 28.25], [41.28, 28.34], [41.48, 28.36]] }, // Anastasian Wall
+    ];
+    for (let wi = 0; wi < WALLS.length; wi++) {
+      const w = WALLS[wi];
+      if (curYr < w.y0 || curYr > w.y1) continue;
+      const sPts = w.pts.map(([la, lo]) => this.projToScreen(...this.latLonToProj(la, lo)));
+      let inView = false;
+      for (const p of sPts) if (p[0] >= -40 && p[0] <= W + 40 && p[1] >= -40 && p[1] <= H + 40) { inView = true; break; }
+      if (!inView) continue;
+
+      ctx.save();
+      ctx.lineCap = "square";
+      ctx.lineJoin = "miter";
+      const lw = Math.max(step, Math.min(step * 2.2, 1.4 + Math.log1p(z) * 0.55));
+      ctx.beginPath();
+      ctx.moveTo(snap(sPts[0][0]) + step, snap(sPts[0][1]) + step);
+      for (let k = 1; k < sPts.length; k++) ctx.lineTo(snap(sPts[k][0]) + step, snap(sPts[k][1]) + step);
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = "rgba(26, 24, 20, 0.62)";
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(snap(sPts[0][0]), snap(sPts[0][1]));
+      for (let k = 1; k < sPts.length; k++) ctx.lineTo(snap(sPts[k][0]), snap(sPts[k][1]));
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = "#d8ccb0";
+      ctx.stroke();
+
+      const tw = Math.max(step * 1.5, lw * 1.45);
+      for (let k = 0; k < sPts.length - 1; k++) {
+        const [x0, y0] = sPts[k], [x1, y1] = sPts[k + 1];
+        const segLen = Math.hypot(x1 - x0, y1 - y0);
+        const nTow = Math.max(1, Math.min(18, Math.floor(segLen / Math.max(14, step * 7))));
+        for (let t = 0; t <= nTow; t++) {
+          const tx = snap(x0 + (x1 - x0) * (t / nTow));
+          const ty = snap(y0 + (y1 - y0) * (t / nTow));
+          if (tx < -10 || tx > W + 10 || ty < -10 || ty > H + 10) continue;
+          ctx.fillStyle = "rgba(26, 24, 20, 0.65)";
+          ctx.fillRect(tx - tw * 0.5 + step * 0.7, ty - tw * 0.5 + step * 0.7, tw, tw);
+          ctx.fillStyle = "#e6dcc0";
+          ctx.fillRect(tx - tw * 0.5, ty - tw * 0.5, tw, tw);
+          ctx.fillStyle = "#9e9278";
+          ctx.fillRect(tx - tw * 0.25, ty - tw * 0.25, tw * 0.5, tw * 0.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. ERA-SPECIFIC PIXEL-ART CASTLES, GARRISONS & FRONTIER OUTPOSTS (zoom >= 14x)
+    if (z < 14 || curYr < -500 || curYr > 1915) return;
+    const polPix = this.curPolGrid;
+    const u = step;
+    const stampFort = (sx, sy, kind, rgb) => {
+      const qx = snap(sx), qy = snap(sy);
+      if (qx < -20 || qx > W + 20 || qy < -20 || qy > H + 20) return;
+      const bCol = rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : "#c94a3a";
+      ctx.fillStyle = "rgba(20, 22, 18, 0.58)";
+      ctx.fillRect(qx - u * 1.5 + u, qy - u * 1.5 + u, u * 4, u * 4);
+      if (kind === "castrum") {
+        ctx.fillStyle = "#d8ccb0";
+        ctx.fillRect(qx - u * 2, qy - u * 2, u * 4, u * 4);
+        ctx.fillStyle = "#a89878";
+        ctx.fillRect(qx - u, qy - u, u * 2, u * 2);
+        ctx.fillStyle = "#c85e3e";
+        ctx.fillRect(qx - u * 0.5, qy - u * 0.5, u, u);
+        ctx.fillStyle = "#efe6cc";
+        ctx.fillRect(qx - u * 2, qy - u * 2, u, u);
+        ctx.fillRect(qx + u, qy - u * 2, u, u);
+        ctx.fillRect(qx - u * 2, qy + u, u, u);
+        ctx.fillRect(qx + u, qy + u, u, u);
+      } else if (kind === "starfort") {
+        ctx.fillStyle = "#c8bda0";
+        ctx.fillRect(qx - u * 2, qy - u, u * 4, u * 2);
+        ctx.fillRect(qx - u, qy - u * 2, u * 2, u * 4);
+        ctx.fillStyle = "#e4d9be";
+        ctx.fillRect(qx - u, qy - u, u * 2, u * 2);
+        ctx.fillStyle = "#8a7e66";
+        ctx.fillRect(qx - u * 0.5, qy - u * 0.5, u, u);
+      } else {
+        ctx.fillStyle = "#cfc5ae";
+        ctx.fillRect(qx - u * 2, qy - u * 1.5, u * 4, u * 3);
+        ctx.fillStyle = "#7a8268";
+        ctx.fillRect(qx - u, qy - u * 0.5, u * 2, u);
+        ctx.fillStyle = "#e8e0cc";
+        ctx.fillRect(qx - u * 1.5, qy - u * 1.5, u * 2, u * 2);
+        ctx.fillStyle = "#9c9482";
+        ctx.fillRect(qx - u * 0.5, qy - u * 0.5, u, u);
+      }
+      ctx.fillStyle = bCol;
+      ctx.fillRect(qx, qy - u * 2, u, u);
+    };
+
+    const fortKind = curYr < 500 ? "castrum" : (curYr >= 1540 ? "starfort" : "castle");
+    const [vgx0, vgy0] = this.screenToGrid(-30, -30);
+    const [vgx1, vgy1] = this.screenToGrid(W + 30, H + 30);
+    const minGx = Math.min(vgx0, vgx1) - 1, maxGx = Math.max(vgx0, vgx1) + 1;
+    const minGy = Math.min(vgy0, vgy1) - 1, maxGy = Math.max(vgy0, vgy1) + 1;
+    let drawn = 0;
+
+    for (let ni = 0; ni < this.world.nodes.length && drawn < 120; ni++) {
+      const nd = this.world.nodes[ni];
+      if (this.isSynth[nd.id] === 1) continue;
+      if (nd.gx < minGx || nd.gx > maxGx || nd.gy < minGy || nd.gy > maxGy) continue;
+      const gix = Math.max(0, Math.min(this.cols - 1, Math.round(nd.gx)));
+      const giy = Math.max(0, Math.min(this.rows - 1, Math.round(nd.gy)));
+      const pid = polPix ? polPix[giy * this.cols + gix] : 0;
+      if (!pid) continue;
+      const rgb = this.polRgb.get(pid);
+
+      const sp = this.settlementProfiles && this.settlementProfiles[String(nd.id)];
+      const hasWikidataCastle = sp && sp.castle_count > 0 && curYr >= (sp.earliest_castle_yr || 950);
+      let isFrontier = false;
+      if (polPix) {
+        for (const [dx, dy] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+          const nx = gix + dx, ny = giy + dy;
+          if (nx >= 0 && nx < this.cols && ny >= 0 && ny < this.rows) {
+            const np = polPix[ny * this.cols + nx];
+            if (np !== pid && this.terrain[(ny * this.cols + nx) * 4] > 1) { isFrontier = true; break; }
+          }
+        }
+      }
+      if (!hasWikidataCastle && !isFrontier) continue;
+
+      const nForts = (hasWikidataCastle && isFrontier && z >= 35) ? 2 : 1;
+      for (let fi = 0; fi < nForts; fi++) {
+        const ang = hash2(nd.id, fi + 17, 503) * Math.PI * 2;
+        const offG = 0.08 + hash2(nd.id, fi + 31, 503) * 0.14;
+        const fx = nd.gx + Math.cos(ang) * offG;
+        const fy = nd.gy + Math.sin(ang) * offG;
+        const fc = Math.round(fx), fr = Math.round(fy);
+        if (fc < 0 || fc >= this.cols || fr < 0 || fr >= this.rows || this.terrain[(fr * this.cols + fc) * 4] <= 1) continue;
+        const [sx, sy] = this.gridToScreen(fx, fy);
+        stampFort(sx, sy, fortKind, rgb);
+        drawn++;
+      }
+    }
+  }
+
   drawSatellitesAndConurbations(ctx, W, H, curYear) {
     if (this.mode === "plague") return;
     const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
@@ -3923,10 +4076,40 @@ class AtlasApp {
                 const furrow = (rowBand ? 6 : -6) + (useF6 ? (fbm6 - 0.5) * 8 : 0);
                 pr += furrow; pg += furrow * 0.95; pb += furrow * 0.8;
               }
-              const fBlend = fieldFade * (isHedgerow ? (0.48 * hedgeFade) : 0.44);
-              r = r * (1 - fBlend) + (pr + shade * 0.45) * fBlend;
-              g = g * (1 - fBlend) + (pg + shade * 0.45) * fBlend;
-              b = b * (1 - fBlend) + (pb + shade * 0.38) * fBlend;
+              // Subtle NW-lit ridge relief on field hedgerows / terrace bunds
+              if (isHedgerow) {
+                const nwLight = (lx < 0.032 || ly < 0.032) ? 14 : -12;
+                pr += nwLight; pg += nwLight; pb += nwLight * 0.8;
+              }
+              // Organic Pixel-Art Rural Hamlets & Market Villages at cleared farmland crossroads (zNow >= 32x, unified NW-lit style!)
+              let isHamlet = false;
+              if (zNow >= 32 && hClear > 0.14 && !isHedgerow && hash2(cx, cy, 941) < Math.min(0.28, hClear * 0.30)) {
+                if (lx > 0.10 && lx < 0.36 && ly > 0.10 && ly < 0.36) {
+                  const hxL = Math.floor((lx - 0.10) * 24), hyL = Math.floor((ly - 0.10) * 24);
+                  const bh = hash2(cx * 17 + hxL, cy * 17 + hyL, 881);
+                  if (bh > 0.56) {
+                    isHamlet = true;
+                    const litV = (bh > 0.78 ? 14 : -8);
+                    if (isEastAsia) { pr = 98 + litV; pg = 106 + litV; pb = 118 + litV; }
+                    else if (isMed) { pr = 192 + litV; pg = 96 + litV; pb = 62 + litV; }
+                    else if (lonHere >= 66 && lonHere < 98 && latHere < 35) { pr = 192 + litV; pg = 152 + litV; pb = 108 + litV; }
+                    else if (lonHere >= -12 && lonHere <= 66 && latHere >= 12 && latHere <= 37) { pr = 200 + litV; pg = 170 + litV; pb = 122 + litV; }
+                    else { pr = 148 + litV; pg = 106 + litV; pb = 84 + litV; }
+                  } else if (hash2(cx * 17 + hxL - 1, cy * 17 + hyL - 1, 881) > 0.56) {
+                    // Crisp SE cast roof shadow
+                    isHamlet = true;
+                    pr = 64; pg = 68; pb = 54;
+                  } else if (bh > 0.34) {
+                    // Warm village lane / threshing yard
+                    isHamlet = true;
+                    pr = 204; pg = 192; pb = 158;
+                  }
+                }
+              }
+              const fBlend = isHamlet ? Math.min(0.92, fieldFade * 1.45) : (fieldFade * (isHedgerow ? (0.48 * hedgeFade) : 0.44));
+              r = r * (1 - fBlend) + (pr + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
+              g = g * (1 - fBlend) + (pg + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
+              b = b * (1 - fBlend) + (pb + shade * (isHamlet ? 0.20 : 0.38)) * fBlend;
             }
           }
 
@@ -4202,9 +4385,14 @@ class AtlasApp {
 
               const st = mh.style;
               let cr, cg, cb;
+              const isCityWall = (mat === 7 || mat === 8) && curYear >= -500 && curYear <= 1850 && mh.popK >= 12 && ep >= mh.eraCut && ep < mh.eraCut + 13;
               if (mat === 1) {
                 const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.58);
                 cr = hi ? 56 : 34; cg = hi ? 114 : 84; cb = hi ? 152 : 124;
+              } else if (isCityWall) {
+                // Crisp NW-lit crenellated stone city circuit wall wrapping the historical perimeter!
+                const merlon = ((hx + hy) & 1) ? 14 : -10;
+                cr = 204 + merlon; cg = 194 + merlon; cb = 166 + merlon;
               } else if (mat === 3 || mat === 4) {
                 cr = curYear >= 1900 ? 206 : 220;
                 cg = curYear >= 1900 ? 200 : 208;
@@ -4650,14 +4838,14 @@ class AtlasApp {
         strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
       }
 
-      // Pass 2: Unified Multi-Scale Rivers — sleek dark ocean-blue dendritic network at global/regional zoom (z < 24x),
-      // transitioning seamlessly into a TRUE quantized fractal pixel-art meandering river renderer at city scale (z >= 24x)!
-      const useFracRiv = z >= 24;
-      const rivPixStep = z >= 120 ? 3 : 2;
-      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 12)))) : 0;
-      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 24) / 55.0) : 0.0;
-      const zRivScale = useFracRiv ? Math.min(4.2, 1.85 + Math.log1p((z - 24) * 0.09) * 0.85) : zMul;
-      const bWidths = [0.55 * zRivScale, 1.0 * zRivScale, 1.65 * zRivScale, 2.45 * zRivScale];
+      // Pass 2: Commensurate Multi-Scale Rivers — sleek dark ocean-blue naturally tapering dendritic network up to z < 75x,
+      // seamlessly evolving into a quantized fractal pixel-art meandering river renderer (preserving dendritic tapering!) at z >= 75x!
+      const useFracRiv = z >= 75;
+      const rivPixStep = z >= 140 ? 3 : 2;
+      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 28)))) : 0;
+      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 75) / 85.0) : 0.0;
+      const zRivScale = zMul;
+      const bWidths = [0.50 * zRivScale, 0.95 * zRivScale, 1.65 * zRivScale, 2.55 * zRivScale];
       const mixRivCol = (r0, g0, b0, a) => {
         const mr = Math.round(r0 * (1 - rivPixBlend) + 34 * rivPixBlend);
         const mg = Math.round(g0 * (1 - rivPixBlend) + 84 * rivPixBlend);
@@ -4665,12 +4853,12 @@ class AtlasApp {
         return `rgba(${mr}, ${mg}, ${mb}, ${a})`;
       };
       const bCols = [
-        mixRivCol(22, 54, 84, 0.76),
-        mixRivCol(17, 46, 74, 0.86),
+        mixRivCol(22, 54, 84, 0.74),
+        mixRivCol(17, 46, 74, 0.85),
         mixRivCol(14, 40, 66, 0.94),
         mixRivCol(12, 34, 58, 0.98),
       ];
-      // Collect quantized pixel blocks for true pixel-art rivers (zero smooth vector diagonals!)
+      // Collect quantized pixel blocks for true pixel-art rivers (zero smooth vector diagonals, preserves dendritic tapering!)
       const pixBankNW = useFracRiv ? [] : null;
       const pixWater = useFracRiv ? [] : null;
       const pixGlint = useFracRiv ? [] : null;
@@ -4686,7 +4874,6 @@ class AtlasApp {
           stampPixSeg(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1, baseRad);
           return;
         }
-        // Clip segment loosely to viewport before pixel-marching
         if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) return;
         const steps = Math.max(1, Math.ceil(len / (rivPixStep * 0.85)));
         const invS = 1 / steps;
@@ -4696,9 +4883,9 @@ class AtlasApp {
           if (px < -16 || px > W + 16 || py < -16 || py > H + 16) continue;
           const qx = Math.round(px / rivPixStep);
           const qy = Math.round(py / rivPixStep);
-          // Organic meandering width modulation (widens into pools/bends, narrows naturally!)
-          const wMod = 0.72 + 0.56 * hash2((qx >> 2) + seed, qy >> 2, 823);
-          const rad = Math.max(0, Math.round(baseRad * wMod));
+          const wMod = 0.78 + 0.44 * hash2((qx >> 2) + seed, qy >> 2, 823);
+          const effR = baseRad * wMod;
+          const rad = effR < 0.55 ? 0 : Math.round(effR);
           for (let oy = -rad; oy <= rad; oy++) {
             for (let ox = -rad; ox <= rad; ox++) {
               if (rad >= 2 && ox * ox + oy * oy > (rad + 0.35) * (rad + 0.35)) continue;
@@ -4708,8 +4895,8 @@ class AtlasApp {
               pixSeen.add(pk);
               const sxP = gxP * rivPixStep, syP = gyP * rivPixStep;
               pixWater.push(sxP, syP);
-              if (ox === -rad || oy === -rad) pixBankNW.push(sxP - rivPixStep, syP - rivPixStep);
-              if (((gxP + gyP) % 5) === 0 && hash2(gxP, gyP, 41) > 0.58) pixGlint.push(sxP, syP);
+              if (rad >= 1 && (ox === -rad || oy === -rad)) pixBankNW.push(sxP - rivPixStep, syP - rivPixStep);
+              if (rad >= 1 && ((gxP + gyP) % 5) === 0 && hash2(gxP, gyP, 41) > 0.58) pixGlint.push(sxP, syP);
             }
           }
         }
@@ -4717,12 +4904,13 @@ class AtlasApp {
 
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
+      const zBoostRiv = useFracRiv ? Math.min(2.1, 0.72 + Math.log1p((z - 75) * 0.015) * 0.58) : 0;
+      const biBaseRad = [0.0, 0.62, 1.35, 2.35];
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
-        const lw = Math.max(0.55, Math.min(4.2, bWidths[bi]));
-        // Zoom-scaled pixel-art river radius (in rivPixStep cells) matching metro_hf river widths at 500x-2000x!
-        const pixRad = useFracRiv ? Math.max(0.6, Math.min(4.8, (0.45 + bi * 0.42) * (0.75 + Math.log1p((z - 24) * 0.025) * 0.65))) : 0;
+        const lw = Math.max(0.45, Math.min(4.8, bWidths[bi]));
+        const pixRad = useFracRiv ? (biBaseRad[bi] * zBoostRiv) : 0;
         if (!useFracRiv) ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
@@ -5126,6 +5314,9 @@ class AtlasApp {
 
     // 3-tier fractal polity network (or floating empire labels in Inner-Glow Ribbons mode)
     this.drawPolityNetwork(ctx, W, H);
+
+    // Pixel-art Great Frontier Walls (Hadrian's Wall, Limes, Great Wall, Offa's Dyke...) + Castles, Garrisons & Outposts!
+    this.drawFortificationsAndWalls(ctx, W, H, curYrRoute);
 
     // Organism vascular resource inflows & outward military tendrils
     this.drawOrganismFlows(ctx, W, H);
