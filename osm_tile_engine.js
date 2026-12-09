@@ -1,21 +1,15 @@
-// Live On-Demand OpenFreeMap z=13 Vector Tile -> Pixel-Art Street/Building/Water Heightfield Engine
-// Zero external dependencies, zero disk space, CORS-enabled global street layouts for 100% of Earth!
-// Each cached tile is a 256x256 Uint8Array (64 KB) with material codes:
-//   0 = open land (transparent -> fractal fields & pixel trees show through)
-//   1 = real OSM river / canal / lake / harbour water
-//   2 = real OSM park / wood / garden
-//   3 = real OSM street (residential / tertiary / secondary / primary)
-//   4 = real OSM motorway / trunk highway (appears >= 1945 CE)
-//   5 = real OSM building footprint / dense urban block (filled with regional material-culture roofs!)
-//   6 = real OSM urban block interior (suburb/residential landuse between streets)
+// Live On-Demand OpenFreeMap z=12 Vector Tile -> Subtle NW-Lit Pixel-Art Heightfield Engine
+// Zero external dependencies, zero disk space, 60fps-safe (pre-indexed per frame, fetches only when stationary)!
+// Each cached tile is 256x256 (128 KB):
+//   mat: Uint8Array (0=open land, 1=water/river, 2=park/wood, 3=street, 4=motorway/trunk, 5=building/dense core, 6=urban block)
+//   hgt: Uint8Array (height * 25 for the exact same subtle NW-lit heightfield shading & SE cast shadows as city_hf!)
 (function (global) {
   "use strict";
 
-  const TILE_Z = 13;
+  const TILE_Z = 12;
   const TILE_SZ = 256;
-  const MAX_CACHE = 48;
+  const MAX_CACHE = 40;
 
-  // Minimal fast Protobuf wire reader for Mapbox Vector Tiles (MVT v2)
   function readVarint(buf, p) {
     let val = 0, shift = 0;
     while (p.i < p.end) {
@@ -45,28 +39,28 @@
     return s;
   }
 
-  function decodeGeom(garr, gtype) {
+  function decodeGeom(garr) {
     const lines = [];
     let i = 0, cx = 0, cy = 0, cur = null;
     const n = garr.length;
     while (i < n) {
       const cmdInt = garr[i++];
       const cmd = cmdInt & 7, cnt = cmdInt >>> 3;
-      if (cmd === 1) { // MoveTo
+      if (cmd === 1) {
         for (let k = 0; k < cnt; k++) {
           cx += (garr[i] >>> 1) ^ -(garr[i] & 1); i++;
           cy += (garr[i] >>> 1) ^ -(garr[i] & 1); i++;
           cur = [cx, cy];
           lines.push(cur);
         }
-      } else if (cmd === 2) { // LineTo
+      } else if (cmd === 2) {
         if (!cur) { cur = [cx, cy]; lines.push(cur); }
         for (let k = 0; k < cnt; k++) {
           cx += (garr[i] >>> 1) ^ -(garr[i] & 1); i++;
           cy += (garr[i] >>> 1) ^ -(garr[i] & 1); i++;
           cur.push(cx, cy);
         }
-      } else if (cmd === 7) { // ClosePath
+      } else if (cmd === 7) {
         if (cur && cur.length >= 4) cur.push(cur[0], cur[1]);
       } else break;
     }
@@ -138,7 +132,7 @@
           for (let ti = 0; ti + 1 < tags.length; ti += 2) {
             if (keys[tags[ti]] === "class") { cls = vals[tags[ti + 1]] || ""; break; }
           }
-          if (geom.length) feats.push({ gtype, cls, lines: decodeGeom(geom, gtype) });
+          if (geom.length) feats.push({ gtype, cls, lines: decodeGeom(geom) });
         }
         layers[name] = { extent, feats };
       } else skipField(buf, p, wt);
@@ -156,12 +150,19 @@
     return u8;
   }
 
+  function tileToLonLat(tx, ty) {
+    const n = 1 << TILE_Z;
+    const lon = (tx / n) * 360.0 - 180.0;
+    const lat = Math.atan(Math.sinh(Math.PI * (1.0 - (2.0 * ty) / n))) * (180.0 / Math.PI);
+    return [lon, lat];
+  }
+
   class LiveOsmTileEngine {
     constructor(onTileReady) {
       this.onTileReady = onTileReady;
       this.tpl = null;
       this.tplPromise = null;
-      this.cache = new Map();     // "x/y" -> { mat: Uint8Array(256*256), tx, ty }
+      this.cache = new Map();
       this.loading = new Set();
       this.offCvs = document.createElement("canvas");
       this.offCvs.width = TILE_SZ;
@@ -183,40 +184,67 @@
       return this.tplPromise;
     }
 
-    lonLatToTileFloat(lon, lat) {
+    lonLatToTileInt(lon, lat) {
       const n = 1 << TILE_Z;
-      const fx = ((lon + 180.0) / 360.0) * n;
+      const tx = Math.max(0, Math.min(n - 1, Math.floor(((lon + 180.0) / 360.0) * n)));
       const lr = Math.max(-85, Math.min(85, lat)) * (Math.PI / 180.0);
-      const fy = ((1.0 - Math.asinh(Math.tan(lr)) / Math.PI) * 0.5) * n;
-      return [fx, fy];
+      const ty = Math.max(0, Math.min(n - 1, Math.floor(((1.0 - Math.asinh(Math.tan(lr)) / Math.PI) * 0.5) * n)));
+      return [tx, ty];
     }
 
-    getTile(tx, ty) {
-      const k = `${tx}/${ty}`;
-      const hit = this.cache.get(k);
-      if (hit) return hit;
-      if (!this.loading.has(k) && this.loading.size < 8) {
-        this.loading.add(k);
-        this.ensureTemplate().then((tpl) => {
-          if (!tpl) { this.loading.delete(k); return; }
-          const url = tpl.replace("{z}", String(TILE_Z)).replace("{x}", String(tx)).replace("{y}", String(ty));
-          return fetch(url)
-            .then((r) => r.ok ? r.arrayBuffer() : null)
-            .then((ab) => ab ? maybeGunzip(ab) : null)
-            .then((u8) => {
-              this.loading.delete(k);
-              if (!u8 || u8.length < 8) {
-                // Cache empty tile so we don't refetch open ocean/wilderness
-                this._putCache(k, { mat: new Uint8Array(TILE_SZ * TILE_SZ), tx, ty, empty: true });
-                return;
-              }
-              const mat = this._rasterize(parseMvt(u8));
-              this._putCache(k, { mat, tx, ty, empty: false });
-              if (this.onTileReady) this.onTileReady();
-            });
-        }).catch(() => { this.loading.delete(k); });
+    // Called ONCE per frame before the pixel loop! Returns a tiny flat array (1..6 tiles) with precomputed grid bounds.
+    getVisibleTiles(lon0, lat0, lon1, lat1, gGrid, cols, rows, allowFetch) {
+      const loW = Math.min(lon0, lon1), loE = Math.max(lon0, lon1);
+      const laS = Math.min(lat0, lat1), laN = Math.max(lat0, lat1);
+      const [tx0, ty0] = this.lonLatToTileInt(loW, laN);
+      const [tx1, ty1] = this.lonLatToTileInt(loE, laS);
+      if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 12) return [];
+
+      const invDegCol = (cols - 1) / (gGrid.lon1 - gGrid.lon0);
+      const invDegRow = (rows - 1) / (gGrid.lat1 - gGrid.lat0);
+      const out = [];
+      for (let ty = ty0; ty <= ty1; ty++) {
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const k = `${tx}/${ty}`;
+          const hit = this.cache.get(k);
+          if (hit) {
+            if (!hit.empty) out.push(hit);
+          } else if (allowFetch && !this.loading.has(k) && this.loading.size < 4) {
+            this.loading.add(k);
+            const [tLonW, tLatN] = tileToLonLat(tx, ty);
+            const [tLonE, tLatS] = tileToLonLat(tx + 1, ty + 1);
+            const gx0 = (tLonW - gGrid.lon0) * invDegCol;
+            const gx1 = (tLonE - gGrid.lon0) * invDegCol;
+            const gy0 = (tLatN - gGrid.lat0) * invDegRow;
+            const gy1 = (tLatS - gGrid.lat0) * invDegRow;
+            this.ensureTemplate().then((tpl) => {
+              if (!tpl) { this.loading.delete(k); return; }
+              const url = tpl.replace("{z}", String(TILE_Z)).replace("{x}", String(tx)).replace("{y}", String(ty));
+              return fetch(url)
+                .then((r) => r.ok ? r.arrayBuffer() : null)
+                .then((ab) => ab ? maybeGunzip(ab) : null)
+                .then((u8) => {
+                  this.loading.delete(k);
+                  if (!u8 || u8.length < 8) {
+                    this._putCache(k, { empty: true });
+                    return;
+                  }
+                  const { mat, hgt } = this._rasterize(parseMvt(u8));
+                  this._putCache(k, {
+                    empty: false, tx, ty, mat, hgt,
+                    gx0, gx1, gy0, gy1,
+                    invGx: 1.0 / (gx1 - gx0),
+                    invGy: 1.0 / (gy1 - gy0),
+                    lonMid: (tLonW + tLonE) * 0.5,
+                    latMid: (tLatN + tLatS) * 0.5,
+                  });
+                  if (this.onTileReady) this.onTileReady();
+                });
+            }).catch(() => { this.loading.delete(k); });
+          }
+        }
       }
-      return null;
+      return out;
     }
 
     _putCache(k, val) {
@@ -274,26 +302,33 @@
         ctx.stroke();
       };
 
-      // Encode material ID directly into the Red channel (R = 0..6):
-      // 1) Urban landuse blocks (R=6)
-      drawPolys(layers.landuse, (c) => c === "residential" || c === "commercial" || c === "industrial" || c === "retail" || c === "suburb" || c === "quarter" || c === "neighbourhood", "rgb(6,0,0)");
-      // 2) Parks & urban woods (R=2)
-      drawPolys(layers.park, null, "rgb(2,0,0)");
-      drawPolys(layers.landcover, (c) => c === "wood" || c === "grass", "rgb(2,0,0)");
-      // 3) Real OSM building footprints (R=5)
-      drawPolys(layers.building, null, "rgb(5,0,0)");
-      // 4) Real OSM streets (R=3) and motorways/trunks (R=4)
-      drawLines(layers.transportation, (c) => c === "minor" || c === "service" || c === "tertiary", "rgb(3,0,0)", 1.35);
-      drawLines(layers.transportation, (c) => c === "secondary" || c === "primary", "rgb(3,0,0)", 2.15);
-      drawLines(layers.transportation, (c) => c === "trunk" || c === "motorway", "rgb(4,0,0)", 2.75);
-      // 5) Real OSM water & rivers on top (R=1)
+      // R = material (0..6), G = height*25 (0..180)
+      drawPolys(layers.landuse, (c) => c === "residential" || c === "commercial" || c === "industrial" || c === "retail" || c === "suburb" || c === "quarter" || c === "neighbourhood", "rgb(6,72,0)");
+      drawPolys(layers.park, null, "rgb(2,20,0)");
+      drawPolys(layers.landcover, (c) => c === "wood" || c === "grass", "rgb(2,24,0)");
+      drawPolys(layers.building, null, "rgb(5,125,0)");
+      drawLines(layers.transportation, (c) => c === "minor" || c === "service" || c === "tertiary", "rgb(3,8,0)", 1.25);
+      drawLines(layers.transportation, (c) => c === "secondary" || c === "primary", "rgb(3,6,0)", 1.9);
+      drawLines(layers.transportation, (c) => c === "trunk" || c === "motorway", "rgb(4,6,0)", 2.4);
       drawPolys(layers.water, null, "rgb(1,0,0)");
-      drawLines(layers.waterway, (c) => c === "river" || c === "canal", "rgb(1,0,0)", 2.0);
+      drawLines(layers.waterway, (c) => c === "river" || c === "canal", "rgb(1,0,0)", 1.8);
 
       const img = ctx.getImageData(0, 0, TILE_SZ, TILE_SZ).data;
       const mat = new Uint8Array(TILE_SZ * TILE_SZ);
-      for (let i = 0, j = 0; i < mat.length; i++, j += 4) mat[i] = img[j];
-      return mat;
+      const hgt = new Uint8Array(TILE_SZ * TILE_SZ);
+      for (let i = 0, j = 0; i < mat.length; i++, j += 4) {
+        const m = img[j];
+        mat[i] = m;
+        // Add subtle organic per-texel roofline height variation on urban blocks so NW-lit shading hints at underlying structure!
+        if (m >= 5) {
+          const x = i & 255, y = i >>> 8;
+          const v = ((Math.imul(x >> 1, 374761393) ^ Math.imul(y >> 1, 668265263)) >>> 24) & 63;
+          hgt[i] = Math.min(220, img[j + 1] + v - 24);
+        } else {
+          hgt[i] = img[j + 1];
+        }
+      }
+      return { mat, hgt };
     }
   }
 

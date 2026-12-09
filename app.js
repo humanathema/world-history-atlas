@@ -4057,6 +4057,19 @@ class AtlasApp {
         }
       }
 
+      // Pre-fetch & pre-index visible live z=12 OpenFreeMap street-layout tiles ONCE per frame (ZERO trig/Map/String inside pixel loop, ZERO fetching while moving!)
+      let activeLiveTiles = [];
+      const liveVis = zNow <= 160 ? 0.0 : Math.min(1.0, (zNow - 160) / 80.0);
+      if (zNow >= 160 && !isGlobe && this.liveOsm) {
+        const [vgx0, vgy0] = this.screenToGrid(0, 0);
+        const [vgx1, vgy1] = this.screenToGrid(W, H);
+        const lon0L = gGrid.lon0 + Math.min(vgx0, vgx1) * degPerColG;
+        const lon1L = gGrid.lon0 + Math.max(vgx0, vgx1) * degPerColG;
+        const lat0L = gGrid.lat0 + Math.min(vgy0, vgy1) * degPerRowG;
+        const lat1L = gGrid.lat0 + Math.max(vgy0, vgy1) * degPerRowG;
+        activeLiveTiles = this.liveOsm.getVisibleTiles(lon0L, lat0L, lon1L, lat1L, gGrid, cols, rows, !isMoving);
+      }
+
       // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
       const miniVis = zNow <= 10.0 ? 0.0 : Math.min(1.0, (zNow - 10.0) / 10.0);
@@ -4679,27 +4692,21 @@ class AtlasApp {
             }
           }
 
-          // 0b) LIVE ON-DEMAND REAL-OSM z=13 STREET-LAYOUT + MATERIAL-CULTURE BUILDING TILES (active zNow >= 140x, 100% of Earth, ZERO disk space!)
-          //     Fetches real OSM streets, rivers, parks & building blocks on demand and renders procedural regional architecture inside the real street network!
-          if (zNow >= 140 && this.liveOsm) {
-            const lonL = gGrid.lon0 + gx * degPerColG;
-            const latL = gGrid.lat0 + gy * degPerRowG;
-            const [tfx, tfy] = this.liveOsm.lonLatToTileFloat(lonL, latL);
-            const ttx = tfx | 0, tty = tfy | 0;
-            const tile = this.liveOsm.getTile(ttx, tty);
-            if (tile && !tile.empty) {
-              const lxT = Math.max(0, Math.min(255, ((tfx - ttx) * 256) | 0));
-              const lyT = Math.max(0, Math.min(255, ((tfy - tty) * 256) | 0));
-              const tMat = tile.mat[lyT * 256 + lxT];
+          // 0b) LIVE ON-DEMAND REAL-OSM z=12 STREET-LAYOUT + SUBTLE NW-LIT HEIGHTFIELD TILES (pre-indexed ONCE per frame -> 60fps, ZERO inner-loop trig/alloc!)
+          if (activeLiveTiles.length) {
+            for (let li = 0; li < activeLiveTiles.length; li++) {
+              const lt = activeLiveTiles[li];
+              if (gx < lt.gx0 || gx > lt.gx1 || gy < lt.gy0 || gy > lt.gy1) continue;
+              const lxT = Math.max(0, Math.min(255, ((gx - lt.gx0) * lt.invGx * 256) | 0));
+              const lyT = Math.max(0, Math.min(255, ((gy - lt.gy0) * lt.invGy * 256) | 0));
+              const tIdx = lyT * 256 + lxT;
+              const tMat = lt.mat[tIdx];
               if (tMat > 0) {
-                const liveVis = zNow <= 140 ? 0.0 : Math.min(1.0, (zNow - 140) / 65.0);
-                // Historical era gating: real OSM rivers/parks always show; urban blocks & streets strictly follow historical era!
                 const allowLiveUrb = curYear >= 1945
                   ? true
                   : (curYear >= 1820 ? (hClear > 0.08 || histCityGrav > 0.04) : (histCityGrav > 0.07));
                 const allowLiveMot = curYear >= 1945;
                 if (tMat === 1) {
-                  // Articulated real z=13 OSM river / canal / harbour water!
                   const hiW = (((lxT + lyT) % 5) === 0 && hash2(lxT, lyT, 41) > 0.58);
                   r = r * (1 - liveVis) + (hiW ? 56 : 34) * liveVis;
                   g = g * (1 - liveVis) + (hiW ? 114 : 84) * liveVis;
@@ -4711,46 +4718,43 @@ class AtlasApp {
                   g = g * (1 - liveVis * 0.85) + pg * liveVis * 0.85;
                   b = b * (1 - liveVis * 0.85) + pb * liveVis * 0.85;
                 } else if ((tMat === 3 && allowLiveUrb) || (tMat === 4 && allowLiveMot)) {
-                  // Crisp real OSM street / highway network!
-                  const isNW = (lxT > 0 && tile.mat[lyT * 256 + lxT - 1] >= 5) || (lyT > 0 && tile.mat[(lyT - 1) * 256 + lxT] >= 5);
-                  const shS = isNW ? 0.74 : 1.0;
-                  const sr = (curYear >= 1910 ? (tMat === 4 ? 204 : 190) : 216) * shS;
-                  const sg = (curYear >= 1910 ? (tMat === 4 ? 202 : 186) : 202) * shS;
-                  const sb = (curYear >= 1910 ? (tMat === 4 ? 196 : 176) : 170) * shS;
+                  const hNW = (lxT > 0 && lyT > 0) ? lt.hgt[(lyT - 1) * 256 + (lxT - 1)] / 25.0 : 0;
+                  const shS = hNW > 1.2 ? 0.72 : 1.0;
+                  const sr = (curYear >= 1910 ? (tMat === 4 ? 204 : 194) : 216) * shS;
+                  const sg = (curYear >= 1910 ? (tMat === 4 ? 202 : 188) : 202) * shS;
+                  const sb = (curYear >= 1910 ? (tMat === 4 ? 196 : 178) : 170) * shS;
                   r = r * (1 - liveVis) + sr * liveVis;
                   g = g * (1 - liveVis) + sg * liveVis;
                   b = b * (1 - liveVis) + sb * liveVis;
                 } else if ((tMat === 5 || tMat === 6) && allowLiveUrb) {
-                  // Procedural material-culture roof architecture strictly inside real OSM building footprints & street blocks!
+                  // Subtle NW-lit painterly heightfield roofs (matching city_hf!) with fine pixelated hinting at underlying structure
+                  const lonL = lt.lonMid, latL = lt.latMid;
                   const isEA = lonL >= 98 && latL < 45;
                   const isIsl = latL < 38 && lonL >= -12 && lonL <= 66;
                   const isSA = lonL >= 66 && lonL < 98 && latL < 35;
                   const isMed = latL < 44.5 && lonL >= -10 && lonL <= 42;
-                  const isModRoof = curYear >= 1935 && hash2(lxT >> 1, lyT >> 1, 521) > 0.56;
-                  const mNW = (lxT > 0 && lyT > 0) ? tile.mat[(lyT - 1) * 256 + (lxT - 1)] : 0;
-                  const mSE = (lxT < 255 && lyT < 255) ? tile.mat[(lyT + 1) * 256 + (lxT + 1)] : 0;
-                  const bHash = hash2(lxT, lyT, 577);
+                  const isModRoof = curYear >= 1935 && hash2(lxT >> 1, lyT >> 1, 521) > 0.54;
+                  const hVal = lt.hgt[tIdx] / 25.0;
+                  const hNW = (lxT > 0 && lyT > 0) ? lt.hgt[(lyT - 1) * 256 + (lxT - 1)] / 25.0 : hVal;
+                  const hSE = (lxT < 255 && lyT < 255) ? lt.hgt[(lyT + 1) * 256 + (lxT + 1)] / 25.0 : hVal;
+                  const subR = ((lxT ^ lyT) & 1);
                   let cr, cg, cb;
-                  if (tMat === 6 && bHash < 0.28) {
-                    // Inner block courtyard / garden / tree between real streets
-                    cr = bHash < 0.14 ? 62 : 94; cg = bHash < 0.14 ? 94 : 118; cb = bHash < 0.14 ? 48 : 66;
-                  } else {
-                    const subR = bHash > 0.55 ? 1 : 0;
-                    if (isModRoof) { cr = subR ? 148 : 166; cg = subR ? 152 : 160; cb = subR ? 158 : 154; }
-                    else if (isEA) { cr = subR ? 104 : 90; cg = subR ? 110 : 98; cb = subR ? 122 : 112; }
-                    else if (isIsl) { cr = subR ? 186 : 204; cg = subR ? 154 : 174; cb = subR ? 108 : 126; }
-                    else if (isSA) { cr = subR ? 186 : 196; cg = subR ? 110 : 156; cb = subR ? 82 : 114; }
-                    else if (isMed) { cr = subR ? 178 : 198; cg = subR ? 84 : 98; cb = subR ? 54 : 64; }
-                    else { cr = subR ? 154 : 126; cg = subR ? 98 : 112; cb = subR ? 82 : 108; }
-                    // 3D NW-lit roof bevel & SE cast shadow from real OSM building/street adjacency!
-                    const lit3d = (mNW < 5 ? 18 : 0) + (mSE < 5 ? -18 : 0) + (bHash - 0.5) * 18;
-                    cr += lit3d; cg += lit3d * 0.90; cb += lit3d * 0.78;
-                  }
+                  if (isModRoof) { cr = subR ? 148 : 164; cg = subR ? 152 : 158; cb = subR ? 158 : 152; }
+                  else if (isEA) { cr = subR ? 104 : 90; cg = subR ? 110 : 98; cb = subR ? 122 : 112; }
+                  else if (isIsl) { cr = subR ? 186 : 204; cg = subR ? 154 : 174; cb = subR ? 108 : 126; }
+                  else if (isSA) { cr = subR ? 186 : 196; cg = subR ? 110 : 156; cb = subR ? 82 : 114; }
+                  else if (isMed) { cr = subR ? 178 : 196; cg = subR ? 84 : 98; cb = subR ? 54 : 64; }
+                  else { cr = subR ? 152 : 126; cg = subR ? 98 : 112; cb = subR ? 84 : 108; }
+                  const microG = (hash2(Math.floor(gx * 240), Math.floor(gy * 240), 19) - 0.5) * 14;
+                  const lit = Math.max(-28, Math.min(28, (hVal - hNW) * 14.0 - (hSE - hVal) * 8.0));
+                  cr += microG + lit; cg += microG + lit * 0.92; cb += microG * 0.8 + lit * 0.80;
+                  if (hNW > hVal + 0.9) { cr *= 0.68; cg *= 0.68; cb *= 0.70; }
                   r = r * (1 - liveVis) + cr * liveVis;
                   g = g * (1 - liveVis) + cg * liveVis;
                   b = b * (1 - liveVis) + cb * liveVis;
                 }
               }
+              break;
             }
           }
 
@@ -4835,77 +4839,42 @@ class AtlasApp {
                 const isTree = zNow >= 45 ? (hash2(Math.floor(gx * tFreq), Math.floor(gy * tFreq), 719) > 0.62) : (hash2(hx, hy, 719) > 0.68);
                 cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
               } else {
-                // Analytical NW-Lit Courtyard Palazzo / Insula Heightfield at close zoom (>= 320x):
-                // Crisp straight-walled district-rotated blocks, pitched NW-sunlit / SE-shaded roofs, courtyards & cast shadows (ZERO jagged fBm worms, ZERO extra cost!)
+                // Subtle painterly NW-lit heightfield roof shading (matches inner city_hf seamlessly — ZERO harsh geometric courtyard boxes!)
                 const isOuterMod = curYear >= 1915 && ep < 135;
-                if (zNow >= 320) {
-                  // Match the exact bold painterly block scale of inner city_hf (~180 vs 460 -> ZERO noisy miniature waffle grid!)
-                  const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
-                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 185.0;
-                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 185.0;
-                  const bix = Math.floor(rx), biy = Math.floor(ry);
-                  const blx = rx - bix, bly = ry - biy;
-                  const cellH = hash2(bix, biy, 577);
-                  // Merge adjacent blocks organically (2x1 / 1x2 palazzi) so outer quarters feel organic like inner Rome!
-                  const mergeX = hash2(bix >> 1, biy, 619) > 0.58 && (bix & 1) === 1;
-                  const mergeY = hash2(bix, biy >> 1, 631) > 0.58 && (biy & 1) === 1;
-                  if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
-                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.70 : 1.0;
-                    cr = (curYear >= 1910 ? 196 : 216) * sh;
-                    cg = (curYear >= 1910 ? 190 : 202) * sh;
-                    cb = (curYear >= 1910 ? 176 : 170) * sh;
-                  } else {
-                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
-                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
-                    const dEdge = Math.min(dNW, dSE);
-                    if (dEdge > 0.22 && cellH > 0.32) {
-                      const inSh = dNW < 0.30 ? 0.70 : 1.0;
-                      if (cellH > 0.64) { cr = 82 * inSh; cg = 116 * inSh; cb = 58 * inSh; }
-                      else { cr = 206 * inSh; cg = 192 * inSh; cb = 158 * inSh; }
-                    } else {
-                      const subRoof = cellH > 0.50 ? 1 : 0;
-                      if (isOuterMod && cellH > 0.45) {
-                        cr = subRoof ? 146 : 162; cg = subRoof ? 150 : 156; cb = subRoof ? 156 : 150;
-                      } else if (st === "eastasia") {
-                        cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                      } else if (st === "islamic") {
-                        cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                      } else if (st === "southasia") {
-                        cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                      } else if (st === "nweurope") {
-                        cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
-                      } else {
-                        cr = subRoof ? 178 : 198; cg = subRoof ? 84 : 98; cb = subRoof ? 54 : 64;
-                      }
-                      const slopeLit = dNW <= dSE ? 20 : -18;
-                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 10 : 0;
-                      cr += slopeLit + ridge; cg += (slopeLit + ridge) * 0.90; cb += (slopeLit + ridge) * 0.78;
-                    }
-                  }
+                const microF = zNow >= 350 ? 280.0 : 120.0;
+                const mx = Math.floor(gx * microF), my = Math.floor(gy * microF);
+                const mH = hash2(mx, my, 577);
+                const mNW = hash2(mx - 1, my - 1, 577);
+                const subRoof = (mat === 8 || mH > 0.56) ? 1 : 0;
+                if (zNow >= 350 && mH < 0.13) {
+                  // Subtle narrow pixel-art alley / lane hint between roof clusters
+                  cr = curYear >= 1910 ? 186 : 206; cg = curYear >= 1910 ? 180 : 194; cb = curYear >= 1910 ? 168 : 164;
+                } else if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                  cr = subRoof ? 142 : 160; cg = subRoof ? 146 : 154; cb = subRoof ? 152 : 148;
+                } else if (st === "eastasia") {
+                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                } else if (st === "islamic") {
+                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                } else if (st === "southasia") {
+                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                } else if (st === "nweurope") {
+                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
                 } else {
-                  const subRoof = mat === 8 ? 1 : 0;
-                  if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
-                    cr = subRoof ? 142 : 160; cg = subRoof ? 146 : 154; cb = subRoof ? 152 : 148;
-                  } else if (st === "eastasia") {
-                    cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                  } else if (st === "islamic") {
-                    cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                  } else if (st === "southasia") {
-                    cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                  } else if (st === "nweurope") {
-                    cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
-                  } else {
-                    cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
-                  }
+                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                }
+                // Subtle pixelated micro-heightfield bevel hinting at underlying roof ridges & cast shadows!
+                if (zNow >= 250) {
+                  const mLit = (mH - mNW) * 26.0;
+                  cr += mLit; cg += mLit * 0.90; cb += mLit * 0.78;
                 }
               }
 
               const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
               const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
-              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 6) : ((hash2(hx, hy, 29) - 0.5) * 10);
-              const lit = Math.max(-24, Math.min(24, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
+              const gr = (hash2(hx, hy, 29) - 0.5) * 10;
+              const lit = Math.max(-28, Math.min(28, (hVal - hNW) * 14.0 - (hSE - hVal) * 8.0));
               cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
-              if (hNW > hVal + 0.9 && zNow < 1000) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
+              if (hNW > hVal + 0.9) { cr *= 0.68; cg *= 0.68; cb *= 0.70; }
               r = r * (1 - edgeFade) + cr * edgeFade;
               g = g * (1 - edgeFade) + cg * edgeFade;
               b = b * (1 - edgeFade) + cb * edgeFade;
@@ -5085,77 +5054,42 @@ class AtlasApp {
                 const isTree = hash2(hx, hy, 719) > 0.64;
                 cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
               } else {
+                // Subtle painterly NW-lit heightfield roof shading (matches city_hf seamlessly — ZERO harsh geometric courtyard boxes!)
                 const isOuterMod = curYear >= 1915 && ep < 145;
-                if (zNow >= 320) {
-                  const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
-                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 185.0;
-                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 185.0;
-                  const bix = Math.floor(rx), biy = Math.floor(ry);
-                  const blx = rx - bix, bly = ry - biy;
-                  const cellH = hash2(bix, biy, 577);
-                  const mergeX = hash2(bix >> 1, biy, 619) > 0.58 && (bix & 1) === 1;
-                  const mergeY = hash2(bix, biy >> 1, 631) > 0.58 && (biy & 1) === 1;
-                  if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
-                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.70 : 1.0;
-                    cr = (curYear >= 1910 ? 196 : 216) * sh;
-                    cg = (curYear >= 1910 ? 190 : 202) * sh;
-                    cb = (curYear >= 1910 ? 176 : 170) * sh;
-                  } else {
-                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
-                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
-                    const dEdge = Math.min(dNW, dSE);
-                    if (dEdge > 0.21 && cellH > 0.30) {
-                      const inSh = dNW < 0.29 ? 0.68 : 1.0;
-                      if (cellH > 0.64) { cr = 82 * inSh; cg = 116 * inSh; cb = 58 * inSh; }
-                      else { cr = 204 * inSh; cg = 190 * inSh; cb = 156 * inSh; }
-                    } else {
-                      const subRoof = cellH > 0.50 ? 1 : 0;
-                      if (isOuterMod && cellH > 0.45) {
-                        cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
-                      } else if (st === "eastasia") {
-                        cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                      } else if (st === "islamic") {
-                        cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                      } else if (st === "southasia") {
-                        cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                      } else if (st === "mesoamerica") {
-                        cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
-                      } else if (st === "nweurope") {
-                        cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
-                      } else {
-                        cr = subRoof ? 178 : 198; cg = subRoof ? 84 : 98; cb = subRoof ? 54 : 64;
-                      }
-                      const slopeLit = dNW <= dSE ? 22 : -20;
-                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 12 : 0;
-                      cr += slopeLit + ridge; cg += (slopeLit + ridge) * 0.90; cb += (slopeLit + ridge) * 0.78;
-                    }
-                  }
+                const microF = zNow >= 350 ? 280.0 : 120.0;
+                const mx = Math.floor(gx * microF), my = Math.floor(gy * microF);
+                const mH = hash2(mx, my, 577);
+                const mNW = hash2(mx - 1, my - 1, 577);
+                const subRoof = (mat === 8 || mH > 0.56) ? 1 : 0;
+                if (zNow >= 350 && mH < 0.13) {
+                  cr = curYear >= 1910 ? 186 : 206; cg = curYear >= 1910 ? 180 : 194; cb = curYear >= 1910 ? 168 : 164;
+                } else if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                  cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
+                } else if (st === "eastasia") {
+                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                } else if (st === "islamic") {
+                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                } else if (st === "southasia") {
+                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                } else if (st === "mesoamerica") {
+                  cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
+                } else if (st === "nweurope") {
+                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
                 } else {
-                  const subRoof = mat === 8 ? 1 : 0;
-                  if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
-                    cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
-                  } else if (st === "eastasia") {
-                    cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                  } else if (st === "islamic") {
-                    cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                  } else if (st === "southasia") {
-                    cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                  } else if (st === "mesoamerica") {
-                    cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
-                  } else if (st === "nweurope") {
-                    cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
-                  } else {
-                    cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
-                  }
+                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                }
+                if (zNow >= 250) {
+                  const mLit = (mH - mNW) * 26.0;
+                  cr += mLit; cg += mLit * 0.90; cb += mLit * 0.78;
                 }
               }
 
               const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
               const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
-              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 6) : ((hash2(hx, hy, 29) - 0.5) * 10);
-              const lit = Math.max(-24, Math.min(24, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
+              const gr = (hash2(hx, hy, 29) - 0.5) * 10;
+              const lit = Math.max(-28, Math.min(28, (hVal - hNW) * 14.0 - (hSE - hVal) * 8.0));
               cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
-              if (hNW > hVal + 0.9 && zNow < 1000) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
+              if (hNW > hVal + 0.9) { cr *= 0.68; cg *= 0.68; cb *= 0.70; }
               r = r * (1 - edgeFade) + cr * edgeFade;
               g = g * (1 - edgeFade) + cg * edgeFade;
               b = b * (1 - edgeFade) + cb * edgeFade;
