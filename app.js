@@ -3694,9 +3694,9 @@ class AtlasApp {
         }, 145);
       }
       const isMoving = this.dragging || (!isGlobe && this.playing) || ((nowTs - (this._lastSatMoveTs || 0)) < 135);
-      // Quantized coarse-to-fine pixel-art steps (keep 3D Globe razor-crisp at step=2 at rest & during playback!)
-      const isHiDpi = W > 1800;
-      const step = isGlobe ? (this.dragging ? (isHiDpi ? 4 : 3) : 2) : (isMoving ? (isHiDpi ? 8 : 6) : (isHiDpi ? 4 : 3));
+      // Quantized coarse-to-fine pixel-art steps: fast step=6 while dragging/zooming, razor-crisp step=2 (3 on >2400px) at rest!
+      const isHiDpi = W > 2400;
+      const step = isGlobe ? (this.dragging ? 4 : 2) : (isMoving ? (isHiDpi ? 7 : 6) : (isHiDpi ? 3 : 2));
       const yrBucket = this.playing ? (this.zoom < 18 ? Math.floor(curYear / 100) : Math.floor(curYear / 20)) : curYear;
       const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
       const satKey = `${W}x${H}|${step}|${this.projection}|${camSig}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
@@ -4038,7 +4038,9 @@ class AtlasApp {
           const fbm6 = useF6 ? sNoise(gx, gy, 480.0, 227) : 0.5;
           const fbm7 = useF7 ? sNoise(gx, gy, 1450.0, 281) : 0.5;
 
-          let coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (useF4 ? (fbm4 - 0.5) * 0.045 : 0) + (useF5 ? (fbm5 - 0.5) * 0.02 : 0);
+          let coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
+            + (useF4 ? (fbm4 - 0.5) * 0.036 : 0) + (useF5 ? (fbm5 - 0.5) * 0.020 : 0)
+            + (useF6 ? (fbm6 - 0.5) * 0.011 : 0) + (useF7 ? (fbm7 - 0.5) * 0.006 : 0);
 
           // Seamless OSM-to-Terrain Coastline Morphing inside active flagship metros (Thames Estuary, Ostia/Tyrrhenian, Bosphorus, Attica):
           // Smoothly blends coarse 22km terrain.bin coastVal toward the real z=11 OSM land/sea mask so estuaries reach open sea
@@ -4253,6 +4255,55 @@ class AtlasApp {
               r = r * (1 - fBlend) + (pr + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
               g = g * (1 - fBlend) + (pg + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
               b = b * (1 - fBlend) + (pb + shade * (isHamlet ? 0.20 : 0.38)) * fBlend;
+            }
+          }
+
+          // 19th-20th c. Regional Conurbation Spread & Commuter Towns in Developed Lowlands (e.g. Southern England, Benelux, Kanto, N. Italy)
+          // Organic interconnected towns & ribbon suburbs interrupted by greenbelt strands of farmland & woodland!
+          if (!isForested && zNow >= 10 && curYear >= 1820 && roughBi < 64 && elevBi < 145 && hClear > 0.34) {
+            const subWave = Math.min(1.0, (curYear - 1820) / 145.0) * Math.min(1.0, (hClear - 0.32) / 0.48);
+            const sprawlF = fbm2 * 0.56 + fbm3 * 0.44 + (useF4 ? (fbm4 - 0.5) * 0.12 : 0);
+            const sprawlCut = 0.77 - subWave * 0.38;
+            if (sprawlF > sprawlCut) {
+              const sDepth = Math.min(1.0, (sprawlF - sprawlCut) / 0.14);
+              const latU = gGrid.lat0 + gy * degPerRowG, lonU = gGrid.lon0 + gx * degPerColG;
+              const isEA = lonU >= 98 && latU < 42, isMd = latU < 44.5 && lonU >= -10 && lonU <= 42;
+              const bx = gx * 360, by = gy * 360;
+              const blx = bx - Math.floor(bx), bly = by - Math.floor(by);
+              const ch = hash2(Math.floor(bx), Math.floor(by), 641);
+              let ur, ug, ub;
+              if (zNow >= 140 && (blx < 0.16 || bly < 0.16)) {
+                ur = 192; ug = 188; ub = 178;
+              } else if (curYear >= 1945 && ch > 0.58) {
+                ur = 152; ug = 156; ub = 162; // Modernist suburban/industrial slab
+              } else if (isEA) {
+                ur = ch > 0.5 ? 104 : 92; ug = ch > 0.5 ? 110 : 98; ub = ch > 0.5 ? 120 : 112;
+              } else if (isMd) {
+                ur = ch > 0.5 ? 190 : 174; ug = ch > 0.5 ? 96 : 84; ub = ch > 0.5 ? 62 : 54;
+              } else {
+                ur = ch > 0.5 ? 148 : 124; ug = ch > 0.5 ? 102 : 112; ub = ch > 0.5 ? 86 : 110; // NW European brick & slate
+              }
+              const sLit = zNow >= 140 ? ((blx < 0.5 && bly < 0.5) ? 16 : -14) : ((fbm5 - 0.5) * 18);
+              const sMix = Math.min(0.88, sDepth * (0.55 + subWave * 0.35));
+              r = r * (1 - sMix) + (ur + sLit) * sMix;
+              g = g * (1 - sMix) + (ug + sLit * 0.9) * sMix;
+              b = b * (1 - sMix) + (ub + sLit * 0.8) * sMix;
+            }
+          }
+
+          // Organic Secondary Country Road & Arterial Web across settled lowlands (connects towns & conurbations naturally, grows denser over time!)
+          if (zNow >= 18 && hClear > 0.16 && roughBi < 88 && elevBi < 165) {
+            const rdHalf = Math.max(0.004, Math.min(0.022, 0.28 / Math.sqrt(zNow)));
+            const onPrimaryWeb = Math.abs(fbm2 - 0.50) < rdHalf;
+            const onSecWeb = curYear >= 1650 && hClear > 0.32 && Math.abs(fbm3 - 0.50) < rdHalf * 0.9;
+            if (onPrimaryWeb || onSecWeb) {
+              const rMix = Math.min(0.72, 0.35 + hClear * 0.45);
+              const rr = curYear >= 1910 ? 196 : 210;
+              const rg = curYear >= 1910 ? 192 : 196;
+              const rb = curYear >= 1910 ? 182 : 164;
+              r = r * (1 - rMix) + rr * rMix;
+              g = g * (1 - rMix) + rg * rMix;
+              b = b * (1 - rMix) + rb * rMix;
             }
           }
 
