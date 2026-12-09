@@ -216,20 +216,8 @@ class AtlasApp {
     this.textualPriors = null;
     this.prosopography = null;
     this.osmOldTowns = {};
+    this.metroCorridors = null;
     this.urbanHinterland = null;
-    this.landscapeSheet = null;
-    this.citiesEurSheet = null;
-    this.citiesGlobalSheet = null;
-    {
-      const loadImg = (src, assign) => {
-        const im = new Image();
-        im.onload = () => { assign(im); this.staticFrameKey = null; if (this.world) this.render(); };
-        im.src = src;
-      };
-      loadImg("assets/sheets/landscape_nadir.jpg?v=1", (im) => { this.landscapeSheet = im; });
-      loadImg("assets/sheets/cities_eur_med.png?v=1", (im) => { this.citiesEurSheet = im; });
-      loadImg("assets/sheets/cities_global.png?v=1", (im) => { this.citiesGlobalSheet = im; });
-    }
     this.mesoByNode = new Map();
     const indexMeso = () => {
       this.mesoByNode.clear();
@@ -259,16 +247,17 @@ class AtlasApp {
       const [tr, cg] = await Promise.all([optJson("data/terrain_roads.json?v=1"), optJson("data/city_graphs.json?v=1")]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
-      const [tp, pr, osm, uh] = await Promise.all([
+      const [tp, pr, osm, mc] = await Promise.all([
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/osm_oldtowns.json?v=1"),
-        optJson("data/urban_hinterland.json?v=1"),
+        optJson("data/metro_corridors.json?v=2"),
       ]);
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
       if (osm) this.osmOldTowns = osm.cities || {};
-      if (uh) this.urbanHinterland = uh.cities || null;
+      if (mc) this.metroCorridors = mc;
+      this.staticFrameKey = null;
       this.render();
     };
     setTimeout(loadExtras, 150);
@@ -2664,6 +2653,32 @@ class AtlasApp {
   }
 
   getCityUrbanK(nid, year) {
+    // Historical Chandler/Morris/Hanson anchor curves for major ancient/medieval capitals where HYDE's coarse grid undercounts Antiquity
+    const nd = this.world?.nodes?.[nid];
+    if (nd) {
+      const nm = nd.name.toLowerCase();
+      const anchors = {
+        rome: [[-500, 35], [-200, 180], [0, 650], [100, 950], [300, 700], [450, 220], [600, 35], [800, 28], [1100, 32], [1500, 58], [1700, 138], [1850, 175], [1900, 460], [1950, 1650], [2020, 2850]],
+        constantinople: [[-400, 15], [330, 80], [500, 450], [750, 180], [1000, 350], [1300, 110], [1450, 50], [1600, 650], [1800, 570], [1900, 940], [1950, 1150], [2020, 15200]],
+        athens: [[-500, 45], [-430, 155], [-200, 75], [100, 60], [500, 20], [1000, 15], [1500, 18], [1850, 32], [1920, 450], [2020, 3150]],
+        paris: [[100, 12], [500, 25], [1000, 30], [1300, 210], [1500, 225], [1700, 510], [1850, 1310], [1900, 3330], [1950, 6280], [2020, 11000]],
+        london: [[100, 45], [500, 8], [1000, 25], [1300, 75], [1500, 65], [1700, 575], [1850, 2320], [1900, 6480], [1950, 8360], [2020, 9300]],
+        cairo: [[-1500, 50], [100, 60], [700, 120], [1000, 175], [1300, 400], [1500, 320], [1800, 260], [1900, 595], [1950, 2490], [2020, 20900]],
+        damascus: [[-1000, 20], [100, 55], [700, 120], [1000, 95], [1300, 110], [1500, 65], [1800, 90], [1900, 155], [1950, 360], [2020, 2400]],
+        "xi'an": [[-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
+      };
+      const pts = anchors[nm];
+      if (pts) {
+        if (year <= pts[0][0]) return pts[0][1];
+        if (year >= pts[pts.length - 1][0]) return pts[pts.length - 1][1];
+        for (let i = 0; i < pts.length - 1; i++) {
+          if (year >= pts[i][0] && year <= pts[i + 1][0]) {
+            const t = (year - pts[i][0]) / Math.max(1, pts[i + 1][0] - pts[i][0]);
+            return pts[i][1] * (1 - t) + pts[i + 1][1] * t;
+          }
+        }
+      }
+    }
     const cp = this.world.city_pop;
     if (!cp || !cp.years) return 10;
     const yrs = cp.years;
@@ -3429,6 +3444,34 @@ class AtlasApp {
         return (n00 * (1 - u) + n10 * u) * (1 - v) + (n01 * (1 - u) + n11 * u) * v;
       };
 
+      // Precompute HYDE time interpolation once per frame (fast!)
+      const hm = this.hydeMeta;
+      const hasHyde = !!(this.hydeClear && hm && hm.years);
+      let hLoOff = 0, hHiOff = 0, hT = 0, hRows = 135, hCols = 360;
+      if (hasHyde) {
+        hRows = hm.rows || 135;
+        hCols = hm.cols || 360;
+        const yrs = hm.years;
+        let lo = 0;
+        while (lo + 1 < yrs.length && yrs[lo + 1] <= curYear) lo++;
+        const hi = Math.min(yrs.length - 1, lo + 1);
+        hT = hi > lo ? Math.max(0, Math.min(1, (curYear - yrs[lo]) / (yrs[hi] - yrs[lo]))) : 0;
+        const stride = hRows * hCols;
+        hLoOff = lo * stride;
+        hHiOff = hi * stride;
+      }
+      const zNow = this.zoom;
+      const useF4 = zNow >= 16;
+      const useF5 = zNow >= 55;
+      const useF6 = zNow >= 180;
+      const useF7 = zNow >= 600;
+      const fieldFade = zNow <= 14 ? 0.0 : Math.min(1.0, (zNow - 14) / 24.0);
+      // Historical field parcel scale: finer irregular medieval/ancient strips -> slightly larger modern parcels
+      const fieldFreq = curYear >= 1900 ? 11.5 : (curYear >= 1500 ? 14.5 : 17.0);
+      const gGrid = this.world.grid;
+      const degPerColG = (gGrid.lon1 - gGrid.lon0) / (cols - 1);
+      const degPerRowG = (gGrid.lat1 - gGrid.lat0) / (rows - 1);
+
       for (let py = 0; py < sh; py++) {
         const sy = py * step + step * 0.5;
         for (let px = 0; px < sw; px++) {
@@ -3450,20 +3493,26 @@ class AtlasApp {
           const i01 = i00 + cols * 4;
           const i11 = i01 + 4;
 
-          // Smooth bilinear land/sea field + 2-octave fBm fractal coastline (crisp at 23x zoom!)
+          // Smooth bilinear land/sea field + multi-octave fBm fractal coastline (crisp from 4x to 10,000x!)
           const l00 = terr[i00] > 1 ? 1 : 0, l10 = terr[i10] > 1 ? 1 : 0;
           const l01 = terr[i01] > 1 ? 1 : 0, l11 = terr[i11] > 1 ? 1 : 0;
           const landBi = (l00 * (1 - fx) + l10 * fx) * (1 - fy) + (l01 * (1 - fx) + l11 * fx) * fy;
           const fbm1 = sNoise(gx, gy, 2.8, 41);
           const fbm2 = sNoise(gx, gy, 7.5, 67);
-          const coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11;
+          const fbm3 = sNoise(gx, gy, 18.0, 97);
+          const fbm4 = useF4 ? sNoise(gx, gy, 52.0, 131) : 0.5;
+          const fbm5 = useF5 ? sNoise(gx, gy, 160.0, 173) : 0.5;
+          const fbm6 = useF6 ? sNoise(gx, gy, 480.0, 227) : 0.5;
+          const fbm7 = useF7 ? sNoise(gx, gy, 1450.0, 281) : 0.5;
+
+          const coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (useF4 ? (fbm4 - 0.5) * 0.045 : 0) + (useF5 ? (fbm5 - 0.5) * 0.02 : 0);
 
           if (coastVal < 0.48) {
             // Crisp bathymetric ocean shelf contours -> deep sapphire sea
             const shelf = Math.max(0, Math.min(1, (coastVal - 0.05) / 0.43));
             const shelfStep = shelf > 0.72 ? 1.0 : (shelf > 0.36 ? 0.52 : 0.14);
             const mixS = shelf * 0.65 + shelfStep * 0.35;
-            const wave = (fbm2 - 0.5) * 5;
+            const wave = (fbm2 - 0.5) * 5 + (useF5 ? (fbm5 - 0.5) * 4 : 0);
             d[o] = Math.max(0, Math.min(255, (18 + mixS * 28 + wave) | 0));
             d[o + 1] = Math.max(0, Math.min(255, (44 + mixS * 54 + wave) | 0));
             d[o + 2] = Math.max(0, Math.min(255, (74 + mixS * 52 + wave) | 0));
@@ -3488,36 +3537,51 @@ class AtlasApp {
             r = 148; g = 158; b = 104; fPot = 0.0;
           }
 
-          // Smooth continuous NW-lit fractal micro-relief (zero pixel confetti!)
+          // Multi-scale NW-lit fractal micro-relief (stays crisp and tactile at 200x, 1000x, and 5000x!)
           const elevBi = (terr[i00 + 1] * (1 - fx) + terr[i10 + 1] * fx) * (1 - fy) + (terr[i01 + 1] * (1 - fx) + terr[i11 + 1] * fx) * fy;
           const roughBi = (terr[i00 + 3] * (1 - fx) + terr[i10 + 3] * fx) * (1 - fy) + (terr[i01 + 3] * (1 - fx) + terr[i11 + 3] * fx) * fy;
-          const fbm3 = sNoise(gx, gy, 18.0, 97);
           const slopeX = (terr[i10 + 1] - terr[i00 + 1]) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
           const slopeY = (terr[i01 + 1] - terr[i00 + 1]) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
-          const shade = Math.max(-22, Math.min(22, (-slopeX - slopeY) * 0.52 + (fbm3 - 0.5) * (6 + roughBi * 0.08)));
+          const microDetail = (useF4 ? (fbm4 - 0.5) * 10.0 : 0)
+            + (useF5 ? (fbm5 - 0.5) * 9.0 : 0)
+            + (useF6 ? (fbm6 - 0.5) * 8.5 : 0)
+            + (useF7 ? (fbm7 - 0.5) * 7.5 : 0);
+          const shade = Math.max(-28, Math.min(28, (-slopeX - slopeY) * 0.52 + (fbm3 - 0.5) * (6 + roughBi * 0.08) + microDetail));
           r += shade; g += shade * 0.96; b += shade * 0.84;
 
-          // Real HYDE Historical Deforestation on zoom (matches macro HYDE grid 1:1!)
+          // Real HYDE Historical Agricultural Clearance — smoothly BILINEARLY interpolated + fBm-warped (ZERO 1° grid lines!)
+          let hClear = 0.0;
+          if (hasHyde) {
+            const hgx = gx * 0.2 - 0.5 + (fbm1 - 0.5) * 0.65;
+            const hgy = gy * 0.2 - 0.5 + (fbm2 - 0.5) * 0.65;
+            const hc0 = Math.max(0, Math.min(hCols - 2, Math.floor(hgx)));
+            const hr0 = Math.max(0, Math.min(hRows - 2, Math.floor(hgy)));
+            const hfx = Math.max(0, Math.min(1, hgx - hc0));
+            const hfy = Math.max(0, Math.min(1, hgy - hr0));
+            const c00 = hr0 * hCols + hc0;
+            const c10 = c00 + 1;
+            const c01 = c00 + hCols;
+            const c11 = c01 + 1;
+            const vLo = (this.hydeClear[hLoOff + c00] * (1 - hfx) + this.hydeClear[hLoOff + c10] * hfx) * (1 - hfy)
+                      + (this.hydeClear[hLoOff + c01] * (1 - hfx) + this.hydeClear[hLoOff + c11] * hfx) * hfy;
+            const vHi = (this.hydeClear[hHiOff + c00] * (1 - hfx) + this.hydeClear[hHiOff + c10] * hfx) * (1 - hfy)
+                      + (this.hydeClear[hHiOff + c01] * (1 - hfx) + this.hydeClear[hHiOff + c11] * hfx) * hfy;
+            hClear = (vLo * (1 - hT) + vHi * hT) / 255.0;
+          }
+
+          // Real HYDE Historical Deforestation & Multi-Scale Pixel-Art Woodland Canopy
+          let isForested = false;
           if (fPot > 0.10) {
-            let hClear = 0.0;
-            if (this.hydeClear && this.hydeMeta) {
-              const hm = this.hydeMeta;
-              const hr = Math.min(hm.rows - 1, Math.max(0, (gy / 5) | 0));
-              const hc = Math.min(hm.cols - 1, Math.max(0, (gx / 5) | 0));
-              const hCell = hr * hm.cols + hc;
-              const yrs = hm.years;
-              let lo = 0;
-              while (lo + 1 < yrs.length && yrs[lo + 1] <= curYear) lo++;
-              const hi = Math.min(yrs.length - 1, lo + 1);
-              const t = hi > lo ? Math.max(0, Math.min(1, (curYear - yrs[lo]) / (yrs[hi] - yrs[lo]))) : 0;
-              const stride = hm.rows * hm.cols;
-              hClear = (this.hydeClear[lo * stride + hCell] * (1 - t) + this.hydeClear[hi * stride + hCell] * t) / 255.0;
-            }
             const locCut = 0.24 + hClear * 0.56;
-            const fVal = fPot + (fbm1 - 0.5) * 0.28 + (fbm2 - 0.5) * 0.14;
+            const canopyEdge = (useF4 ? (fbm4 - 0.5) * 0.09 : 0) + (useF5 ? (fbm5 - 0.5) * 0.06 : 0) + (useF6 ? (fbm6 - 0.5) * 0.04 : 0);
+            const fVal = fPot + (fbm1 - 0.5) * 0.28 + (fbm2 - 0.5) * 0.14 + canopyEdge;
             if (fVal > locCut) {
+              isForested = true;
               const depth = Math.min(1.0, (fVal - locCut) / 0.22);
-              const crown = (fbm3 - 0.5) * 20 + (fbm2 - 0.5) * 14;
+              const crown = (fbm3 - 0.5) * 20 + (fbm2 - 0.5) * 14
+                + (useF4 ? (fbm4 - 0.5) * 16 : 0)
+                + (useF5 ? (fbm5 - 0.5) * 14 : 0)
+                + (useF6 ? (fbm6 - 0.5) * 12 : 0);
               const fr = 44 + crown * 0.75 + shade * 0.35;
               const fg = 76 + crown * 0.95 + shade * 0.45;
               const fb = 38 + crown * 0.55 + shade * 0.28;
@@ -3526,11 +3590,66 @@ class AtlasApp {
               g = g * (1 - blend) + fg * blend;
               b = b * (1 - blend) + fb * blend;
             } else {
-              const nwStep = 0.065;
-              const fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.28 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.14;
+              const nwStep = useF5 ? 0.018 : 0.065;
+              const fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.28 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.14 + canopyEdge;
               if (fValNW > locCut) {
                 r *= 0.76; g *= 0.78; b *= 0.76;
               }
+            }
+          }
+
+          // Organic Domain-Warped Pixel-Art Agricultural Field Patchwork (active zoom >= 14, ZERO square wallpaper!)
+          // Follows valleys & slopes via fbm1/fbm2 domain warp; expands & contracts across centuries with HYDE hClear!
+          if (!isForested && fieldFade > 0.02 && roughBi < 96 && elevBi < 178 && hClear > 0.06) {
+            const wx = gx * fieldFreq + (fbm1 - 0.5) * 2.6 + (fbm2 - 0.5) * 0.9;
+            const wy = gy * fieldFreq + (fbm2 - 0.5) * 2.6 - (fbm1 - 0.5) * 0.9;
+            const cx = Math.floor(wx), cy = Math.floor(wy);
+            const lx = wx - cx, ly = wy - cy;
+            const plotH = hash2(cx, cy, 311);
+            const agProb = Math.min(0.86, hClear * 1.15 + 0.06);
+            if (plotH < agProb) {
+              const plotType = (plotH * 997) | 0;
+              const isHedgerow = lx < 0.065 || ly < 0.065;
+              const latHere = gGrid.lat0 + gy * degPerRowG;
+              const lonHere = gGrid.lon0 + gx * degPerColG;
+              const isEastAsia = lonHere >= 98 && latHere < 42;
+              const isMed = latHere < 44.5 && lonHere >= -10 && lonHere <= 42;
+              let pr, pg, pb;
+              if (isHedgerow) {
+                // Dark organic hedgerow / stone-wall / irrigation bund
+                pr = 58 + (fbm4 - 0.5) * 14;
+                pg = 78 + (fbm4 - 0.5) * 16;
+                pb = 42 + (fbm4 - 0.5) * 10;
+              } else if (isEastAsia) {
+                // Irrigated terraced rice paddies (emerald / jade / water-glint)
+                const m = plotType % 4;
+                pr = m === 0 ? 86 : (m === 1 ? 104 : (m === 2 ? 78 : 118));
+                pg = m === 0 ? 128 : (m === 1 ? 142 : (m === 2 ? 116 : 134));
+                pb = m === 0 ? 74 : (m === 1 ? 78 : (m === 2 ? 84 : 68));
+              } else if (isMed) {
+                // Mediterranean wheat gold, olive groves, ploughed terracotta loam, vineyards
+                const m = plotType % 5;
+                pr = m === 0 ? 168 : (m === 1 ? 132 : (m === 2 ? 148 : (m === 3 ? 114 : 156)));
+                pg = m === 0 ? 152 : (m === 1 ? 138 : (m === 2 ? 122 : (m === 3 ? 126 : 140)));
+                pb = m === 0 ? 94  : (m === 1 ? 82  : (m === 2 ? 80  : (m === 3 ? 72  : 86)));
+              } else {
+                // Temperate European / Steppe / Global patchwork (wheat, meadow, ploughed loam, barley)
+                const m = plotType % 5;
+                pr = m === 0 ? 156 : (m === 1 ? 108 : (m === 2 ? 132 : (m === 3 ? 96 : 144)));
+                pg = m === 0 ? 148 : (m === 1 ? 138 : (m === 2 ? 118 : (m === 3 ? 126 : 134)));
+                pb = m === 0 ? 86  : (m === 1 ? 74  : (m === 2 ? 78  : (m === 3 ? 66 : 76)));
+              }
+              // Crisp pixel-art plough furrows / olive-row stipple at high zoom (>= 55x)
+              if (!isHedgerow && useF5) {
+                const axis = (plotType & 1) ? lx : ly;
+                const rowBand = ((axis * 12) | 0) & 1;
+                const furrow = (rowBand ? 6 : -6) + (useF6 ? (fbm6 - 0.5) * 8 : 0);
+                pr += furrow; pg += furrow * 0.95; pb += furrow * 0.8;
+              }
+              const fBlend = fieldFade * (isHedgerow ? 0.62 : 0.48);
+              r = r * (1 - fBlend) + (pr + shade * 0.45) * fBlend;
+              g = g * (1 - fBlend) + (pg + shade * 0.45) * fBlend;
+              b = b * (1 - fBlend) + (pb + shade * 0.38) * fBlend;
             }
           }
 
@@ -4212,9 +4331,27 @@ class AtlasApp {
         const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
 
         if (this.zoom >= 7.5) {
-          this.drawProceduralCity(ctx, nd, sx, sy, urbK, yrShow);
+          const hasMetro = this.zoom >= 18 && this.metroCorridors && this.metroCorridors.aliases && this.metroCorridors.aliases[nd.name.toLowerCase()];
+          if (!hasMetro) {
+            // Subtle organic fractal pixel-art settlement cluster (ZERO fried-egg disc or white ring!)
+            const pSz = Math.max(2, Math.min(3, Math.round(1.5 + Math.log1p(this.zoom) * 0.35)));
+            const nPx = Math.max(3, Math.min(14, Math.round(2.5 + Math.log1p(urbK) * 1.9)));
+            const spread = Math.max(3, Math.min(14, (2.2 + Math.log1p(urbK) * 1.6) * (this.zoom >= 30 ? 1.25 : 0.85)));
+            const isMed = nd.lat < 45.5;
+            const cA = yrShow < 1850 ? (isMed ? "#c46842" : "#996c52") : "#8b786c";
+            const cB = yrShow < 1850 ? (isMed ? "#a85232" : "#735a48") : "#758290";
+            for (let k = 0; k < nPx; k++) {
+              const ang = hash2(nd.id, k, 811) * Math.PI * 2;
+              const rad = Math.sqrt(hash2(nd.id, k, 823)) * spread;
+              const rx = Math.round(sx + Math.cos(ang) * rad - pSz * 0.5);
+              const ry = Math.round(sy + Math.sin(ang) * rad - pSz * 0.5);
+              ctx.fillStyle = "rgba(12, 10, 8, 0.36)";
+              ctx.fillRect(rx + 1, ry + 1, pSz, pSz);
+              ctx.fillStyle = (k & 1) ? cA : cB;
+              ctx.fillRect(rx, ry, pSz, pSz);
+            }
+          }
           if (isZeroNet && pRgb) {
-            // Subtle polity-coloured ring around true-scale city when network lines are off!
             const ringR = Math.max(4.5, Math.min(11, 3.2 + Math.log1p(urbK) * 0.9));
             ctx.strokeStyle = `rgba(${pRgb[0]},${pRgb[1]},${pRgb[2]},0.85)`;
             ctx.lineWidth = 1.6;
@@ -4537,14 +4674,14 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. Crisp Upright Era-Evolving City & Steppe Ordo Landmark Sprites (zoom 5.5x -> 120x, fades cleanly into OSM streets!)
-    if (this.zoom >= 5.5 && this.zoom <= 130 && (this.citiesEurSheet || this.citiesGlobalSheet) && this.mode !== "plague") {
-      this.drawCityLandmarkSprites(ctx, W, H);
+    // 6f. High-Resolution Regional Metro Corridors, Real Meandering Rivers & Era-Evolving Conurbations (zoom >= 18x!)
+    if (this.zoom >= 18 && this.metroCorridors && this.mode !== "plague") {
+      this.drawMetroCorridors(ctx, W, H);
     }
 
-    // 7. Seamless True-Scale OSM Historic Streets, Rivers & Real Building Footprints (zoom >= 280x!)
-    //    Plotted in 100% TRUE geographic (gx, gy) coordinates — zero fake scaling!
-    if (this.zoom >= 280 && this.osmOldTowns) {
+    // 7. Seamless True-Scale Era-Evolving OSM Historic Streets & Pixel-Art Buildings (zoom >= 180x!)
+    //    Plotted in 100% TRUE geographic (gx, gy) coordinates — ZERO city plate, grows/shrinks with historical pop!
+    if (this.zoom >= 180 && this.osmOldTowns) {
       this.drawTrueScaleCityPlans(ctx, W, H);
     }
 
@@ -4878,6 +5015,201 @@ class AtlasApp {
     ctx.restore();
   }
 
+  drawMetroCorridors(ctx, W, H) {
+    const mc = this.metroCorridors;
+    if (!mc || !mc.cities) return;
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const z = this.zoom;
+    const lwBase = Math.max(0.9, Math.min(3.4, Math.log1p(z) * 0.42));
+    const drawnKeys = new Set();
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    for (const nd of this.world.nodes) {
+      if (nd.fy != null && yr < nd.fy) continue;
+      if (nd.ty != null && yr > nd.ty) continue;
+      const nmL = nd.name.toLowerCase();
+      const canon = mc.aliases ? mc.aliases[nmL] : nmL;
+      if (!canon || drawnKeys.has(canon)) continue;
+      const city = mc.cities[canon];
+      if (!city) continue;
+
+      const [sxC, syC] = this.gridToScreen(city.gx, city.gy);
+      if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
+      drawnKeys.add(canon);
+
+      const popK = this.getCityUrbanK(nd.id, yr);
+      // Historical urban conurbation radius in km: grows & contracts genuinely with historical population!
+      // e.g. 15k -> 1.1 km, 60k -> 2.1 km, 400k -> 4.4 km, 1000k -> 6.8 km, 3500k -> 13.5 km, 10000k -> 21 km
+      const urbRadKm = Math.max(0.8, Math.min(24.0, Math.pow(Math.max(5, popK), 0.41) * 0.44));
+      const isMed = city.lat < 45.5;
+      const eraPal = yr < 500
+        ? (isMed ? ["#c96a44", "#d68255", "#b85836"] : ["#a46b4c", "#8f5d42", "#7a533e"])
+        : (yr < 1500
+          ? (isMed ? ["#b56140", "#9c563c", "#876953"] : ["#8a614a", "#6e5d52", "#5c5652"])
+          : (yr < 1850
+            ? (isMed ? ["#bf6a47", "#a87654", "#7d6858"] : ["#7d5e4e", "#636b74", "#8a7866"])
+            : ["#8a5d4e", "#76818e", "#949ca6"]));
+
+      // 1. High-resolution real meandering rivers (e.g. Tiber + Aniene, Seine + Marne, Thames, Bosphorus)
+      if (city.rivers && city.rivers.length) {
+        const rivW = Math.max(1.8, Math.min(10.0, z * 0.018));
+        ctx.strokeStyle = "rgba(42, 98, 138, 0.88)";
+        ctx.lineWidth = rivW;
+        for (const rv of city.rivers) {
+          if (rv.length < 2) continue;
+          const [x0, y0] = this.gridToScreen(rv[0][0], rv[0][1]);
+          ctx.beginPath(); ctx.moveTo(x0, y0);
+          for (let i = 1; i < rv.length; i++) {
+            const [xi, yi] = this.gridToScreen(rv[i][0], rv[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+        ctx.strokeStyle = "rgba(104, 174, 212, 0.45)";
+        ctx.lineWidth = Math.max(0.7, rivW * 0.38);
+        for (const rv of city.rivers) {
+          if (rv.length < 2) continue;
+          const [x0, y0] = this.gridToScreen(rv[0][0], rv[0][1]);
+          ctx.beginPath(); ctx.moveTo(x0, y0);
+          for (let i = 1; i < rv.length; i++) {
+            const [xi, yi] = this.gridToScreen(rv[i][0], rv[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // 2. Era-evolving pixel-art urban conurbation blocks hugging the REAL arterial road corridors!
+      //    As popK grows (e.g. Imperial peak or 1850-2020 sprawl), pixel-art blocks spread out along the real highways!
+      if (z >= 24 && city.roads && city.roads.length) {
+        const degPerRow = (this.world.grid.lat1 - this.world.grid.lat0) / (this.rows - 1);
+        const kmPerGrid = degPerRow * 111.0;
+        const urbRadG = urbRadKm / kmPerGrid;
+        const blkPx = Math.max(2, Math.min(7, Math.round(z * 0.012 + 1.6)));
+        for (let ri = 0; ri < city.roads.length; ri++) {
+          const rd = city.roads[ri];
+          if (yr < rd.era) continue;
+          if (rd.k === "rail" && yr < 1850) continue;
+          const pts = rd.p;
+          for (let pi = 0; pi < pts.length; pi++) {
+            const pgx = pts[pi][0], pgy = pts[pi][1];
+            const distG = Math.hypot(pgx - city.gx, pgy - city.gy);
+            if (distG > urbRadG) continue;
+            // Inner core (< 0.06 grid ~ 1.3 km) is handled at true building resolution by drawTrueScaleCityPlans when zoom >= 180
+            if (z >= 260 && distG < 0.032) continue;
+            const density = Math.max(0.15, 1.0 - distG / urbRadG);
+            const [bx, by] = this.gridToScreen(pgx, pgy);
+            if (bx < -20 || bx > W + 20 || by < -20 || by > H + 20) continue;
+            const nLots = Math.max(1, Math.min(5, Math.round(density * (z >= 90 ? 5 : 3))));
+            for (let li = 0; li < nLots; li++) {
+              const h1 = hash2(ri * 31 + pi, li, 503);
+              const h2 = hash2(ri * 17 + pi, li, 619);
+              if (h1 > density + 0.25) continue;
+              const ox = Math.round((h1 - 0.5) * blkPx * 4.5);
+              const oy = Math.round((h2 - 0.5) * blkPx * 4.5);
+              const rx = Math.round(bx + ox);
+              const ry = Math.round(by + oy);
+              ctx.fillStyle = "rgba(18, 16, 14, 0.32)";
+              ctx.fillRect(rx + 1, ry + 1, blkPx, blkPx);
+              ctx.fillStyle = eraPal[(ri + pi + li) % eraPal.length];
+              ctx.fillRect(rx, ry, blkPx, blkPx);
+            }
+          }
+        }
+      }
+
+      // 3. Real OSM regional arterial roads, ancient consular highways, railways & modern ring roads!
+      //    Connects the city's historic core directly into the regional DARMC / Pure Network arteries!
+      if (city.roads && city.roads.length) {
+        // Pass A: dark crisp casing for ancient & primary arterials
+        for (const rd of city.roads) {
+          if (yr < rd.era) continue;
+          const pts = rd.p;
+          if (!pts || pts.length < 2) continue;
+          const isAnc = rd.k === "ancient";
+          const isRing = rd.k === "modern_ring";
+          const isRail = rd.k === "rail";
+          const isTrunk = rd.k === "trunk";
+          if (isRail) continue;
+          ctx.strokeStyle = isRing ? "rgba(20, 24, 32, 0.65)" : "rgba(28, 22, 16, 0.52)";
+          ctx.lineWidth = (isAnc ? 2.4 : (isRing ? 2.6 : (isTrunk ? 2.0 : 1.5))) * lwBase;
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.beginPath(); ctx.moveTo(x0, y0);
+          for (let i = 1; i < pts.length; i++) {
+            const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+        // Pass B: sunlit inner road surface by historical road class
+        for (const rd of city.roads) {
+          if (yr < rd.era) continue;
+          const pts = rd.p;
+          if (!pts || pts.length < 2) continue;
+          const isAnc = rd.k === "ancient";
+          const isRing = rd.k === "modern_ring";
+          const isRail = rd.k === "rail";
+          const isTrunk = rd.k === "trunk";
+          if (isRail) {
+            ctx.strokeStyle = "rgba(56, 66, 82, 0.85)";
+            ctx.lineWidth = 1.2 * lwBase;
+            ctx.setLineDash([4, 3]);
+          } else {
+            ctx.setLineDash([]);
+            ctx.strokeStyle = isAnc ? "rgba(236, 218, 174, 0.90)"
+              : (isRing ? "rgba(226, 232, 240, 0.82)"
+              : (isTrunk ? "rgba(218, 206, 178, 0.82)" : "rgba(206, 192, 156, 0.72)"));
+            ctx.lineWidth = (isAnc ? 1.4 : (isRing ? 1.5 : (isTrunk ? 1.15 : 0.85))) * lwBase;
+          }
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.beginPath(); ctx.moveTo(x0, y0);
+          for (let i = 1; i < pts.length; i++) {
+            const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // 4. Real satellite towns & hamlets around the city (Ostia, Tivoli, Albano, Versailles, Greenwich...)
+      if (city.towns && city.towns.length && z >= 32) {
+        const placedT = [];
+        ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+        for (let ti = 0; ti < city.towns.length; ti++) {
+          const tw = city.towns[ti];
+          // Suburbs only appear in the modern expansion era (>= 1850); historic towns/villages exist earlier
+          if (tw.kind === "suburb" && yr < 1850) continue;
+          const [tx, ty] = this.gridToScreen(tw.gx, tw.gy);
+          if (tx < -20 || tx > W + 20 || ty < -20 || ty > H + 20) continue;
+          const isAbsorbed = tw.dkm <= urbRadKm;
+          // Crisp pixel-art hamlet cluster (3-5 tiny pixel roofs, zero generic icons!)
+          const ps = Math.max(2, Math.min(4, Math.round(z * 0.008 + 1.8)));
+          const nH = isAbsorbed ? 4 : (tw.kind === "town" ? 3 : 2);
+          for (let h = 0; h < nH; h++) {
+            const hx = Math.round(tx + (hash2(ti, h, 701) - 0.5) * ps * 3.5);
+            const hy = Math.round(ty + (hash2(ti, h, 733) - 0.5) * ps * 3.5);
+            ctx.fillStyle = "rgba(14, 12, 10, 0.45)";
+            ctx.fillRect(hx + 1, hy + 1, ps, ps);
+            ctx.fillStyle = eraPal[(ti + h) % eraPal.length];
+            ctx.fillRect(hx, hy, ps, ps);
+          }
+          if (z >= 48 && !placedT.some(([px, py]) => Math.abs(px - tx) < 76 && Math.abs(py - ty) < 16)) {
+            placedT.push([tx, ty]);
+            ctx.fillStyle = "rgba(10, 12, 16, 0.82)";
+            ctx.fillText(tw.name, Math.round(tx + 6), Math.round(ty + 3));
+            ctx.fillStyle = isAbsorbed ? "#fde68a" : "#e2e8f0";
+            ctx.fillText(tw.name, Math.round(tx + 5), Math.round(ty + 2));
+          }
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   drawTrueScaleCityPlans(ctx, W, H) {
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
     const g = this.world.grid;
@@ -4899,28 +5231,33 @@ class AtlasApp {
       if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
 
       const rad = cityRad[key] || 0.0055;
-      const dGx = (rad * 1.4) / degPerCol;
-      const dGy = rad / degPerRow;
-      // Measure true screen pixel radius of this city's 1 km core at current zoom!
+      const dGx = (rad * 1.4) / Math.abs(degPerCol);
+      const dGy = rad / Math.abs(degPerRow);
+      // Measure true screen pixel radius of this city's historic core at current zoom!
       const [sxEdge, syEdge] = this.gridToScreen(nd.gx + dGx, nd.gy + dGy);
       const pxRad = Math.hypot(sxEdge - sxC, syEdge - syC);
-      if (pxRad < 18) continue;
+      if (pxRad < 14) continue;
 
       const toScr = (nx, ny) => this.gridToScreen(nd.gx + nx * dGx, nd.gy - ny * dGy);
       const isMed = nd.lat < 45.5;
       const lwScale = Math.min(2.0, Math.max(0.45, pxRad / 220));
 
-      // 1. Soft illustrated ground patch blending smoothly over zoomed terrain
-      const gr = ctx.createRadialGradient(sxC, syC, pxRad * 0.2, sxC, syC, pxRad * 1.15);
-      gr.addColorStop(0, "rgba(162, 165, 110, 0.88)");
-      gr.addColorStop(0.75, "rgba(136, 145, 92, 0.70)");
-      gr.addColorStop(1, "rgba(136, 145, 92, 0.0)");
-      ctx.fillStyle = gr;
-      ctx.beginPath(); ctx.arc(sxC, syC, pxRad * 1.15, 0, Math.PI * 2); ctx.fill();
+      // Genuine historical urban extent driven by real city_pop(nd.id, yr)!
+      // e.g. Rome 100 CE (~500k+) -> full core (1.15); Rome 700 CE (~25k) -> contracts to inner abitato (~0.45);
+      // 1900+ CE -> full core (1.20) seamlessly merging with metro_corridors conurbation!
+      const popK = this.getCityUrbanK(nd.id, yr);
+      const eraRad = yr >= 1900 ? 1.25 : Math.max(0.32, Math.min(1.18, Math.pow(Math.max(4, popK) / 320, 0.30) * 1.05));
+      const inEraBounds = (nx, ny) => {
+        const ang = Math.atan2(ny, nx);
+        const ripple = 1.0 + 0.14 * Math.sin(ang * 3 + nd.id) + 0.08 * Math.cos(ang * 5 - nd.id);
+        return Math.hypot(nx, ny) <= eraRad * ripple;
+      };
 
-      // 2. Real OSM rivers at true coordinates
+      // ZERO flat "city plate"! Streets and pixel-art buildings sit directly on the high-res fractal terrain!
+
+      // 1. Real OSM rivers at true coordinates
       if (osm.rivers && osm.rivers.length) {
-        ctx.strokeStyle = "#4882a6";
+        ctx.strokeStyle = "#3a7ca5";
         ctx.lineWidth = Math.max(2.5, 9 * lwScale);
         for (const rv of osm.rivers) {
           if (rv.length < 2) continue;
@@ -4931,35 +5268,64 @@ class AtlasApp {
         }
       }
 
-      // 3. Complete connected real OSM streets at true coordinates!
+      // 2. Era-filtered connected real OSM streets at true coordinates (arterials persist, side-streets expand/contract!)
       for (const st of osm.streets) {
         const pts = st.p;
         if (!pts || pts.length < 2) continue;
-        ctx.strokeStyle = st.t >= 3 ? "#e8dec2" : (st.t === 2 ? "#d8cca8" : "#c8ba94");
-        ctx.lineWidth = (st.t >= 3 ? 4.2 : (st.t === 2 ? 2.6 : 1.5)) * lwScale;
+        // Major arteries (t >= 3) always stay open to connect outward; minor alleys appear only inside the active era footprint!
+        if (st.t < 3 && !inEraBounds(pts[0][0], pts[0][1])) continue;
+        ctx.strokeStyle = yr < 500
+          ? (st.t >= 3 ? "#e8d8b0" : (st.t === 2 ? "#d6c49a" : "#bfa97c"))
+          : (yr < 1850
+            ? (st.t >= 3 ? "#dfd5bc" : (st.t === 2 ? "#c9be9e" : "#b5a888"))
+            : (st.t >= 3 ? "#e2e8f0" : (st.t === 2 ? "#cbd5e1" : "#94a3b8")));
+        ctx.lineWidth = (st.t >= 3 ? 4.0 : (st.t === 2 ? 2.4 : 1.4)) * lwScale;
         const [x0, y0] = toScr(pts[0][0], pts[0][1]);
         ctx.beginPath(); ctx.moveTo(x0, y0);
         for (let i = 1; i < pts.length; i++) { const [xi, yi] = toScr(pts[i][0], pts[i][1]); ctx.lineTo(xi, yi); }
         ctx.stroke();
       }
 
-      // 4. Real OSM pitched-roof building footprints at true coordinates!
-      if (osm.buildings && osm.buildings.length && pxRad >= 45) {
+      // 3. Era-evolving crisp pixel-art building footprints at true OSM coordinates!
+      if (osm.buildings && osm.buildings.length && pxRad >= 35) {
+        const bldgDensity = yr >= 1850 ? 1.0 : Math.min(1.0, Math.max(0.35, Math.pow(Math.max(5, popK) / 180, 0.25)));
         for (let i = 0; i < osm.buildings.length; i++) {
           const [bxn, byn, bwn, bhn] = osm.buildings[i];
+          if (!inEraBounds(bxn, byn)) continue;
+          const sd = hash2(nd.id, i, 97);
+          if (sd > bldgDensity) continue;
           const [bx, by] = toScr(bxn, byn);
           if (bx < -20 || bx > W + 20 || by < -20 || by > H + 20) continue;
-          const bw = Math.max(2.5, bwn * pxRad * 0.95);
-          const bh = Math.max(2.2, bhn * pxRad * 0.95);
-          const sd = hash2(nd.id, i, 97);
-          ctx.fillStyle = isMed ? (sd > 0.5 ? "#c96a44" : "#b85936") : (sd > 0.5 ? "#9c6248" : "#736b60");
-          ctx.fillRect(bx - bw / 2, by - bh / 2, bw, bh * 0.55);
-          ctx.fillStyle = isMed ? "#7d3a20" : "#4a3e35";
-          ctx.fillRect(bx - bw / 2, by + bh * 0.05, bw, bh * 0.45);
+          const bw = Math.max(2, Math.round(bwn * pxRad * 0.92));
+          const bh = Math.max(2, Math.round(bhn * pxRad * 0.92));
+          const rx = Math.round(bx - bw * 0.5);
+          const ry = Math.round(by - bh * 0.5);
+          // Crisp pixel-art drop shadow
+          ctx.fillStyle = "rgba(12, 10, 8, 0.35)";
+          ctx.fillRect(rx + 1, ry + 1, bw, bh);
+          // Era-authentic sunlit roof + shaded eaves
+          let roofCol, shadeCol;
+          if (yr < 500) {
+            roofCol = isMed ? (sd > 0.45 ? "#cc6e48" : "#d9885a") : (sd > 0.5 ? "#a87050" : "#8f5e44");
+            shadeCol = isMed ? "#803c22" : "#5c3b28";
+          } else if (yr < 1500) {
+            roofCol = isMed ? (sd > 0.5 ? "#b56140" : "#9c563c") : (sd > 0.5 ? "#8c654d" : "#6c5f56");
+            shadeCol = isMed ? "#6e3824" : "#453b34";
+          } else if (yr < 1850) {
+            roofCol = isMed ? (sd > 0.5 ? "#c26c47" : "#a67552") : (sd > 0.5 ? "#7a6658" : "#5e6c78");
+            shadeCol = isMed ? "#733e26" : "#3e464f";
+          } else {
+            roofCol = sd > 0.62 ? "#94a3b8" : (sd > 0.30 ? "#8c5c4c" : "#788594");
+            shadeCol = "#3f4650";
+          }
+          ctx.fillStyle = roofCol;
+          ctx.fillRect(rx, ry, bw, Math.max(1, Math.round(bh * 0.58)));
+          ctx.fillStyle = shadeCol;
+          ctx.fillRect(rx, ry + Math.max(1, Math.round(bh * 0.58)), bw, Math.max(1, bh - Math.round(bh * 0.58)));
         }
       }
 
-      // 5. Landmark labels (clean, inside true city footprint)
+      // 4. Landmark labels (clean, inside true city footprint)
       const cGraph = this.cityGraphs ? this.cityGraphs.get(key) : null;
       if (cGraph && cGraph.nodes && pxRad >= 95) {
         ctx.font = "700 10.5px Inter, system-ui, sans-serif";
