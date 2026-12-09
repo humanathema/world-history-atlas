@@ -255,7 +255,7 @@ class AtlasApp {
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/city_hf/index.json?v=1"),
-        optJson("data/metro_hf/index.json?v=2"),
+        optJson("data/metro_hf/index.json?v=3"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -3583,13 +3583,13 @@ class AtlasApp {
                 break;
               }
             }
-            // Smooth historical conurbation expansion across the 45km basin:
-            // 10k (520 CE Londinium) -> 225 (tiny core + faint villages), 500k (1700) -> 148, 2M (1850) -> 98, 9M (2020 Greater London!) -> 32!
-            const eraCut = Math.max(28, Math.min(232, Math.round(272 - Math.log1p(Math.max(4, popK)) * 26.2)));
-            activeMetros.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, popK });
+            // Smooth historical conurbation expansion across the metro basin:
+            // 10k (520 CE Londinium) -> 225, 45k (100 CE Londinium) -> 182 (compact core + few trunk roads), 9M (2020) -> 32!
+            const eraCut = Math.max(28, Math.min(238, Math.round(282 - Math.log1p(Math.max(4, popK)) * 26.5)));
+            activeMetros.push({ key: ckey, meta, buf, w: meta.w || 400, h: meta.h || 260, style: meta.style || "mediterranean", eraCut, popK });
           } else if (!this.metroHfLoading.has(ckey)) {
             this.metroHfLoading.add(ckey);
-            this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=2`, 2)
+            this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=3`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
@@ -3665,7 +3665,35 @@ class AtlasApp {
           const fbm6 = useF6 ? sNoise(gx, gy, 480.0, 227) : 0.5;
           const fbm7 = useF7 ? sNoise(gx, gy, 1450.0, 281) : 0.5;
 
-          const coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (useF4 ? (fbm4 - 0.5) * 0.045 : 0) + (useF5 ? (fbm5 - 0.5) * 0.02 : 0);
+          let coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (useF4 ? (fbm4 - 0.5) * 0.045 : 0) + (useF5 ? (fbm5 - 0.5) * 0.02 : 0);
+
+          // Seamless OSM-to-Terrain Coastline Morphing inside active flagship metros (Thames Estuary, Ostia/Tyrrhenian, Bosphorus, Attica):
+          // Smoothly blends coarse 22km terrain.bin coastVal toward the real z=11 OSM land/sea mask so estuaries reach open sea
+          // with ZERO rectangular cut-in step, ZERO green land-bridge, and identical bathymetric ocean shading!
+          if (activeMetros.length && landBi > 0.01 && landBi < 0.99) {
+            for (let mi = 0; mi < activeMetros.length; mi++) {
+              const mh = activeMetros[mi];
+              const m = mh.meta;
+              if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
+              const uf = (gx - m.gx0) / (m.gx1 - m.gx0);
+              const vf = (gy - m.gy0) / (m.gy1 - m.gy0);
+              const edgeD = Math.min(uf, 1 - uf, vf, 1 - vf) + (fbm2 - 0.5) * 0.07;
+              const mCoastW = edgeD >= 0.18 ? 1.0 : Math.max(0.0, edgeD / 0.18);
+              if (mCoastW > 0.01) {
+                const hx = Math.max(0, Math.min(mh.w - 1, Math.floor(uf * mh.w)));
+                const hy = Math.max(0, Math.min(mh.h - 1, Math.floor(vf * mh.h)));
+                const mMat = mh.buf[(hy * mh.w + hx) * 4];
+                if (mMat === 1 && landBi < 0.90) {
+                  // Real OSM estuary/sea water -> pull smoothly into ocean bathymetry!
+                  coastVal = coastVal * (1 - mCoastW) + 0.30 * mCoastW;
+                } else if (mMat !== 1 && coastVal < 0.48) {
+                  // Real OSM coastal land (Isle of Sheppey, Essex/Kent spits, Ostia beach) -> preserve land cleanly!
+                  coastVal = coastVal * (1 - mCoastW) + 0.58 * mCoastW;
+                }
+              }
+              break;
+            }
+          }
 
           if (coastVal < 0.48) {
             // Crisp bathymetric ocean shelf contours -> deep sapphire sea
@@ -3843,9 +3871,10 @@ class AtlasApp {
               const ep = buf[hIdx + 2];
               const monTag = buf[hIdx + 3];
 
-              // Smooth outer-edge feather (last 10% of tile) so highways & rivers blend seamlessly into DARMC roads & fractal earth!
-              const edgeD = Math.min(uf, 1 - uf, vf, 1 - vf);
-              const edgeFade = edgeD >= 0.08 ? 1.0 : Math.max(0.0, edgeD / 0.08);
+              // Smooth organic radial falloff from historic city center (ZERO rectangular tile edge!)
+              const rDist = Math.hypot((uf - 0.5) / 0.47, (vf - 0.5) / 0.47) + (fbm3 - 0.5) * 0.14;
+              const edgeFade = rDist <= 0.76 ? 1.0 : Math.max(0.0, 1.0 - (rDist - 0.76) / 0.25);
+              if (edgeFade <= 0.01) continue;
               const inEra = ep >= hf.eraCut;
 
               // Era-gating for dated monuments (e.g. Colosseum >= 80, St. Peter's >= 1506, Hagia Sophia >= 537, Tower >= 1078)
@@ -3887,8 +3916,8 @@ class AtlasApp {
               const st = hf.style;
               let cr, cg, cb;
               if (mat === 1) {
-                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.55);
-                cr = hi ? 72 : 42; cg = hi ? 136 : 102; cb = hi ? 176 : 142;
+                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.58);
+                cr = hi ? 56 : 34; cg = hi ? 114 : 84; cb = hi ? 152 : 124;
               } else if (mat === 2) { cr = 206; cg = 194; cb = 156; }
               else if (mat === 3 || mat === 4) {
                 cr = curYear >= 1910 ? 204 : 226;
@@ -3945,14 +3974,16 @@ class AtlasApp {
             }
           }
 
-          // 45km REAL-OSM REGIONAL METRO CONURBATION SHADER (outlying towns + expanding regional highways merging into Greater London/Rome/Paris!)
+          // 45km REAL-OSM REGIONAL METRO CONURBATION SHADER (organic radial falloff from city center, ZERO rectangular box seams, high-zoom micro-detail!)
           if (!handledByHf && activeMetros.length) {
             for (let mi = 0; mi < activeMetros.length; mi++) {
               const mh = activeMetros[mi];
               const m = mh.meta;
               if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
-              const uf = (gx - m.gx0) / (m.gx1 - m.gx0);
-              const vf = (gy - m.gy0) / (m.gy1 - m.gy0);
+              // Slight fBm coordinate warp at high zoom (>= 550x) eliminates coarse 160m texel staircases!
+              const wAmt = zNow >= 550 ? 0.0032 : 0.0;
+              const uf = Math.max(0, Math.min(0.9999, (gx - m.gx0) / (m.gx1 - m.gx0) + (wAmt ? (fbm5 - 0.5) * wAmt : 0)));
+              const vf = Math.max(0, Math.min(0.9999, (gy - m.gy0) / (m.gy1 - m.gy0) + (wAmt ? (fbm4 - 0.5) * wAmt : 0)));
               const hx = Math.max(0, Math.min(mh.w - 1, Math.floor(uf * mh.w)));
               const hy = Math.max(0, Math.min(mh.h - 1, Math.floor(vf * mh.h)));
               const hIdx = (hy * mh.w + hx) * 4;
@@ -3963,62 +3994,84 @@ class AtlasApp {
               const ep = buf[hIdx + 2];
               const rdEra = buf[hIdx + 3];
 
-              // Era gating:
-              // - Motorways (M25, GRA, Peripherique, mat===5) ONLY appear >= 1950!
-              // - Secondary suburban roads (mat===4) & urban fabric (mat===7,8) expand smoothly as eraCut drops with popK!
-              // - Primary regional highways (mat===3) expand outward ahead of the conurbation (ep >= eraCut - 48) connecting outlying towns!
+              // Strict Era Gating so ancient cities (e.g. 100 CE Londinium 45k) stay compact with a few trunk roads,
+              // then organically expand along highways & outlying towns into 2020 Greater London / Greater Rome!
               if (mat === 5 && curYear < 1950) continue;
-              if (mat === 4 && (ep < mh.eraCut - 10 || curYear < 1650)) continue;
-              if (mat === 3 && (ep < mh.eraCut - 52 || curYear < -300)) continue;
-              if ((mat === 7 || mat === 8) && ep < mh.eraCut) continue;
+              if (mat === 4 && (ep < mh.eraCut - 8 || curYear < 1650)) continue;
+              if (mat === 3) {
+                if (rdEra === 1 && (ep < mh.eraCut - 12 || curYear < 1200)) continue;
+                if (rdEra === 0 && (ep < mh.eraCut - 26 || curYear < -300)) continue;
+              }
+              if ((mat === 7 || mat === 8 || mat === 2) && ep < mh.eraCut) continue;
+              if (mat === 6 && ep < mh.eraCut - 22) continue;
 
-              const edgeD = Math.min(uf, 1 - uf, vf, 1 - vf);
-              const edgeFade = edgeD >= 0.10 ? 1.0 : Math.max(0.0, edgeD / 0.10);
+              // Organic Radial Falloff from Historic City Center (ZERO rectangular box outline!)
+              const cxU = m.cxU !== undefined ? m.cxU : 0.5;
+              const cyV = m.cyV !== undefined ? m.cyV : 0.5;
+              const edgeD = Math.min(uf, 1 - uf, vf, 1 - vf) + (fbm2 - 0.5) * 0.08;
+              const boxFade = edgeD >= 0.14 ? 1.0 : Math.max(0.0, edgeD / 0.14);
+              let edgeFade;
+              if (mat === 1) {
+                // Rivers flow smoothly all the way to the estuary / Natural Earth river handoff!
+                edgeFade = boxFade;
+              } else {
+                const rNorm = Math.hypot((uf - cxU) / 0.50, (vf - cyV) / 0.46) + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.09;
+                const radFade = rNorm <= 0.56 ? 1.0 : Math.max(0.0, 1.0 - (rNorm - 0.56) / 0.44);
+                edgeFade = Math.min(radFade, boxFade);
+              }
+              if (edgeFade <= 0.01) continue;
               handledByHf = true;
 
               const st = mh.style;
               let cr, cg, cb;
               if (mat === 1) {
-                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.55);
-                cr = hi ? 72 : 42; cg = hi ? 136 : 102; cb = hi ? 176 : 142;
-              } else if (mat === 2) { cr = 206; cg = 194; cb = 156; }
+                // Unified river blue matching Natural Earth & city_hf rivers!
+                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.58);
+                cr = hi ? 56 : 34; cg = hi ? 114 : 84; cb = hi ? 152 : 124;
+              } else if (mat === 2) { cr = 198; cg = 186; cb = 152; }
               else if (mat === 5) { cr = 210; cg = 216; cb = 224; } // Modern motorway
               else if (mat === 3) {
-                cr = curYear >= 1900 ? 214 : 226;
-                cg = curYear >= 1900 ? 208 : 214;
-                cb = curYear >= 1900 ? 192 : 178;
+                cr = curYear >= 1900 ? 210 : 220;
+                cg = curYear >= 1900 ? 204 : 208;
+                cb = curYear >= 1900 ? 188 : 174;
               } else if (mat === 4) {
-                cr = curYear >= 1900 ? 192 : 208;
-                cg = curYear >= 1900 ? 188 : 196;
-                cb = curYear >= 1900 ? 178 : 168;
+                cr = curYear >= 1900 ? 190 : 204;
+                cg = curYear >= 1900 ? 186 : 192;
+                cb = curYear >= 1900 ? 176 : 164;
               } else if (mat === 6) {
-                // Real urban parks & greenbelt woods (Richmond Park, Hampstead Heath, Epping Forest, Villa Borghese)
-                const isTree = hash2(hx, hy, 719) > 0.68;
-                cr = isTree ? 58 : 88; cg = isTree ? 92 : 122; cb = isTree ? 42 : 64;
+                // Real urban parks & greenbelt woods — use fractal pixel-tree crowns at close zoom!
+                const tFreq = zNow >= 600 ? 480.0 : 180.0;
+                const isTree = zNow >= 45 ? (hash2(Math.floor(gx * tFreq), Math.floor(gy * tFreq), 719) > 0.62) : (hash2(hx, hy, 719) > 0.68);
+                cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
               } else {
-                // Regional urban & suburban fabric: historic town nuclei keep regional roofs, outer 20th c. suburbs blend brick/slate/concrete!
+                // Regional urban & suburban fabric: subdivide with crisp fractal palazzo/roof grain when zNow >= 550x
+                // so zooming to 8,775x NEVER shows giant 35px blocky squares around city_hf!
+                const subRoof = zNow >= 550 ? ((fbm6 > 0.52 ? 1 : 0) ^ ((Math.floor(gx * 620) + Math.floor(gy * 620)) & 1)) : (mat === 8 ? 1 : 0);
+                const isAlley = zNow >= 900 && (fbm6 < 0.24);
                 const isOuterMod = curYear >= 1915 && ep < 135;
-                if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
-                  cr = mat === 8 ? 146 : 160; cg = mat === 8 ? 148 : 154; cb = mat === 8 ? 152 : 148;
+                if (isAlley) {
+                  cr = 188; cg = 180; cb = 158;
+                } else if (isOuterMod && (zNow >= 550 ? fbm5 > 0.48 : hash2(hx >> 1, hy >> 1, 521) > 0.48)) {
+                  cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
                 } else if (st === "eastasia") {
-                  cr = mat === 8 ? 104 : 90; cg = mat === 8 ? 110 : 98; cb = mat === 8 ? 122 : 112;
+                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
                 } else if (st === "islamic") {
-                  cr = mat === 8 ? 186 : 204; cg = mat === 8 ? 154 : 174; cb = mat === 8 ? 108 : 126;
+                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
                 } else if (st === "southasia") {
-                  cr = mat === 8 ? 186 : 196; cg = mat === 8 ? 110 : 156; cb = mat === 8 ? 82 : 114;
+                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
                 } else if (st === "nweurope") {
-                  cr = mat === 8 ? 154 : 126; cg = mat === 8 ? 98 : 112; cb = mat === 8 ? 82 : 108;
+                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
                 } else {
-                  cr = mat === 8 ? 178 : 196; cg = mat === 8 ? 86 : 100; cb = mat === 8 ? 56 : 68;
+                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
                 }
               }
 
               const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
               const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
-              const gr = (hash2(hx, hy, 29) - 0.5) * 12;
-              const lit = Math.max(-28, Math.min(28, (hVal - hNW) * 14.0 - (hSE - hVal) * 8.0));
+              const gr = zNow >= 550 ? ((fbm6 - 0.5) * 18 + (useF7 ? (fbm7 - 0.5) * 12 : 0)) : ((hash2(hx, hy, 29) - 0.5) * 12);
+              const lit = Math.max(-26, Math.min(26, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
               cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
-              if (hNW > hVal + 0.9) { cr *= 0.70; cg *= 0.70; cb *= 0.72; }
+              if (hNW > hVal + 0.9 && zNow < 1200) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
               r = r * (1 - edgeFade) + cr * edgeFade;
               g = g * (1 - edgeFade) + cg * edgeFade;
               b = b * (1 - edgeFade) + cb * edgeFade;
@@ -4462,21 +4515,37 @@ class AtlasApp {
         ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
-          // Skip coarse Natural Earth river segments inside loaded real-OSM metro/core heightfields (prevents double Thames/Tiber/Seine!)
+          // Skip coarse Natural Earth river segments ONLY where a loaded real-OSM metro/core heightfield actually draws water nearby!
+          // This keeps the Tiber, Thames, Seine, etc. 100% continuous across the metro boundary with ZERO gaps!
           if (z >= 18 && (this.cityHfIndex || this.metroHfIndex)) {
             const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             let inRealHf = false;
             if (this.metroHfIndex && this.metroHfIndex.cities) {
               for (const [ck, cm] of Object.entries(this.metroHfIndex.cities)) {
-                const padX = (cm.gx1 - cm.gx0) * 0.08, padY = (cm.gy1 - cm.gy0) * 0.08;
-                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.metroHfData.has(ck)) {
-                  inRealHf = true; break;
+                const padX = (cm.gx1 - cm.gx0) * 0.14, padY = (cm.gy1 - cm.gy0) * 0.14;
+                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY) {
+                  const mbuf = this.metroHfData.get(ck);
+                  if (mbuf) {
+                    const mw = cm.w || 400, mh = cm.h || 260;
+                    const hx = Math.max(0, Math.min(mw - 1, Math.floor(((mgx - cm.gx0) / (cm.gx1 - cm.gx0)) * mw)));
+                    const hy = Math.max(0, Math.min(mh - 1, Math.floor(((mgy - cm.gy0) / (cm.gy1 - cm.gy0)) * mh)));
+                    let nearOsmWater = false;
+                    for (let dy = -8; dy <= 8 && !nearOsmWater; dy += 4) {
+                      const yy = hy + dy;
+                      if (yy < 0 || yy >= mh) continue;
+                      for (let dx = -8; dx <= 8; dx += 4) {
+                        const xx = hx + dx;
+                        if (xx >= 0 && xx < mw && mbuf[(yy * mw + xx) * 4] === 1) { nearOsmWater = true; break; }
+                      }
+                    }
+                    if (nearOsmWater) { inRealHf = true; break; }
+                  }
                 }
               }
             }
             if (!inRealHf && z >= 70 && this.cityHfIndex && this.cityHfIndex.cities) {
               for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
-                const padX = (cm.gx1 - cm.gx0) * 0.06, padY = (cm.gy1 - cm.gy0) * 0.06;
+                const padX = (cm.gx1 - cm.gx0) * 0.10, padY = (cm.gy1 - cm.gy0) * 0.10;
                 if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.cityHfData.has(ck)) {
                   inRealHf = true; break;
                 }
