@@ -3769,6 +3769,9 @@ class AtlasApp {
       const gGrid = this.world.grid;
       const degPerColG = (gGrid.lon1 - gGrid.lon0) / (cols - 1);
       const degPerRowG = (gGrid.lat1 - gGrid.lat0) / (rows - 1);
+      // Precomputed 4-orientation quarter rotation table (ZERO sin/cos per pixel!) for crisp NW-lit outlying palazzi!
+      const QCOS = [1.0, 0.9239, 0.7071, 0.9239];
+      const QSIN = [0.0, 0.3827, 0.7071, -0.3827];
 
       // Procedural Fallback City List — ONLY for the ~90 remote/ancient sites that do NOT have a real-OSM heightfield!
       // Skipping all 857 real-OSM cities prevents old procedural blobs from ever flashing in/out!
@@ -4300,27 +4303,67 @@ class AtlasApp {
                 const isTree = zNow >= 45 ? (hash2(Math.floor(gx * tFreq), Math.floor(gy * tFreq), 719) > 0.62) : (hash2(hx, hy, 719) > 0.68);
                 cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
               } else {
-                // Fine continuous street-and-roof fractal grain at high zoom (>= 450x) so suburbs match city_hf seamlessly!
-                const blkX = gx * 720 + (fbm4 - 0.5) * 1.4;
-                const blkY = gy * 720 + (fbm5 - 0.5) * 1.4;
-                const blx = blkX - Math.floor(blkX), bly = blkY - Math.floor(blkY);
-                const isFineStreet = zNow >= 650 && (blx < 0.14 || bly < 0.14);
-                const subRoof = zNow >= 450 ? (hash2(Math.floor(blkX), Math.floor(blkY), 577) > 0.50 ? 1 : 0) : (mat === 8 ? 1 : 0);
+                // Analytical NW-Lit Courtyard Palazzo / Insula Heightfield at close zoom (>= 320x):
+                // Crisp straight-walled district-rotated blocks, pitched NW-sunlit / SE-shaded roofs, courtyards & cast shadows (ZERO jagged fBm worms, ZERO extra cost!)
                 const isOuterMod = curYear >= 1915 && ep < 135;
-                if (isFineStreet) {
-                  cr = 186; cg = 178; cb = 158;
-                } else if (isOuterMod && (zNow >= 450 ? fbm5 > 0.48 : hash2(hx >> 1, hy >> 1, 521) > 0.48)) {
-                  cr = subRoof ? 142 : 160; cg = subRoof ? 146 : 154; cb = subRoof ? 152 : 148;
-                } else if (st === "eastasia") {
-                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                } else if (st === "islamic") {
-                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                } else if (st === "southasia") {
-                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                } else if (st === "nweurope") {
-                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                if (zNow >= 320) {
+                  const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
+                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 460.0;
+                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 460.0;
+                  const bix = Math.floor(rx), biy = Math.floor(ry);
+                  const blx = rx - bix, bly = ry - biy;
+                  const cellH = hash2(bix, biy, 577);
+                  if (blx < 0.14 || bly < 0.14) {
+                    // Warm travertine/earth street with crisp SE cast shadow along NW side
+                    const sh = (blx < 0.08 || bly < 0.08) ? 0.68 : 1.0;
+                    cr = (curYear >= 1910 ? 196 : 214) * sh;
+                    cg = (curYear >= 1910 ? 190 : 200) * sh;
+                    cb = (curYear >= 1910 ? 176 : 168) * sh;
+                  } else {
+                    const dNW = Math.min(blx - 0.14, bly - 0.14);
+                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
+                    const dEdge = Math.min(dNW, dSE);
+                    if (dEdge > 0.21 && cellH > 0.30) {
+                      // Interior palazzo courtyard (cypress garden or travertine atrium) with NW interior cast shadow
+                      const inSh = dNW < 0.29 ? 0.68 : 1.0;
+                      if (cellH > 0.64) { cr = 82 * inSh; cg = 116 * inSh; cb = 58 * inSh; }
+                      else { cr = 204 * inSh; cg = 190 * inSh; cb = 156 * inSh; }
+                    } else {
+                      // Regional pitched roof wing with NW sunlit slope, SE shaded slope, and crisp ridge highlight
+                      const subRoof = cellH > 0.50 ? 1 : 0;
+                      if (isOuterMod && cellH > 0.45) {
+                        cr = subRoof ? 146 : 162; cg = subRoof ? 150 : 156; cb = subRoof ? 156 : 150;
+                      } else if (st === "eastasia") {
+                        cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                      } else if (st === "islamic") {
+                        cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                      } else if (st === "southasia") {
+                        cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                      } else if (st === "nweurope") {
+                        cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                      } else {
+                        cr = subRoof ? 178 : 198; cg = subRoof ? 84 : 98; cb = subRoof ? 54 : 64;
+                      }
+                      const slopeLit = dNW <= dSE ? 22 : -20;
+                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 12 : 0;
+                      cr += slopeLit + ridge; cg += (slopeLit + ridge) * 0.90; cb += (slopeLit + ridge) * 0.78;
+                    }
+                  }
                 } else {
-                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                  const subRoof = mat === 8 ? 1 : 0;
+                  if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                    cr = subRoof ? 142 : 160; cg = subRoof ? 146 : 154; cb = subRoof ? 152 : 148;
+                  } else if (st === "eastasia") {
+                    cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                  } else if (st === "islamic") {
+                    cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                  } else if (st === "southasia") {
+                    cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                  } else if (st === "nweurope") {
+                    cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                  } else {
+                    cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                  }
                 }
               }
 
@@ -4509,22 +4552,66 @@ class AtlasApp {
                 const isTree = hash2(hx, hy, 719) > 0.64;
                 cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
               } else {
-                const subRoof = zNow >= 450 ? ((fbm6 > 0.52 ? 1 : 0) ^ ((Math.floor(gx * 620) + Math.floor(gy * 620)) & 1)) : (mat === 8 ? 1 : 0);
                 const isOuterMod = curYear >= 1915 && ep < 145;
-                if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
-                  cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
-                } else if (st === "eastasia") {
-                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
-                } else if (st === "islamic") {
-                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
-                } else if (st === "southasia") {
-                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
-                } else if (st === "mesoamerica") {
-                  cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
-                } else if (st === "nweurope") {
-                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                if (zNow >= 320) {
+                  const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
+                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 460.0;
+                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 460.0;
+                  const bix = Math.floor(rx), biy = Math.floor(ry);
+                  const blx = rx - bix, bly = ry - biy;
+                  const cellH = hash2(bix, biy, 577);
+                  if (blx < 0.14 || bly < 0.14) {
+                    const sh = (blx < 0.08 || bly < 0.08) ? 0.68 : 1.0;
+                    cr = (curYear >= 1910 ? 196 : 214) * sh;
+                    cg = (curYear >= 1910 ? 190 : 200) * sh;
+                    cb = (curYear >= 1910 ? 176 : 168) * sh;
+                  } else {
+                    const dNW = Math.min(blx - 0.14, bly - 0.14);
+                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
+                    const dEdge = Math.min(dNW, dSE);
+                    if (dEdge > 0.21 && cellH > 0.30) {
+                      const inSh = dNW < 0.29 ? 0.68 : 1.0;
+                      if (cellH > 0.64) { cr = 82 * inSh; cg = 116 * inSh; cb = 58 * inSh; }
+                      else { cr = 204 * inSh; cg = 190 * inSh; cb = 156 * inSh; }
+                    } else {
+                      const subRoof = cellH > 0.50 ? 1 : 0;
+                      if (isOuterMod && cellH > 0.45) {
+                        cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
+                      } else if (st === "eastasia") {
+                        cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                      } else if (st === "islamic") {
+                        cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                      } else if (st === "southasia") {
+                        cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                      } else if (st === "mesoamerica") {
+                        cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
+                      } else if (st === "nweurope") {
+                        cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                      } else {
+                        cr = subRoof ? 178 : 198; cg = subRoof ? 84 : 98; cb = subRoof ? 54 : 64;
+                      }
+                      const slopeLit = dNW <= dSE ? 22 : -20;
+                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 12 : 0;
+                      cr += slopeLit + ridge; cg += (slopeLit + ridge) * 0.90; cb += (slopeLit + ridge) * 0.78;
+                    }
+                  }
                 } else {
-                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                  const subRoof = mat === 8 ? 1 : 0;
+                  if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                    cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
+                  } else if (st === "eastasia") {
+                    cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                  } else if (st === "islamic") {
+                    cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                  } else if (st === "southasia") {
+                    cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                  } else if (st === "mesoamerica") {
+                    cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
+                  } else if (st === "nweurope") {
+                    cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                  } else {
+                    cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                  }
                 }
               }
 
