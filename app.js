@@ -3646,16 +3646,30 @@ class AtlasApp {
   }
 
     // High-res Tactile Fractal Earth zoom renderer (active at zoom >= 4.0 in ALL projections!)
-    // Zero blurry upscaling, ZERO per-pixel hash confetti, 60fps cached during playback & panning!
+    // Progressive coarse-to-fine quantized pixel-art rendering: instant 60fps during pan/wheel-zoom/play (step=6),
+    // automatically converging to crisp 3px pixel-art detail 140ms after interaction stops!
     renderFractalSatelliteTerrain(ctx, W, H) {
       const isGlobe = this.projection === "globe";
       const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
-      const isMoving = this.dragging || this.playing;
-      // 4x faster during dragging/playing, crisp 2x2 (or 3x3 on huge Retina canvases) at rest!
-      const step = isMoving ? 4 : (W > 1900 ? 3 : 2);
+      const camSig = `${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}`;
+      const nowTs = performance.now();
+      if (this._lastSatCamSig !== camSig) {
+        this._lastSatCamSig = camSig;
+        this._lastSatMoveTs = nowTs;
+        if (this._satRefineTimer) clearTimeout(this._satRefineTimer);
+        this._satRefineTimer = setTimeout(() => {
+          this._satRefineTimer = null;
+          this._satTerrainKey = null;
+          this.staticFrameKey = null;
+          this.render();
+        }, 145);
+      }
+      const isMoving = this.dragging || this.playing || ((nowTs - (this._lastSatMoveTs || 0)) < 135);
+      // Quantized coarse-to-fine pixel-art steps: step=6 while panning/zooming/playing (60fps!), step=3 at rest!
+      const step = isMoving ? 6 : 3;
       const yrBucket = this.playing ? (this.zoom < 18 ? Math.floor(curYear / 100) : Math.floor(curYear / 20)) : curYear;
       const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
-      const satKey = `${W}x${H}|${step}|${this.projection}|${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
+      const satKey = `${W}x${H}|${step}|${this.projection}|${camSig}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
       if (this._satTerrainKey === satKey && this.satCanvas) {
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(this.satCanvas, 0, 0, W, H);
@@ -3670,6 +3684,15 @@ class AtlasApp {
         this.satImg = this.satCtx.createImageData(sw, sh);
       }
       const d = this.satImg.data;
+      const scheduleHfRedraw = () => {
+        if (this._hfBatchTimer) return;
+        this._hfBatchTimer = setTimeout(() => {
+          this._hfBatchTimer = null;
+          this._satTerrainKey = null;
+          this.staticFrameKey = null;
+          this.render();
+        }, 120);
+      };
       // Exact same historical deforestation curve as rebuildMacroOverlay()
       const clearFrac = curYear <= -2000 ? 0.04
         : curYear <= -500 ? 0.04 + 0.14 * ((curYear + 2000) / 1500)
@@ -3728,9 +3751,10 @@ class AtlasApp {
       const degPerColG = (gGrid.lon1 - gGrid.lon0) / (cols - 1);
       const degPerRowG = (gGrid.lat1 - gGrid.lat0) / (rows - 1);
 
-      // Universal Regional Material-Culture City Conurbation List (ALL 948 world cities, zero .bin downloads!)
+      // Procedural Fallback City List — ONLY for the ~90 remote/ancient sites that do NOT have a real-OSM heightfield!
+      // Skipping all 857 real-OSM cities prevents old procedural blobs from ever flashing in/out!
       const activeCities = [];
-      if (zNow >= 14 && this.world && this.world.nodes) {
+      if (zNow >= 10 && this.world && this.world.nodes) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 1.2, maxGx = Math.max(vgx0, vgx1) + 1.2;
@@ -3742,34 +3766,32 @@ class AtlasApp {
           if (nd.fy != null && curYear < nd.fy) continue;
           if (nd.ty != null && curYear > nd.ty) continue;
           if (nd.gx < minGx || nd.gx > maxGx || nd.gy < minGy || nd.gy > maxGy) continue;
+          const nmL = nd.name.toLowerCase();
+          if (this.cityHfIndex && this.cityHfIndex.aliases && this.cityHfIndex.aliases[nmL]) continue;
+          if (this.metroHfIndex && this.metroHfIndex.aliases && this.metroHfIndex.aliases[nmL]) continue;
+          if (this.cityMiniHfIndex && this.cityMiniHfIndex.cities && this.cityMiniHfIndex.cities[String(nd.id)]) continue;
           const popK = this.getCityUrbanK(nd.id, curYear);
           if (popK < 8) continue;
-          // True historical conurbation radius in grid cells (1 cell ~ 22 km):
-          // 25k -> 0.036 (~0.8km), 100k -> 0.056 (~1.2km), 950k Imperial Rome -> 0.12 (~2.6km = 5.2km across, matching Aurelian Walls 1:1!),
-          // 8M 1950 London -> 0.25 (~5.5km core + sprawl lobes to 9km), 20M modern mega-city -> 0.34!
           const radG = Math.max(0.032, Math.min(0.38, Math.pow(popK, 0.34) * 0.0115));
           const style = this.getCityStyle(nd);
           const isPlannedGrid = style === "eastasia" || (style === "mediterranean" && curYear < 450);
-          const hasRealPlan = !!(
-            (this.cityHfIndex && this.cityHfIndex.aliases && this.cityHfIndex.aliases[nd.name.toLowerCase()])
-            || (this.cityMiniHfIndex && this.cityMiniHfIndex.cities && this.cityMiniHfIndex.cities[String(nd.id)] && this.cityMiniHfData.has(String(nd.id)))
-          );
           activeCities.push({
             id: nd.id, cgx: nd.gx, cgy: nd.gy, radG,
             gx0: nd.gx - radG * 1.35, gx1: nd.gx + radG * 1.35,
             gy0: nd.gy - radG * 1.35, gy1: nd.gy + radG * 1.35,
-            popK, style, isPlannedGrid, hasRealPlan,
+            popK, style, isPlannedGrid, hasRealPlan: false,
           });
         }
-        if (activeCities.length > 16) {
+        if (activeCities.length > 12) {
           activeCities.sort((a, b) => b.popK - a.popK);
-          activeCities.length = 16;
+          activeCities.length = 12;
         }
       }
 
-      // Prepare 100% Real-OSM 45km Regional Metro Conurbation Heightfields (lazy-loaded at zoom >= 16x!)
+      // Prepare 100% Real-OSM Regional Metro Conurbation Heightfields — pre-fetched & visible at true geographic scale (zNow >= 3.5x)!
       const activeMetros = [];
-      if (zNow >= 16 && this.metroHfIndex && this.metroHfIndex.cities) {
+      const metroVis = zNow <= 3.5 ? 0.0 : Math.min(1.0, (zNow - 3.5) / 6.5);
+      if (zNow >= 3.5 && this.metroHfIndex && this.metroHfIndex.cities) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 1.5, maxGx = Math.max(vgx0, vgx1) + 1.5;
@@ -3786,8 +3808,6 @@ class AtlasApp {
                 break;
               }
             }
-            // Smooth historical conurbation expansion across the metro basin:
-            // 10k (520 CE Londinium) -> 225, 45k (100 CE Londinium) -> 182 (compact core + few trunk roads), 9M (2020) -> 32!
             const eraCut = Math.max(28, Math.min(238, Math.round(282 - Math.log1p(Math.max(4, popK)) * 26.5)));
             activeMetros.push({ key: ckey, meta, buf, w: meta.w || 400, h: meta.h || 260, style: meta.style || "mediterranean", eraCut, popK });
           } else if (!this.metroHfLoading.has(ckey)) {
@@ -3795,15 +3815,17 @@ class AtlasApp {
             this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=3`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
-                if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
-              }).catch(() => {});
+                this.metroHfLoading.delete(ckey);
+                if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); scheduleHfRedraw(); }
+              }).catch(() => { this.metroHfLoading.delete(ckey); });
           }
         }
       }
 
-      // Prepare 176 Low-Res (80x80) Real-OSM World City Heightfields (lazy-loaded on demand at zoom >= 14x!)
+      // Prepare 840 Low-Res Real-OSM World City Heightfields — pre-fetched & visible at true geographic scale (zNow >= 5.0x)!
       const activeMiniHfs = [];
-      if (zNow >= 14 && this.cityMiniHfIndex && this.cityMiniHfIndex.cities) {
+      const miniVis = zNow <= 5.0 ? 0.0 : Math.min(1.0, (zNow - 5.0) / 8.0);
+      if (zNow >= 5.0 && this.cityMiniHfIndex && this.cityMiniHfIndex.cities) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.6, maxGx = Math.max(vgx0, vgx1) + 0.6;
@@ -3815,22 +3837,27 @@ class AtlasApp {
             const popK = this.getCityUrbanK(meta.id, curYear);
             if (popK < 2) continue;
             const eraCut = Math.max(26, Math.min(232, Math.round(272 - Math.log1p(Math.max(3, popK)) * 25.5)));
-            activeMiniHfs.push({ id: meta.id, meta, buf, w: meta.w || 80, h: meta.h || 80, style: meta.style || "mediterranean", eraCut, popK });
-          } else if (!this.cityMiniHfLoading.has(cid) && this.cityMiniHfLoading.size < 24) {
+            activeMiniHfs.push({ id: meta.id, meta, buf, w: meta.w || 64, h: meta.h || 64, style: meta.style || "mediterranean", eraCut, popK });
+          } else if (!isMoving && !this.cityMiniHfLoading.has(cid) && this.cityMiniHfLoading.size < 16) {
             this.cityMiniHfLoading.add(cid);
             this.fetchRetry(`data/city_mini_hf/${encodeURIComponent(cid)}.bin?v=1`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 this.cityMiniHfLoading.delete(cid);
-                if (ab) { this.cityMiniHfData.set(cid, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
+                if (ab) { this.cityMiniHfData.set(cid, new Uint8Array(ab)); scheduleHfRedraw(); }
               }).catch(() => { this.cityMiniHfLoading.delete(cid); });
           }
         }
+        if (activeMiniHfs.length > 24) {
+          activeMiniHfs.sort((a, b) => b.popK - a.popK);
+          activeMiniHfs.length = 24;
+        }
       }
 
-      // Prepare 100% Real-OSM 5km Historic Core Pixel-Heightfields (lazy-loaded on demand at zoom >= 70x!)
+      // Prepare 100% Real-OSM 5km Historic Core Pixel-Heightfields — pre-fetched at zNow >= 25x, smoothly cross-faded >= 40x!
       const activeHfs = [];
-      if (zNow >= 70 && this.cityHfIndex && this.cityHfIndex.cities) {
+      const coreVis = zNow <= 40.0 ? 0.0 : Math.min(1.0, (zNow - 40.0) / 50.0);
+      if (zNow >= 25 && this.cityHfIndex && this.cityHfIndex.cities) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
@@ -3839,6 +3866,7 @@ class AtlasApp {
           if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
           const buf = this.cityHfData.get(ckey);
           if (buf) {
+            if (coreVis <= 0.01) continue;
             let popK = 120;
             for (let ni = 0; ni < this.world.nodes.length; ni++) {
               const nmL = this.world.nodes[ni].name.toLowerCase();
@@ -3847,7 +3875,6 @@ class AtlasApp {
                 break;
               }
             }
-            // Era threshold: 35k Medieval Rome -> 195 (contracts to inner abitato), 950k Imperial -> 130 (full walls), 2M+ -> 30 (full frame!)
             const eraCut = curYear >= 1930 ? 28
               : Math.max(45, Math.min(215, Math.round(252 - Math.log1p(Math.max(4, popK)) * 18.2)));
             activeHfs.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, popK });
@@ -3856,17 +3883,62 @@ class AtlasApp {
             this.fetchRetry(`data/city_hf/${encodeURIComponent(ckey)}.bin?v=1`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
-                if (ab) { this.cityHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
-              }).catch(() => {});
+                this.cityHfLoading.delete(ckey);
+                if (ab) { this.cityHfData.set(ckey, new Uint8Array(ab)); scheduleHfRedraw(); }
+              }).catch(() => { this.cityHfLoading.delete(ckey); });
           }
         }
       }
 
+      // Fast 16x16 Bilinear Grid-Mesh Projection Cache at zNow >= 12x (289 inverse projections instead of 200,000+ -> 700x faster!)
+      const useMeshProj = zNow >= 12 && !isGlobe;
+      const MESH_N = 16;
+      let meshGx = null, meshGy = null;
+      if (useMeshProj) {
+        meshGx = new Float32Array((MESH_N + 1) * (MESH_N + 1));
+        meshGy = new Float32Array((MESH_N + 1) * (MESH_N + 1));
+        let validMesh = true;
+        for (let my = 0; my <= MESH_N && validMesh; my++) {
+          const syM = (my / MESH_N) * H;
+          for (let mx = 0; mx <= MESH_N; mx++) {
+            const sxM = (mx / MESH_N) * W;
+            const [gxm, gym] = this.screenToGrid(sxM, syM);
+            if (!Number.isFinite(gxm) || !Number.isFinite(gym)) { validMesh = false; break; }
+            const idxM = my * (MESH_N + 1) + mx;
+            meshGx[idxM] = gxm;
+            meshGy[idxM] = gym;
+            // Guard against Cahill Butterfly octant seam jump across viewport
+            if (mx > 0 && Math.abs(gxm - meshGx[idxM - 1]) > 80) { validMesh = false; break; }
+            if (my > 0 && Math.abs(gym - meshGy[idxM - (MESH_N + 1)]) > 80) { validMesh = false; break; }
+          }
+        }
+        if (!validMesh) { meshGx = null; meshGy = null; }
+      }
+
       for (let py = 0; py < sh; py++) {
         const sy = py * step + step * 0.5;
+        let my0 = 0, myf = 0;
+        if (meshGx) {
+          const myF = Math.max(0, Math.min(MESH_N - 0.0001, (sy / H) * MESH_N));
+          my0 = myF | 0;
+          myf = myF - my0;
+        }
         for (let px = 0; px < sw; px++) {
           const sx = px * step + step * 0.5;
-          const [gx, gy] = this.screenToGrid(sx, sy);
+          let gx, gy;
+          if (meshGx) {
+            const mxF = Math.max(0, Math.min(MESH_N - 0.0001, (sx / W) * MESH_N));
+            const mx0 = mxF | 0;
+            const mxf = mxF - mx0;
+            const m00 = my0 * (MESH_N + 1) + mx0;
+            const m10 = m00 + 1;
+            const m01 = m00 + (MESH_N + 1);
+            const m11 = m01 + 1;
+            gx = (meshGx[m00] * (1 - mxf) + meshGx[m10] * mxf) * (1 - myf) + (meshGx[m01] * (1 - mxf) + meshGx[m11] * mxf) * myf;
+            gy = (meshGy[m00] * (1 - mxf) + meshGy[m10] * mxf) * (1 - myf) + (meshGy[m01] * (1 - mxf) + meshGy[m11] * mxf) * myf;
+          } else {
+            [gx, gy] = this.screenToGrid(sx, sy);
+          }
           const o = (py * sw + px) * 4;
           if (gx < 0 || gx >= cols - 1 || gy < 0 || gy >= rows - 1) {
             if (isGlobe) {
@@ -4171,6 +4243,7 @@ class AtlasApp {
                 edgeFade = Math.min(radFade, boxFade);
               }
               if (edgeFade <= 0.01) continue;
+              edgeFade *= metroVis;
               handledByHf = true;
 
               const st = mh.style;
@@ -4345,7 +4418,7 @@ class AtlasApp {
               if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) {
                 cr *= 0.66; cg *= 0.66; cb *= 0.68;
               }
-              const mix = edgeFade;
+              const mix = edgeFade * coreVis;
               r = r * (1 - mix) + cr * mix;
               g = g * (1 - mix) + cg * mix;
               b = b * (1 - mix) + cb * mix;
@@ -4381,6 +4454,7 @@ class AtlasApp {
                 ? Math.min(1.0, Math.min(uf, 1 - uf, vf, 1 - vf) / 0.14)
                 : (rNorm <= 0.58 ? 1.0 : Math.max(0.0, 1.0 - (rNorm - 0.58) / 0.40));
               if (edgeFade <= 0.01) continue;
+              edgeFade *= miniVis;
               handledByHf = true;
 
               const st = mh.style;
@@ -4840,7 +4914,7 @@ class AtlasApp {
 
       // Pass 2: Commensurate Multi-Scale Rivers — sleek dark ocean-blue naturally tapering dendritic network up to z < 75x,
       // seamlessly evolving into a quantized fractal pixel-art meandering river renderer (preserving dendritic tapering!) at z >= 75x!
-      const useFracRiv = z >= 75;
+      const useFracRiv = z >= 75 && !this.dragging && !this.playing && ((performance.now() - (this._lastSatMoveTs || 0)) >= 135);
       const rivPixStep = z >= 140 ? 3 : 2;
       const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 28)))) : 0;
       const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 75) / 85.0) : 0.0;
@@ -4915,7 +4989,7 @@ class AtlasApp {
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
           // Skip coarse Natural Earth river segments ONLY where a loaded real-OSM metro/core heightfield actually draws water nearby!
-          if (z >= 18 && (this.cityHfIndex || this.metroHfIndex)) {
+          if (z >= 4 && (this.cityHfIndex || this.metroHfIndex)) {
             const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             let inRealHf = false;
             if (this.metroHfIndex && this.metroHfIndex.cities) {
