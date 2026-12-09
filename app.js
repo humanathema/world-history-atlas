@@ -3761,85 +3761,85 @@ class AtlasApp {
                 const epFactor = Math.max(0, Math.min(1, (epWarped - (ar.eraCut - 16)) / 38.0));
                 const dens = Math.min(1.0, ((built - 36) / 155.0) * epFactor);
 
-                // TRUE MULTI-SCALE HIERARCHICAL CONTINUOUS URBAN STREET NETWORK (zero staircase broomsticks!):
-                // Tier 1: Continuous major district boulevards / arterial avenues (domain-warped smoothly by fbm1/fbm2)
-                const ax = gx * 28.0 + (fbm1 - 0.5) * 1.5;
-                const ay = gy * 28.0 + (fbm2 - 0.5) * 1.5;
+                // TRUE MULTI-SCALE IRREGULAR URBAN FABRIC (NO uniform repeating square tile grid!):
+                // Tier 1: Domain-warped organic major avenues & ring boulevards
+                const ax = gx * 26.0 + (fbm1 - 0.5) * 2.1 + (fbm2 - 0.5) * 0.7;
+                const ay = gy * 26.0 + (fbm2 - 0.5) * 2.1 - (fbm1 - 0.5) * 0.7;
                 const alx = ax - Math.floor(ax), aly = ay - Math.floor(ay);
-                const isBoulevard = alx < 0.085 || aly < 0.085;
+                const isBoulevard = alx < 0.075 || aly < 0.075;
 
-                // Tier 2: Continuous neighborhood street grid & courtyard building blocks
-                const bFreq = zNow >= 2500 ? 420.0 : (zNow >= 800 ? 260.0 : (zNow >= 260 ? 175.0 : 115.0));
-                const bx = gx * bFreq + (fbm2 - 0.5) * 1.2 + (fbm3 - 0.5) * 0.45;
-                const by = gy * bFreq + (fbm3 - 0.5) * 1.2 - (fbm2 - 0.5) * 0.45;
-                const bcx = Math.floor(bx), bcy = Math.floor(by);
-                const blx = bx - bcx, bly = by - bcy;
+                // Tier 2: Variable-aspect irregular urban blocks, courtyards & open piazzas
+                // Stagger rows & vary block aspect ratio by district hash so it NEVER looks like graph paper!
+                const bFreq = zNow >= 2500 ? 340.0 : (zNow >= 800 ? 220.0 : (zNow >= 260 ? 155.0 : 105.0));
+                const dHash = hash2(Math.floor(ax), Math.floor(ay), 757);
+                const rotAng = (dHash - 0.5) * 0.75; // Each urban district has its own organic street orientation!
+                const ca = Math.cos(rotAng), sa = Math.sin(rotAng);
+                const rxG = (gx * ca - gy * sa) * bFreq + (fbm2 - 0.5) * 1.4;
+                const ryG = (gx * sa + gy * ca) * (bFreq * (0.72 + (dHash * 0.55))) + (fbm3 - 0.5) * 1.4;
+                const rowIdx = Math.floor(ryG);
+                const stagX = rxG + (hash2(rowIdx, Math.floor(ax), 821) - 0.5) * 0.85;
+                const bcx = Math.floor(stagX), bcy = rowIdx;
+                const blx = stagX - bcx, bly = ryG - bcy;
                 const lotH = hash2(bcx, bcy, 919);
-                const isStreet = blx < 0.17 || bly < 0.17;
-                const isCourtyard = zNow >= 1400 && blx > 0.36 && blx < 0.66 && bly > 0.36 && bly < 0.66 && lotH > 0.32;
+                const isPiazza = (fbm4 > 0.73 && fbm3 > 0.56);
+                const isStreet = blx < 0.14 || bly < 0.16;
+                // Courtyard / atrium carved inside larger irregular palazzi
+                const isCourtyard = !isPiazza && zNow >= 1100 && lotH > 0.34 && blx > 0.34 && blx < 0.68 && bly > 0.34 && bly < 0.68;
 
                 // GRADUAL PIECEMEAL MATERIAL-CULTURE ISLANDISATION (zero sudden global red->grey flip!):
-                // Historic core (high epoch) preserves terracotta/stone; industrial brick/slate & modernist concrete
-                // nucleate as organic spatial islands (via fbm2/fbm3 + lotH) and spread gradually across 1780 -> 2020!
-                const corePreserv = Math.max(0, Math.min(1, (epWarped - 175) / 70.0)); // 1.0 in Centro Storico, 0.0 in outer suburbs
+                const corePreserv = Math.max(0, Math.min(1, (epWarped - 175) / 70.0));
                 const islandSeed = fbm2 * 0.52 + fbm3 * 0.33 + lotH * 0.15;
-                // Modernist concrete/steel island wave: nucleates ~1905 in outer/redev pockets, spreads piecemeal through 2020
                 const concWave = curYear <= 1900 ? 0.0 : Math.min(1.0, (curYear - 1900) / 130.0);
                 const isConcrete = concWave > 0.02 && islandSeed < (concWave * (1.05 - corePreserv * 0.72));
-                // Industrial brick & slate wave: nucleates ~1790, spreads across 19th c. rings
                 const indWave = curYear <= 1780 ? 0.0 : Math.min(1.0, (curYear - 1780) / 140.0);
                 const isIndustrial = !isConcrete && indWave > 0.02 && islandSeed < (indWave * (1.02 - corePreserv * 0.45));
-                // Renaissance / Early Modern stone & ochre wave: spreads gradually 1480 -> 1780
                 const renWave = curYear <= 1460 ? 0.0 : Math.min(1.0, (curYear - 1460) / 260.0);
                 const isEarlyMod = !isConcrete && !isIndustrial && renWave > 0.02 && islandSeed < renWave;
 
-                if (isBoulevard) {
-                  // Paved stone/macadam/asphalt boulevard matching local district's material era
-                  const br = isConcrete ? 156 : (isIndustrial ? 174 : 212);
-                  const bg = isConcrete ? 160 : (isIndustrial ? 176 : 198);
-                  const bb = isConcrete ? 166 : (isIndustrial ? 178 : 164);
-                  const bMix = Math.min(0.88, epFactor * 0.92);
-                  r = r * (1 - bMix) + br * bMix;
-                  g = g * (1 - bMix) + bg * bMix;
-                  b = b * (1 - bMix) + bb * bMix;
+                if (isBoulevard || isPiazza) {
+                  // Sunlit travertine piazza or district boulevard matching local material era
+                  const br = isPiazza ? 202 : (isConcrete ? 152 : (isIndustrial ? 168 : 198));
+                  const bg = isPiazza ? 190 : (isConcrete ? 156 : (isIndustrial ? 170 : 186));
+                  const bb = isPiazza ? 162 : (isConcrete ? 162 : (isIndustrial ? 172 : 156));
+                  const bMix = Math.min(0.86, epFactor * 0.88);
+                  r = r * (1 - bMix) + (br + (fbm5 - 0.5) * 12) * bMix;
+                  g = g * (1 - bMix) + (bg + (fbm5 - 0.5) * 12) * bMix;
+                  b = b * (1 - bMix) + (bb + (fbm5 - 0.5) * 10) * bMix;
                 } else if (lotH < dens * 0.94 + 0.08) {
                   let ur, ug, ub;
                   if (isStreet) {
-                    ur = isConcrete ? 128 : (isIndustrial ? 140 : 154);
-                    ug = isConcrete ? 132 : (isIndustrial ? 140 : 144);
-                    ub = isConcrete ? 138 : (isIndustrial ? 138 : 120);
+                    ur = isConcrete ? 124 : (isIndustrial ? 136 : 148);
+                    ug = isConcrete ? 128 : (isIndustrial ? 136 : 138);
+                    ub = isConcrete ? 134 : (isIndustrial ? 134 : 116);
                   } else if (isCourtyard) {
-                    ur = (lotH > 0.62) ? 98 : 176;
-                    ug = (lotH > 0.62) ? 120 : 166;
-                    ub = (lotH > 0.62) ? 70  : 142;
+                    ur = (lotH > 0.64) ? 94 : 168;
+                    ug = (lotH > 0.64) ? 116 : 158;
+                    ub = (lotH > 0.64) ? 66  : 134;
                   } else {
-                    const sunSide = (blx + bly) < 1.05 ? 14 : -14;
+                    // Varied roof height & NW gable pitch per building
+                    const hVar = (lotH - 0.5) * 26;
+                    const sunSide = ((blx + bly) < 1.02 ? 15 : -15) + hVar;
                     if (isConcrete) {
-                      // 20th/21st c. concrete, glass & flat-roof modernist islands
                       const modT = (bcx * 7 + bcy * 13) & 3;
                       ur = (modT === 0 ? 144 : (modT === 1 ? 126 : 158)) + sunSide;
                       ug = (modT === 0 ? 148 : (modT === 1 ? 136 : 156)) + sunSide;
                       ub = (modT === 0 ? 154 : (modT === 1 ? 148 : 154)) + sunSide;
                     } else if (isIndustrial) {
-                      // 19th c. red-brick terrace & Welsh-slate roof quarters
                       const indT = (bcx * 5 + bcy * 11) & 2;
                       ur = (indT === 0 ? 158 : (ar.isMedC ? 172 : 118)) + sunSide;
                       ug = (indT === 0 ? 96  : (ar.isMedC ? 104 : 116)) + sunSide * 0.7;
                       ub = (indT === 0 ? 78  : (ar.isMedC ? 76  : 122)) + sunSide * 0.6;
                     } else if (isEarlyMod) {
-                      // Early Modern / Renaissance terracotta, warm ochre & mansard slate
-                      ur = (ar.isMedC ? 188 : 138) + sunSide;
-                      ug = (ar.isMedC ? 108 : 108) + sunSide * 0.7;
+                      ur = (ar.isMedC ? 186 : 138) + sunSide;
+                      ug = (ar.isMedC ? 106 : 108) + sunSide * 0.7;
                       ub = (ar.isMedC ? 72  : 96 ) + sunSide * 0.6;
                     } else if (curYear < 500) {
-                      // Classical Antiquity: Roman terracotta insulae + travertine forums
-                      if (lotH < 0.14) { ur = 212 + sunSide; ug = 200 + sunSide; ub = 172 + sunSide; }
-                      else { ur = 196 + sunSide; ug = 104 + sunSide * 0.7; ub = 68 + sunSide * 0.5; }
+                      if (lotH < 0.14) { ur = 208 + sunSide; ug = 196 + sunSide; ub = 168 + sunSide; }
+                      else { ur = 192 + sunSide; ug = 102 + sunSide * 0.7; ub = 66 + sunSide * 0.5; }
                     } else {
-                      // Medieval: weathered clay tile, stone & timber-frame roofs
-                      ur = (ar.isMedC ? 176 : 142) + sunSide;
-                      ug = (ar.isMedC ? 98  : 102) + sunSide * 0.7;
-                      ub = (ar.isMedC ? 66  : 80 ) + sunSide * 0.5;
+                      ur = (ar.isMedC ? 174 : 140) + sunSide;
+                      ug = (ar.isMedC ? 96  : 100) + sunSide * 0.7;
+                      ub = (ar.isMedC ? 64  : 78 ) + sunSide * 0.5;
                     }
                   }
                   const uBlend = Math.min(0.92, dens * 1.15);
@@ -4902,7 +4902,12 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. True-Coordinate Era-Evolving Great Historical Monuments in Top-Down Pixel Art (zoom >= 320x!)
+    // 6f. Real Ground-Truth OSM Historic Core Street Network (Rome, London, Paris, Constantinople... zoom >= 700x, ZERO city plate!)
+    if (this.zoom >= 700 && this.osmOldTowns && this.mode !== "plague") {
+      this.drawRealHistoricStreets(ctx, W, H);
+    }
+
+    // 6g. True-Coordinate Era-Evolving Great Historical Monuments in Top-Down Pixel Art (zoom >= 320x!)
     if (this.zoom >= 320 && this.mode !== "plague") {
       this.drawGreatMonuments(ctx, W, H);
     }
@@ -5245,6 +5250,48 @@ class AtlasApp {
 
   // True-coordinate top-down NW-lit pixel-art architectural monuments (Colosseum, Circus Maximus, Pantheon,
   // Roman Forum, Baths of Caracalla, St. Peter's, Castel Sant'Angelo, Hagia Sophia, Parthenon, Great Pyramids...)
+  // Real ground-truth OSM historic street layout anchored directly onto the fractal pixel-art fabric (ZERO city plate!)
+  drawRealHistoricStreets(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const g = this.world.grid;
+    const degPerCol = Math.abs((g.lon1 - g.lon0) / (g.cols - 1));
+    const degPerRow = Math.abs((g.lat1 - g.lat0) / (g.rows - 1));
+    const cityRad = { rome: 0.0042, roma: 0.0042, paris: 0.0040, lutetia: 0.0040, constantinople: 0.0060, istanbul: 0.0060 };
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const nd of this.world.nodes) {
+      if (nd.fy != null && yr < nd.fy) continue;
+      if (nd.ty != null && yr > nd.ty) continue;
+      const key = nd.name.toLowerCase();
+      const osm = this.osmOldTowns[key];
+      if (!osm || !osm.streets || !osm.streets.length) continue;
+      const [sxC, syC] = this.gridToScreen(nd.gx, nd.gy);
+      if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
+      const rad = cityRad[key] || 0.0055;
+      const dGx = (rad * 1.4) / degPerCol;
+      const dGy = rad / degPerRow;
+      const [sxEdge, syEdge] = this.gridToScreen(nd.gx + dGx, nd.gy + dGy);
+      const pxRad = Math.hypot(sxEdge - sxC, syEdge - syC);
+      if (pxRad < 40) continue;
+      const toScr = (nx, ny) => this.gridToScreen(nd.gx + nx * dGx, nd.gy - ny * dGy);
+      const lwScale = Math.min(1.6, Math.max(0.45, pxRad / 260));
+      for (const st of osm.streets) {
+        const pts = st.p;
+        if (!pts || pts.length < 2) continue;
+        ctx.strokeStyle = yr >= 1880
+          ? (st.t >= 3 ? "rgba(186, 192, 198, 0.78)" : "rgba(154, 160, 168, 0.56)")
+          : (st.t >= 3 ? "rgba(218, 206, 174, 0.78)" : "rgba(186, 174, 146, 0.54)");
+        ctx.lineWidth = (st.t >= 3 ? 3.2 : (st.t === 2 ? 1.9 : 1.1)) * lwScale;
+        const [x0, y0] = toScr(pts[0][0], pts[0][1]);
+        ctx.beginPath(); ctx.moveTo(x0, y0);
+        for (let i = 1; i < pts.length; i++) { const [xi, yi] = toScr(pts[i][0], pts[i][1]); ctx.lineTo(xi, yi); }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   drawGreatMonuments(ctx, W, H) {
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
     const g = this.world.grid;
@@ -5318,19 +5365,17 @@ class AtlasApp {
       } else if (m.kind === "circus") {
         const ruined = yr >= 560;
         const w = rPx * 1.85, h = rPx * 0.46;
-        ctx.fillStyle = "rgba(16, 14, 10, 0.30)";
-        ctx.fillRect(-w * 0.48 + 3, -h * 0.5 + 3, w * 0.96, h);
-        // Stone seating stadium or green meadow depression
-        ctx.fillStyle = ruined ? "#7d8c56" : "#d8ccb0";
+        // Sunken earthen valley with muted terraced stone walls (blends naturally into terrain, zero cartoon green pill!)
+        ctx.fillStyle = ruined ? "rgba(92, 106, 68, 0.72)" : "#c4b698";
         ctx.beginPath(); ctx.roundRect(-w * 0.5, -h * 0.5, w, h, h * 0.48); ctx.fill();
-        // Racetrack oval
-        ctx.fillStyle = ruined ? "#8d9c64" : "#e5cf99";
+        ctx.strokeStyle = "rgba(64, 58, 44, 0.55)"; ctx.lineWidth = Math.max(1.0, rPx * 0.04);
+        ctx.stroke();
+        ctx.fillStyle = ruined ? "rgba(118, 126, 84, 0.72)" : "#d8c494";
         ctx.beginPath(); ctx.roundRect(-w * 0.42, -h * 0.34, w * 0.84, h * 0.68, h * 0.34); ctx.fill();
-        // Central spina barrier + obelisk
         if (!ruined) {
-          ctx.fillStyle = "#b8a888";
-          ctx.fillRect(-w * 0.28, -h * 0.07, w * 0.56, h * 0.14);
-          ctx.fillStyle = "#f5efe0";
+          ctx.fillStyle = "#a89878";
+          ctx.fillRect(-w * 0.28, -h * 0.06, w * 0.56, h * 0.12);
+          ctx.fillStyle = "#ece4ce";
           ctx.fillRect(-2, -2, 4, 4);
         }
       } else if (m.kind === "pantheon") {
