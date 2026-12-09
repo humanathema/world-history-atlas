@@ -844,8 +844,8 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 2. ERA-SPECIFIC PIXEL-ART CASTLES, GARRISONS & FRONTIER OUTPOSTS (zoom >= 14x)
-    if (z < 14 || curYr < -500 || curYr > 1915) return;
+    // 2. Keep real Great Frontier Walls above; skip generic zoomed-out fort marker blocks next to cities!
+    return;
     const polPix = this.curPolGrid;
     const u = step;
     const stampFort = (sx, sy, kind, rgb) => {
@@ -4311,40 +4311,61 @@ class AtlasApp {
           if (!isForested && zNow >= 12 && roughBi < 72 && elevBi < 155 && hClear > 0.20) {
             const eraUrbBoost = curYear <= 1750 ? 0.0 : Math.min(0.32, ((curYear - 1750) / 250.0) * 0.32);
             const urbDensity = Math.min(1.0, Math.max(0.0, (hClear - 0.18) * 1.15) + eraUrbBoost * Math.max(0, hClear - 0.30));
-            // Real-world geography: urbanisation clusters around real cities, river valleys, coasts & branching ridged corridors (NEVER uniform!)
+            // Real-world geography: discrete town clusters around cities, valleys & coasts (~10-15% of modern lowlands, leaving 85% lush green countryside like Google Earth!)
             const nidHere = nmap ? nmap[iy * cols + ix] : -1;
-            const cityGrav = nidHere >= 0 ? (urbBoost[nidHere] || 0) * 1.15 : 0;
-            const coastGrav = (landBi > 0.48 && landBi < 0.88) ? 0.12 : 0;
-            const valleyGrav = (elevBi < 48 && roughBi < 22) ? 0.10 : 0;
-            const corridor = (1.0 - Math.abs(fbm1 * 2.0 - 1.0)) * 0.55 + (1.0 - Math.abs(fbm2 * 2.0 - 1.0)) * 0.45;
-            const cluster = fbm3 * 0.60 + (useF4 ? fbm4 * 0.40 : 0.20);
-            const nucField = corridor * 0.52 + cluster * 0.48 + cityGrav + coastGrav + valleyGrav;
-            const nucCut = 1.04 - urbDensity * 0.36;
+            const cityGrav = nidHere >= 0 ? (urbBoost[nidHere] || 0) * 0.85 : 0;
+            const coastGrav = (landBi > 0.48 && landBi < 0.85) ? 0.08 : 0;
+            const valleyGrav = (elevBi < 42 && roughBi < 20) ? 0.06 : 0;
+            const corridor = (1.0 - Math.abs(fbm1 * 2.0 - 1.0)) * 0.50 + (1.0 - Math.abs(fbm2 * 2.0 - 1.0)) * 0.50;
+            const cluster = fbm2 * 0.55 + fbm3 * 0.45;
+            const nucField = corridor * 0.42 + cluster * 0.58 + cityGrav + coastGrav + valleyGrav;
+            const nucCut = 1.18 - urbDensity * 0.22;
             if (nucField > nucCut) {
-              const sDepth = Math.min(1.0, (nucField - nucCut) / 0.12);
+              const sDepth = Math.min(1.0, (nucField - nucCut) / 0.10);
               const latU = gGrid.lat0 + gy * degPerRowG, lonU = gGrid.lon0 + gx * degPerColG;
               const isEA = lonU >= 98 && latU < 42, isMd = latU < 44.5 && lonU >= -10 && lonU <= 42;
-              const bx = gx * 380, by = gy * 380;
-              const blx = bx - Math.floor(bx), bly = by - Math.floor(by);
-              const ch = hash2(Math.floor(bx), Math.floor(by), 641);
-              let ur, ug, ub;
-              if (zNow >= 120 && (blx < 0.18 || bly < 0.18)) {
-                ur = curYear >= 1910 ? 192 : 208; ug = curYear >= 1910 ? 188 : 194; ub = curYear >= 1910 ? 178 : 164;
-              } else if (curYear >= 1945 && ch > 0.58) {
-                ur = 152; ug = 156; ub = 162;
-              } else if (isEA) {
-                ur = ch > 0.5 ? 104 : 92; ug = ch > 0.5 ? 110 : 98; ub = ch > 0.5 ? 120 : 112;
-              } else if (isMd) {
-                ur = ch > 0.5 ? 192 : 176; ug = ch > 0.5 ? 96 : 84; ub = ch > 0.5 ? 62 : 54;
-              } else if (lonU >= 66 && lonU < 98 && latU < 35) {
-                ur = ch > 0.5 ? 192 : 178; ug = ch > 0.5 ? 152 : 120; ub = ch > 0.5 ? 108 : 88;
-              } else if (lonU >= -12 && lonU <= 66 && latU >= 12 && latU <= 37) {
-                ur = ch > 0.5 ? 202 : 186; ug = ch > 0.5 ? 172 : 154; ub = ch > 0.5 ? 124 : 108;
+              let ur, ug, ub, sLit = 0;
+              if (zNow >= 150) {
+                // Organic contour-warped, non-rectilinear town clusters with gardens & winding lanes (ZERO regular bathroom-tile grid!)
+                const bx = gx * 95 + (fbm3 - 0.5) * 4.8 + (fbm4 - 0.5) * 1.6;
+                const by = gy * 95 + (fbm4 - 0.5) * 4.8 - (fbm3 - 0.5) * 1.6;
+                const bix = Math.floor(bx), biy = Math.floor(by);
+                const blx = bx - bix, bly = by - biy;
+                const ch = hash2(bix, biy, 641);
+                // ~40% of cells stay open green gardens/trees/parks so towns feel organic & varied, never wall-to-wall grid!
+                if (ch < 0.38) {
+                  ur = 76; ug = 104; ub = 54; sLit = (fbm5 - 0.5) * 16;
+                } else if (blx < 0.14 || bly < 0.14) {
+                  // Winding country lane / town street
+                  ur = curYear >= 1910 ? 186 : 204; ug = curYear >= 1910 ? 182 : 192; ub = curYear >= 1910 ? 172 : 162;
+                  sLit = -6;
+                } else if (blx < 0.24 || blx > 0.86 || bly < 0.24 || bly > 0.86) {
+                  // Yard / garden border around each varied building
+                  ur = 96; ug = 116; ub = 68; sLit = (blx > 0.86 || bly > 0.86) ? -18 : 4;
+                } else {
+                  if (curYear >= 1945 && ch > 0.72) {
+                    ur = 148; ug = 152; ub = 156;
+                  } else if (isEA) {
+                    ur = ch > 0.58 ? 104 : 92; ug = ch > 0.58 ? 110 : 98; ub = ch > 0.58 ? 120 : 112;
+                  } else if (isMd) {
+                    ur = ch > 0.58 ? 190 : 174; ug = ch > 0.58 ? 96 : 84; ub = ch > 0.58 ? 62 : 54;
+                  } else if (lonU >= 66 && lonU < 98 && latU < 35) {
+                    ur = ch > 0.58 ? 190 : 176; ug = ch > 0.58 ? 150 : 120; ub = ch > 0.58 ? 106 : 88;
+                  } else if (lonU >= -12 && lonU <= 66 && latU >= 12 && latU <= 37) {
+                    ur = ch > 0.58 ? 198 : 182; ug = ch > 0.58 ? 168 : 150; ub = ch > 0.58 ? 122 : 106;
+                  } else {
+                    ur = ch > 0.58 ? 136 : 120; ug = ch > 0.58 ? 114 : 114; ub = ch > 0.58 ? 102 : 112;
+                  }
+                  sLit = (blx < 0.55 && bly < 0.55) ? 16 : -14;
+                }
               } else {
-                ur = ch > 0.5 ? 148 : 124; ug = ch > 0.5 ? 102 : 112; ub = ch > 0.5 ? 86 : 110;
+                // Calm, non-static satellite town smudge at regional zoom (< 150x, zero 1px TV static!)
+                if (isMd) { ur = 166; ug = 104; ub = 76; }
+                else if (isEA) { ur = 112; ug = 118; ub = 124; }
+                else { ur = 132; ug = 128; ub = 120; }
+                sLit = (fbm4 - 0.5) * 14;
               }
-              const sLit = zNow >= 120 ? ((blx < 0.5 && bly < 0.5) ? 18 : -16) : ((fbm5 - 0.5) * 18);
-              const sMix = Math.min(0.88, sDepth * (0.48 + urbDensity * 0.42));
+              const sMix = Math.min(0.82, sDepth * (0.45 + urbDensity * 0.35));
               r = r * (1 - sMix) + (ur + sLit) * sMix;
               g = g * (1 - sMix) + (ug + sLit * 0.9) * sMix;
               b = b * (1 - sMix) + (ub + sLit * 0.8) * sMix;
@@ -4436,29 +4457,30 @@ class AtlasApp {
                 // Crisp straight-walled district-rotated blocks, pitched NW-sunlit / SE-shaded roofs, courtyards & cast shadows (ZERO jagged fBm worms, ZERO extra cost!)
                 const isOuterMod = curYear >= 1915 && ep < 135;
                 if (zNow >= 320) {
+                  // Match the exact bold painterly block scale of inner city_hf (~180 vs 460 -> ZERO noisy miniature waffle grid!)
                   const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
-                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 460.0;
-                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 460.0;
+                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 185.0;
+                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 185.0;
                   const bix = Math.floor(rx), biy = Math.floor(ry);
                   const blx = rx - bix, bly = ry - biy;
                   const cellH = hash2(bix, biy, 577);
-                  if (blx < 0.14 || bly < 0.14) {
-                    // Warm travertine/earth street with crisp SE cast shadow along NW side
-                    const sh = (blx < 0.08 || bly < 0.08) ? 0.68 : 1.0;
-                    cr = (curYear >= 1910 ? 196 : 214) * sh;
-                    cg = (curYear >= 1910 ? 190 : 200) * sh;
-                    cb = (curYear >= 1910 ? 176 : 168) * sh;
+                  // Merge adjacent blocks organically (2x1 / 1x2 palazzi) so outer quarters feel organic like inner Rome!
+                  const mergeX = hash2(bix >> 1, biy, 619) > 0.58 && (bix & 1) === 1;
+                  const mergeY = hash2(bix, biy >> 1, 631) > 0.58 && (biy & 1) === 1;
+                  if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
+                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.70 : 1.0;
+                    cr = (curYear >= 1910 ? 196 : 216) * sh;
+                    cg = (curYear >= 1910 ? 190 : 202) * sh;
+                    cb = (curYear >= 1910 ? 176 : 170) * sh;
                   } else {
-                    const dNW = Math.min(blx - 0.14, bly - 0.14);
+                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
                     const dSE = Math.min(1.0 - blx, 1.0 - bly);
                     const dEdge = Math.min(dNW, dSE);
-                    if (dEdge > 0.21 && cellH > 0.30) {
-                      // Interior palazzo courtyard (cypress garden or travertine atrium) with NW interior cast shadow
-                      const inSh = dNW < 0.29 ? 0.68 : 1.0;
+                    if (dEdge > 0.22 && cellH > 0.32) {
+                      const inSh = dNW < 0.30 ? 0.70 : 1.0;
                       if (cellH > 0.64) { cr = 82 * inSh; cg = 116 * inSh; cb = 58 * inSh; }
-                      else { cr = 204 * inSh; cg = 190 * inSh; cb = 156 * inSh; }
+                      else { cr = 206 * inSh; cg = 192 * inSh; cb = 158 * inSh; }
                     } else {
-                      // Regional pitched roof wing with NW sunlit slope, SE shaded slope, and crisp ridge highlight
                       const subRoof = cellH > 0.50 ? 1 : 0;
                       if (isOuterMod && cellH > 0.45) {
                         cr = subRoof ? 146 : 162; cg = subRoof ? 150 : 156; cb = subRoof ? 156 : 150;
@@ -4473,8 +4495,8 @@ class AtlasApp {
                       } else {
                         cr = subRoof ? 178 : 198; cg = subRoof ? 84 : 98; cb = subRoof ? 54 : 64;
                       }
-                      const slopeLit = dNW <= dSE ? 22 : -20;
-                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 12 : 0;
+                      const slopeLit = dNW <= dSE ? 20 : -18;
+                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 10 : 0;
                       cr += slopeLit + ridge; cg += (slopeLit + ridge) * 0.90; cb += (slopeLit + ridge) * 0.78;
                     }
                   }
@@ -4498,7 +4520,7 @@ class AtlasApp {
 
               const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
               const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
-              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 16 + (useF7 ? (fbm7 - 0.5) * 12 : 0)) : ((hash2(hx, hy, 29) - 0.5) * 12);
+              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 6) : ((hash2(hx, hy, 29) - 0.5) * 10);
               const lit = Math.max(-24, Math.min(24, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
               cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
               if (hNW > hVal + 0.9 && zNow < 1000) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
@@ -4684,18 +4706,20 @@ class AtlasApp {
                 const isOuterMod = curYear >= 1915 && ep < 145;
                 if (zNow >= 320) {
                   const qi = ((hx >> 1) * 7 + (hy >> 1) * 13) & 3;
-                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 460.0;
-                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 460.0;
+                  const rx = (gx * QCOS[qi] - gy * QSIN[qi]) * 185.0;
+                  const ry = (gx * QSIN[qi] + gy * QCOS[qi]) * 185.0;
                   const bix = Math.floor(rx), biy = Math.floor(ry);
                   const blx = rx - bix, bly = ry - biy;
                   const cellH = hash2(bix, biy, 577);
-                  if (blx < 0.14 || bly < 0.14) {
-                    const sh = (blx < 0.08 || bly < 0.08) ? 0.68 : 1.0;
-                    cr = (curYear >= 1910 ? 196 : 214) * sh;
-                    cg = (curYear >= 1910 ? 190 : 200) * sh;
-                    cb = (curYear >= 1910 ? 176 : 168) * sh;
+                  const mergeX = hash2(bix >> 1, biy, 619) > 0.58 && (bix & 1) === 1;
+                  const mergeY = hash2(bix, biy >> 1, 631) > 0.58 && (biy & 1) === 1;
+                  if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
+                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.70 : 1.0;
+                    cr = (curYear >= 1910 ? 196 : 216) * sh;
+                    cg = (curYear >= 1910 ? 190 : 202) * sh;
+                    cb = (curYear >= 1910 ? 176 : 170) * sh;
                   } else {
-                    const dNW = Math.min(blx - 0.14, bly - 0.14);
+                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
                     const dSE = Math.min(1.0 - blx, 1.0 - bly);
                     const dEdge = Math.min(dNW, dSE);
                     if (dEdge > 0.21 && cellH > 0.30) {
@@ -4746,7 +4770,7 @@ class AtlasApp {
 
               const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
               const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
-              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 16) : ((hash2(hx, hy, 29) - 0.5) * 12);
+              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 6) : ((hash2(hx, hy, 29) - 0.5) * 10);
               const lit = Math.max(-24, Math.min(24, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
               cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
               if (hNW > hVal + 0.9 && zNow < 1000) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
@@ -5740,25 +5764,7 @@ class AtlasApp {
         const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
 
         if (this.zoom >= 7.5) {
-          // At 14x+, the universal fractal terrain shader renders every city's organic regional conurbation directly!
-          if (this.zoom < 14 || urbK < 8) {
-            const pSz = Math.max(2, Math.min(3, Math.round(1.5 + Math.log1p(this.zoom) * 0.35)));
-            const nPx = Math.max(3, Math.min(12, Math.round(2.5 + Math.log1p(urbK) * 1.6)));
-            const spread = Math.max(3, Math.min(12, 2.2 + Math.log1p(urbK) * 1.4));
-            const isMed = nd.lat < 45.5;
-            const cA = yrShow < 1850 ? (isMed ? "#c46842" : "#996c52") : "#8b786c";
-            const cB = yrShow < 1850 ? (isMed ? "#a85232" : "#735a48") : "#758290";
-            for (let k = 0; k < nPx; k++) {
-              const ang = hash2(nd.id, k, 811) * Math.PI * 2;
-              const rad = Math.sqrt(hash2(nd.id, k, 823)) * spread;
-              const rx = Math.round(sx + Math.cos(ang) * rad - pSz * 0.5);
-              const ry = Math.round(sy + Math.sin(ang) * rad - pSz * 0.5);
-              ctx.fillStyle = "rgba(12, 10, 8, 0.36)";
-              ctx.fillRect(rx + 1, ry + 1, pSz, pSz);
-              ctx.fillStyle = (k & 1) ? cA : cB;
-              ctx.fillRect(rx, ry, pSz, pSz);
-            }
-          }
+          // Real-OSM heightfields & HYDE terrain render cities directly (removed clunky zoomed-out square marker blocks!)
           if (isZeroNet && pRgb) {
             const ringR = Math.max(4.5, Math.min(11, 3.2 + Math.log1p(urbK) * 0.9));
             ctx.strokeStyle = `rgba(${pRgb[0]},${pRgb[1]},${pRgb[2]},0.85)`;
