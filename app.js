@@ -3679,8 +3679,7 @@ class AtlasApp {
             }
           }
 
-          // Organic Domain-Warped Pixel-Art Agricultural Field Patchwork (active zoom >= 14, ZERO square wallpaper!)
-          // Follows valleys & slopes via fbm1/fbm2 domain warp; expands & contracts across centuries with HYDE hClear!
+          // Organic Domain-Warped Pixel-Art Agricultural Field Patchwork (active zoom >= 14, ZERO square wallpaper, ZERO aliasing speckling!)
           if (!isForested && fieldFade > 0.02 && roughBi < 96 && elevBi < 178 && hClear > 0.06) {
             const wx = gx * fieldFreq + (fbm1 - 0.5) * 2.6 + (fbm2 - 0.5) * 0.9;
             const wy = gy * fieldFreq + (fbm2 - 0.5) * 2.6 - (fbm1 - 0.5) * 0.9;
@@ -3690,7 +3689,10 @@ class AtlasApp {
             const agProb = Math.min(0.86, hClear * 1.15 + 0.06);
             if (plotH < agProb) {
               const plotType = (plotH * 997) | 0;
-              const isHedgerow = lx < 0.065 || ly < 0.065;
+              // Screen-space anti-aliasing: ONLY draw dark hedgerows once a field plot is >= 8 px wide (eliminates 60x black speckling!)
+              const plotPx = zNow / fieldFreq;
+              const hedgeFade = plotPx <= 7.0 ? 0.0 : Math.min(1.0, (plotPx - 7.0) / 8.0);
+              const isHedgerow = hedgeFade > 0.05 && (lx < 0.065 || ly < 0.065);
               const latHere = gGrid.lat0 + gy * degPerRowG;
               const lonHere = gGrid.lon0 + gx * degPerColG;
               const isEastAsia = lonHere >= 98 && latHere < 42;
@@ -3727,62 +3729,60 @@ class AtlasApp {
                 const furrow = (rowBand ? 6 : -6) + (useF6 ? (fbm6 - 0.5) * 8 : 0);
                 pr += furrow; pg += furrow * 0.95; pb += furrow * 0.8;
               }
-              const fBlend = fieldFade * (isHedgerow ? 0.62 : 0.48);
+              const fBlend = fieldFade * (isHedgerow ? (0.48 * hedgeFade) : 0.44);
               r = r * (1 - fBlend) + (pr + shade * 0.45) * fBlend;
               g = g * (1 - fBlend) + (pg + shade * 0.45) * fBlend;
               b = b * (1 - fBlend) + (pb + shade * 0.38) * fBlend;
             }
           }
 
-          // Universal Regional Material-Culture City Shader (ALL 948 world cities, zero .bin downloads!)
-          // Renders irregular district-rotated urban fabric, planned East Asian wards, Islamic medinas,
-          // green parks, piazzas/bazaars & gradual piecemeal material-culture islandisation!
+          // Universal Regional Material-Culture City Shader (ALL 948 world cities, radial-ring historic structure!)
+          // Organic radial consular avenues + curving ring roads + star-lobed suburban sprawl + dense irregular wedge blocks!
           if (activeCities.length) {
             for (let ci = 0; ci < activeCities.length; ci++) {
               const ac = activeCities[ci];
               if (gx < ac.gx0 || gx > ac.gx1 || gy < ac.gy0 || gy > ac.gy1) continue;
               const dx = gx - ac.cgx, dy = gy - ac.cgy;
-              const distR = Math.hypot(dx, dy) / ac.radG;
-              // Organic fBm-warped city perimeter (grows in star-like lobes along terrain valleys, never a hard circle!)
-              const edgeWarp = distR + (fbm2 - 0.5) * 0.38 + (fbm3 - 0.5) * 0.16;
-              if (edgeWarp >= 1.05) continue;
+              const rDist = Math.hypot(dx, dy);
+              const distR = rDist / ac.radG;
+
+              // Organic radial consular avenues (6-8 spokes per city, curved naturally by terrain fBm!)
+              const nSpokes = 6 + (ac.id % 3);
+              const ang = Math.atan2(dy, dx);
+              const angWarp = ang + (fbm1 - 0.5) * 0.34 + (fbm2 - 0.5) * 0.14;
+              const spNorm = ((angWarp / (Math.PI * 2)) * nSpokes + nSpokes * 4) % 1.0;
+              const dSpoke = Math.min(spNorm, 1.0 - spNorm) * ((Math.PI * 2 * Math.max(0.01, rDist)) / nSpokes);
+              // Star-shaped urban sprawl: built-up lobes stretch naturally outward along the radial highways!
+              const spokeBoost = Math.exp(-dSpoke / Math.max(0.015, ac.radG * 0.24)) * 0.30;
+              const edgeWarp = distR - spokeBoost + (fbm2 - 0.5) * 0.34 + (fbm3 - 0.5) * 0.14;
+              if (edgeWarp >= 1.08 && distR >= 1.28) continue;
+
+              // Curving avenues & concentric historic ring roads (extending cleanly out into the surrounding fields!)
+              const aveW = Math.max(0.0022, Math.min(0.012, 1.35 / Math.max(20, zNow)));
+              const rWarp = rDist + (fbm2 - 0.5) * ac.radG * 0.16;
+              const onSpoke = dSpoke < aveW && distR < 1.28 && rDist > ac.radG * 0.08;
+              const onRing = edgeWarp < 0.96 && (
+                Math.abs(rWarp - ac.radG * 0.34) < aveW * 0.85 ||
+                (Math.abs(rWarp - ac.radG * 0.68) < aveW * 0.72 && edgeWarp < 0.86)
+              );
+              const isAvenue = onSpoke || onRing;
+
+              if (edgeWarp >= 1.04 && !onSpoke) continue;
 
               // Internal green parks, gardens, river meadows & commons inside the conurbation
               const parkVal = fbm2 * 0.65 + fbm3 * 0.35;
-              if (parkVal > 0.77 && edgeWarp > 0.14) {
+              if (!isAvenue && parkVal > 0.76 && edgeWarp > 0.15) {
                 r = r * 0.55 + (64 + (fbm4 - 0.5) * 18) * 0.45;
                 g = g * 0.55 + (104 + (fbm4 - 0.5) * 22) * 0.45;
                 b = b * 0.55 + (52 + (fbm4 - 0.5) * 14) * 0.45;
                 break;
               }
 
-              const dens = Math.max(0, Math.min(1, (1.05 - edgeWarp) / 0.42));
-              // Tier 1: Domain-warped major avenues (orthogonal imperial wards in East Asia, organic radials elsewhere)
-              const warpAmt = ac.isPlannedGrid ? 0.35 : 2.0;
-              const ax = gx * 26.0 + (fbm1 - 0.5) * warpAmt;
-              const ay = gy * 26.0 + (fbm2 - 0.5) * warpAmt;
-              const alx = ax - Math.floor(ax), aly = ay - Math.floor(ay);
-              const isBoulevard = alx < 0.075 || aly < 0.075;
+              const dens = Math.max(0, Math.min(1, (1.04 - edgeWarp) / 0.36));
 
-              // Tier 2: Variable-aspect irregular blocks, courtyards & open piazzas/bazaars
-              const bFreq = zNow >= 2500 ? 340.0 : (zNow >= 800 ? 220.0 : (zNow >= 260 ? 155.0 : 105.0));
-              const dHash = hash2(Math.floor(ax), Math.floor(ay), 757 + (ac.id & 63));
-              const rotAng = ac.isPlannedGrid ? 0.0 : (dHash - 0.5) * 0.78;
-              const ca = Math.cos(rotAng), sa = Math.sin(rotAng);
-              const rxG = (gx * ca - gy * sa) * bFreq + (fbm2 - 0.5) * (ac.isPlannedGrid ? 0.3 : 1.3);
-              const ryG = (gx * sa + gy * ca) * (bFreq * (0.72 + dHash * 0.52)) + (fbm3 - 0.5) * (ac.isPlannedGrid ? 0.3 : 1.3);
-              const rowIdx = Math.floor(ryG);
-              const stagX = rxG + (ac.isPlannedGrid ? 0 : (hash2(rowIdx, Math.floor(ax), 821) - 0.5) * 0.85);
-              const bcx = Math.floor(stagX), bcy = rowIdx;
-              const blx = stagX - bcx, bly = ryG - bcy;
-              const lotH = hash2(bcx, bcy, 919);
-              const isPiazza = (fbm4 > 0.74 && fbm3 > 0.55);
-              const isStreet = blx < 0.14 || bly < 0.16;
-              const isCourtyard = !isPiazza && zNow >= 1100 && lotH > 0.34 && blx > 0.34 && blx < 0.68 && bly > 0.34 && bly < 0.68;
-
-              // GRADUAL PIECEMEAL MATERIAL-CULTURE ISLANDISATION (anchored to each city's own regional vernacular!)
-              const corePreserv = Math.max(0, Math.min(1, (0.45 - edgeWarp) / 0.35));
-              const islandSeed = fbm2 * 0.52 + fbm3 * 0.33 + lotH * 0.15;
+              // GRADUAL PIECEMEAL MATERIAL-CULTURE ISLANDISATION (anchored to each city's regional vernacular!)
+              const corePreserv = Math.max(0, Math.min(1, (0.42 - edgeWarp) / 0.34));
+              const islandSeed = fbm2 * 0.52 + fbm3 * 0.33 + fbm4 * 0.15;
               const concStart = (ac.style === "nweurope" || ac.style === "mediterranean") ? 1900 : 1925;
               const concWave = curYear <= concStart ? 0.0 : Math.min(1.0, (curYear - concStart) / 115.0);
               const isConcrete = concWave > 0.02 && islandSeed < (concWave * (1.05 - corePreserv * 0.72));
@@ -3790,28 +3790,61 @@ class AtlasApp {
               const indWave = curYear <= indStart ? 0.0 : Math.min(1.0, (curYear - indStart) / 130.0);
               const isIndustrial = !isConcrete && indWave > 0.02 && islandSeed < (indWave * (1.02 - corePreserv * 0.45));
 
-              if (isBoulevard || isPiazza) {
-                const br = isPiazza ? (ac.style === "islamic" ? 214 : 198) : (isConcrete ? 150 : 192);
-                const bg = isPiazza ? (ac.style === "islamic" ? 194 : 186) : (isConcrete ? 154 : 180);
-                const bb = isPiazza ? (ac.style === "islamic" ? 150 : 158) : (isConcrete ? 160 : 152);
-                const bMix = Math.min(0.86, dens * 0.92);
-                r = r * (1 - bMix) + (br + (fbm5 - 0.5) * 12) * bMix;
-                g = g * (1 - bMix) + (bg + (fbm5 - 0.5) * 12) * bMix;
-                b = b * (1 - bMix) + (bb + (fbm5 - 0.5) * 10) * bMix;
-              } else if (lotH < dens * 0.95 + 0.08) {
+              if (isAvenue) {
+                // Crisp warm sunlit stone/travertine/asphalt avenue connecting core -> suburbs -> countryside!
+                const roadFade = distR <= 0.95 ? 1.0 : Math.max(0.0, 1.0 - (distR - 0.95) / 0.33);
+                const br = isConcrete ? 168 : (ac.style === "islamic" ? 214 : 212);
+                const bg = isConcrete ? 170 : (ac.style === "islamic" ? 194 : 198);
+                const bb = isConcrete ? 174 : (ac.style === "islamic" ? 154 : 166);
+                const bMix = Math.min(0.86, roadFade * 0.88);
+                r = r * (1 - bMix) + br * bMix;
+                g = g * (1 - bMix) + bg * bMix;
+                b = b * (1 - bMix) + bb * bMix;
+                break;
+              }
+
+              // Dense irregular roof fabric inside the wedges between avenues (aligned to radial/ring wedges, NOT a wonky square grid!)
+              // East Asian planned capitals (Chang'an, Beijing, Kyoto) keep orthogonal ward streets; others follow radial-wedge grain!
+              const bFreq = zNow >= 2500 ? 380.0 : (zNow >= 800 ? 250.0 : (zNow >= 220 ? 165.0 : 110.0));
+              let uCoord, vCoord;
+              if (ac.isPlannedGrid) {
+                uCoord = gx * bFreq + (fbm3 - 0.5) * 0.35;
+                vCoord = gy * bFreq + (fbm4 - 0.5) * 0.35;
+              } else {
+                // Local tangent/radial coordinates aligned smoothly with the nearest consular avenue!
+                const secIdx = Math.floor(((angWarp / (Math.PI * 2)) * nSpokes + nSpokes * 4)) % nSpokes;
+                const secAng = ((secIdx + 0.5) / nSpokes) * Math.PI * 2;
+                const ca = Math.cos(secAng), sa = Math.sin(secAng);
+                uCoord = (dx * ca + dy * sa) * bFreq + (fbm3 - 0.5) * 1.1;
+                vCoord = (-dx * sa + dy * ca) * (bFreq * 0.82) + (fbm4 - 0.5) * 1.1;
+              }
+              const rowIdx = Math.floor(vCoord);
+              const stagU = uCoord + (ac.isPlannedGrid ? 0 : (hash2(rowIdx, ac.id, 821) - 0.5) * 0.9);
+              const bcx = Math.floor(stagU), bcy = rowIdx;
+              const blx = stagU - bcx, bly = vCoord - bcy;
+              const lotH = hash2(bcx, bcy, 919);
+
+              // Anti-aliased street lanes: only carve dark lanes once blocks are >= 5 px wide on screen!
+              const blkPx = zNow / bFreq;
+              const isStreet = blkPx >= 4.5 && (blx < 0.15 || bly < 0.16);
+              const isPiazza = blkPx >= 3.5 && (fbm4 > 0.74 && fbm3 > 0.56);
+              const isCourtyard = !isPiazza && blkPx >= 7.0 && lotH > 0.38 && blx > 0.36 && blx < 0.66 && bly > 0.36 && bly < 0.66;
+
+              if (lotH < dens * 0.96 + 0.08) {
                 let ur, ug, ub;
-                if (isStreet) {
-                  ur = isConcrete ? 124 : (ac.style === "islamic" ? 176 : 146);
-                  ug = isConcrete ? 128 : (ac.style === "islamic" ? 158 : 138);
-                  ub = isConcrete ? 134 : (ac.style === "islamic" ? 124 : 118);
+                if (isPiazza) {
+                  ur = 204; ug = 192; ub = 162;
+                } else if (isStreet) {
+                  ur = isConcrete ? 132 : (ac.style === "islamic" ? 178 : 158);
+                  ug = isConcrete ? 136 : (ac.style === "islamic" ? 160 : 148);
+                  ub = isConcrete ? 140 : (ac.style === "islamic" ? 128 : 124);
                 } else if (isCourtyard) {
-                  ur = (lotH > 0.62) ? 92 : 172;
-                  ug = (lotH > 0.62) ? 116 : 160;
-                  ub = (lotH > 0.62) ? 66  : 132;
+                  ur = (lotH > 0.68) ? 94 : 172;
+                  ug = (lotH > 0.68) ? 114 : 162;
+                  ub = (lotH > 0.68) ? 68  : 136;
                 } else {
-                  const sunSide = ((blx + bly) < 1.02 ? 15 : -15) + (lotH - 0.5) * 24;
+                  const sunSide = ((blx + bly) < 1.02 ? 14 : -14) + (lotH - 0.5) * 26;
                   if (isConcrete) {
-                    // 20th/21st c. concrete, glass & flat-roof modernist islands
                     const modT = (bcx * 7 + bcy * 13) & 3;
                     ur = (modT === 0 ? 144 : (modT === 1 ? 126 : 158)) + sunSide;
                     ug = (modT === 0 ? 148 : (modT === 1 ? 136 : 156)) + sunSide;
@@ -3822,33 +3855,26 @@ class AtlasApp {
                     ug = (indT === 0 ? 96  : (ac.style === "mediterranean" ? 104 : 116)) + sunSide * 0.7;
                     ub = (indT === 0 ? 78  : (ac.style === "mediterranean" ? 76  : 122)) + sunSide * 0.6;
                   } else if (ac.style === "eastasia") {
-                    // Dark charcoal/slate-blue curved ceramic tile roofs + vermilion imperial/temple halls!
                     if (lotH < 0.08) { ur = 178 + sunSide; ug = 74 + sunSide * 0.5; ub = 56 + sunSide * 0.4; }
                     else { ur = 86 + sunSide; ug = 94 + sunSide; ub = 106 + sunSide; }
                   } else if (ac.style === "islamic") {
-                    // Warm sun-baked mudbrick, sand-ochre flat courtyard roofs + turquoise-tiled mosque domes!
                     if (lotH < 0.05) { ur = 64 + sunSide; ug = 152 + sunSide; ub = 156 + sunSide; }
                     else { ur = 198 + sunSide; ug = 172 + sunSide * 0.8; ub = 132 + sunSide * 0.6; }
                   } else if (ac.style === "southasia") {
-                    // Red sandstone, warm ochre plaster & terracotta bazaar roofs
                     if (lotH < 0.14) { ur = 186 + sunSide; ug = 104 + sunSide * 0.7; ub = 78 + sunSide * 0.5; }
                     else { ur = 194 + sunSide; ug = 156 + sunSide * 0.8; ub = 112 + sunSide * 0.6; }
                   } else if (ac.style === "seasia") {
-                    // Warm teak, thatch & golden-sandstone temple compounds
                     ur = (lotH < 0.10 ? 196 : 146) + sunSide;
                     ug = (lotH < 0.10 ? 162 : 112) + sunSide * 0.8;
                     ub = (lotH < 0.10 ? 84  : 74 ) + sunSide * 0.5;
                   } else if (ac.style === "african") {
-                    // Warm adobe, terracotta earth & whitewashed limestone courtyards
                     ur = (lotH < 0.15 ? 206 : 182) + sunSide;
                     ug = (lotH < 0.15 ? 194 : 134) + sunSide * 0.8;
                     ub = (lotH < 0.15 ? 166 : 94 ) + sunSide * 0.6;
                   } else if (ac.style === "mediterranean") {
-                    // Roman/Med terracotta tile + travertine forums/palazzi
-                    if (lotH < 0.12) { ur = 208 + sunSide; ug = 196 + sunSide; ub = 168 + sunSide; }
-                    else { ur = 190 + sunSide; ug = 102 + sunSide * 0.7; ub = 66 + sunSide * 0.5; }
+                    if (lotH < 0.12) { ur = 206 + sunSide; ug = 194 + sunSide; ub = 166 + sunSide; }
+                    else { ur = 188 + sunSide; ug = 100 + sunSide * 0.7; ub = 66 + sunSide * 0.5; }
                   } else {
-                    // NW / Central Europe: weathered clay tile, timber-frame & slate
                     ur = 142 + sunSide; ug = 102 + sunSide * 0.7; ub = 80 + sunSide * 0.5;
                   }
                 }
