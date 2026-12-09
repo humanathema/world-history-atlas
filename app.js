@@ -2893,7 +2893,7 @@ class AtlasApp {
     const [px, py] = this.screenToProj(sx, sy);
     if (this.projection === "equirect") return [px, py];
     const ll = this.projToLatLon(px, py);
-    if (!ll) return [-1, -1];
+    if (!ll) return [-9999, -9999];
     const g = this.world.grid;
     return [
       ((ll[1] - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1),
@@ -3693,10 +3693,10 @@ class AtlasApp {
           this.render();
         }, 145);
       }
-      const isMoving = this.dragging || this.playing || ((nowTs - (this._lastSatMoveTs || 0)) < 135);
-      // Quantized coarse-to-fine pixel-art steps scaled for Retina/HiDPI canvases (always < 8ms while moving, crisp 2 CSS px at rest!)
+      const isMoving = this.dragging || (!isGlobe && this.playing) || ((nowTs - (this._lastSatMoveTs || 0)) < 135);
+      // Quantized coarse-to-fine pixel-art steps (keep 3D Globe razor-crisp at step=2 at rest & during playback!)
       const isHiDpi = W > 1800;
-      const step = isMoving ? (isHiDpi ? 8 : 6) : (isHiDpi ? 4 : 3);
+      const step = isGlobe ? (this.dragging ? (isHiDpi ? 4 : 3) : 2) : (isMoving ? (isHiDpi ? 8 : 6) : (isHiDpi ? 4 : 3));
       const yrBucket = this.playing ? (this.zoom < 18 ? Math.floor(curYear / 100) : Math.floor(curYear / 20)) : curYear;
       const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
       const satKey = `${W}x${H}|${step}|${this.projection}|${camSig}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
@@ -3988,8 +3988,31 @@ class AtlasApp {
             [gx, gy] = this.screenToGrid(sx, sy);
           }
           const o = (py * sw + px) * 4;
-          if (gx < 0 || gx >= cols - 1 || gy < 0 || gy >= rows - 1) {
-            if (isGlobe) {
+          if (gx < -500 || gy < -500 || gx < 0 || gx >= cols - 1 || gy < 0 || gy >= rows - 1) {
+            if (isGlobe && gx >= 0 && gx < cols - 1 && gy > -500) {
+              // Real Arctic (> 74.9°N) & Antarctic (< -59.9°S) polar regions on the 3D Globe!
+              const latP = gGrid.lat0 + gy * degPerRowG;
+              const lonP = gGrid.lon0 + gx * degPerColG;
+              const pN = sNoise(gx, gy, 0.08, 41) - 0.5;
+              const pN2 = sNoise(gx, gy, 0.24, 67) - 0.5;
+              const isGreenland = latP > 74.5 && latP < 83.4 && lonP > -58 && lonP < -14 && (pN * 6 + latP < 83.0);
+              const isArcticIce = latP > 82.0 + pN * 5.0 || isGreenland;
+              const isAntarctica = latP < -68.5 + pN * 7.0 + Math.sin(lonP * 0.052) * 3.2;
+              if (isArcticIce || isAntarctica) {
+                const iceSh = pN2 * 18;
+                d[o] = Math.max(0, Math.min(255, (214 + iceSh) | 0));
+                d[o + 1] = Math.max(0, Math.min(255, (226 + iceSh) | 0));
+                d[o + 2] = Math.max(0, Math.min(255, (238 + iceSh * 0.8) | 0));
+                d[o + 3] = 255;
+              } else {
+                // Deep sapphire polar ocean
+                const wv = pN2 * 8;
+                d[o] = Math.max(0, Math.min(255, (18 + wv) | 0));
+                d[o + 1] = Math.max(0, Math.min(255, (44 + wv) | 0));
+                d[o + 2] = Math.max(0, Math.min(255, (74 + wv) | 0));
+                d[o + 3] = 255;
+              }
+            } else if (isGlobe) {
               d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; // Transparent space outside globe!
             } else {
               d[o] = 18; d[o + 1] = 42; d[o + 2] = 69; d[o + 3] = 255;
