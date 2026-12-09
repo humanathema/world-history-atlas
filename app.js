@@ -218,10 +218,17 @@ class AtlasApp {
     this.osmOldTowns = {};
     this.urbanHinterland = null;
     this.landscapeSheet = null;
+    this.citiesEurSheet = null;
+    this.citiesGlobalSheet = null;
     {
-      const lsImg = new Image();
-      lsImg.onload = () => { this.landscapeSheet = lsImg; this.staticFrameKey = null; if (this.world) this.render(); };
-      lsImg.src = "assets/sheets/landscape_fields.jpg?v=1";
+      const loadImg = (src, assign) => {
+        const im = new Image();
+        im.onload = () => { assign(im); this.staticFrameKey = null; if (this.world) this.render(); };
+        im.src = src;
+      };
+      loadImg("assets/sheets/landscape_nadir.jpg?v=1", (im) => { this.landscapeSheet = im; });
+      loadImg("assets/sheets/cities_eur_med.png?v=1", (im) => { this.citiesEurSheet = im; });
+      loadImg("assets/sheets/cities_global.png?v=1", (im) => { this.citiesGlobalSheet = im; });
     }
     this.mesoByNode = new Map();
     const indexMeso = () => {
@@ -4530,9 +4537,14 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6e. (Disabled synthetic spokes/rotated-stamp hinterland; awaiting strict 90-deg nadir seamless tiling + real DARMC road stitching!)
-    if (false && this.zoom >= 18 && this.urbanHinterland && this.mode !== "plague") {
-      this.drawTimeEvolvingHinterland(ctx, W, H);
+    // 6e. Seamless Unrotated 90-deg Nadir Pixel-Art Landscape & Agricultural Patchwork (zoom >= 14x, driven by HYDE + biome + era!)
+    if (this.zoom >= 14 && this.landscapeSheet && this.mode !== "plague") {
+      this.drawNadirLandscapeTiles(ctx, W, H);
+    }
+
+    // 6f. Crisp Upright Era-Evolving City & Steppe Ordo Landmark Sprites (zoom 5.5x -> 120x, fades cleanly into OSM streets!)
+    if (this.zoom >= 5.5 && this.zoom <= 130 && (this.citiesEurSheet || this.citiesGlobalSheet) && this.mode !== "plague") {
+      this.drawCityLandmarkSprites(ctx, W, H);
     }
 
     // 7. Seamless True-Scale OSM Historic Streets, Rivers & Real Building Footprints (zoom >= 280x!)
@@ -4549,6 +4561,141 @@ class AtlasApp {
     // Update scale badge
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
     document.getElementById("scaleBadge").textContent = `${modeLabel} · ${this.zoom.toFixed(0)}×`;
+  }
+
+  drawNadirLandscapeTiles(ctx, W, H) {
+    const ls = this.landscapeSheet;
+    if (!ls) return;
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const hm = this.hydeMeta;
+    const hRows = hm ? (hm.rows || 135) : 135;
+    const hCols = hm ? (hm.cols || 360) : 360;
+    let sliceOff = 0;
+    if (hm && hm.years && this.hydeClear) {
+      let tiH = 0;
+      for (let i = 0; i < hm.years.length; i++) if (hm.years[i] <= yr) tiH = i;
+      sliceOff = tiH * hRows * hCols;
+    }
+
+    // Unrotated continuous world-aligned tile grid (zero rotated postcards, zero seam gaps!)
+    // Tile size in grid cells adapts cleanly to zoom so tiles stay crisp ~48-96 px on screen
+    const stepG = this.zoom >= 120 ? 0.125 : (this.zoom >= 45 ? 0.25 : 0.5);
+    const [gxMin, gyMin] = this.screenToGrid(0, 0);
+    const [gxMax, gyMax] = this.screenToGrid(W, H);
+    const c0 = Math.max(0, Math.floor(Math.min(gxMin, gxMax) / stepG) - 1);
+    const c1 = Math.min(Math.ceil(this.cols / stepG), Math.ceil(Math.max(gxMin, gxMax) / stepG) + 1);
+    const r0 = Math.max(0, Math.floor(Math.min(gyMin, gyMax) / stepG) - 1);
+    const r1 = Math.min(Math.ceil(this.rows / stepG), Math.ceil(Math.max(gyMin, gyMax) / stepG) + 1);
+    if ((c1 - c0) * (r1 - r0) > 1200) return;
+
+    const tw = ls.width / 4, th = ls.height / 4;
+    const g = this.world.grid;
+    const alpha = Math.min(0.62, Math.max(0.18, (this.zoom - 14) / 45.0));
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    for (let r = r0; r < r1; r++) {
+      const gyA = r * stepG, gyB = (r + 1) * stepG;
+      const gRow = Math.min(this.rows - 1, Math.max(0, Math.floor(gyA)));
+      const lat = g.lat0 + (gyA / (this.rows - 1)) * (g.lat1 - g.lat0);
+      const hr = Math.min(hRows - 1, Math.max(0, Math.floor((gyA / this.rows) * hRows)));
+      for (let c = c0; c < c1; c++) {
+        const gxA = c * stepG, gxB = (c + 1) * stepG;
+        const gCol = Math.min(this.cols - 1, Math.max(0, Math.floor(gxA)));
+        const bCode = this.terrain[gRow * this.cols + gCol];
+        if (bCode <= 2) continue; // Skip ocean / coastal sea / major river
+        const lon = g.lon0 + (gxA / (this.cols - 1)) * (g.lon1 - g.lon0);
+        const hc = Math.min(hCols - 1, Math.max(0, Math.floor((gxA / this.cols) * hCols)));
+        const agVal = this.hydeClear ? this.hydeClear[sliceOff + hr * hCols + hc] : 0;
+        const hHash = ((r * 73856093) ^ (c * 19349663)) & 3;
+
+        // Ground-truth biome + HYDE cropland tile selection from 4x4 landscape_nadir.jpg!
+        let tc = 2, tr = 3; // default temperate meadow
+        if (bCode === 3) { tc = (agVal > 20 ? 3 : 2); tr = 1; } // Desert / Oasis
+        else if (bCode === 4) { tc = 0; tr = 3; } // Steppe grassland
+        else if (bCode === 8 || bCode === 9) { tc = 3; tr = 3; } // Alpine / Mountains
+        else if (agVal >= 22) {
+          // Cultivated agricultural landscape (varies by region & historical era!)
+          if (lon >= 95 && lat < 42) { tc = (hHash === 0 ? 0 : 1); tr = 2; } // East/SE Asia rice paddies
+          else if (lat < 36 && lon >= 24 && lon <= 60) { tc = 1; tr = 1; }   // Nile/Mesopotamian irrigated basins
+          else if (yr >= 1930 && lat >= 34 && lon >= -15 && lon <= 50) { tc = 3; tr = 0; } // Modern 21st c. ag
+          else if (lat < 43.5 && lon >= -10 && lon <= 32) { tc = (hHash % 2 === 0 ? 0 : 1); tr = (hHash % 2 === 0 ? 1 : 3); } // Med olive & vineyards
+          else { tc = (hHash === 0 ? 1 : 0); tr = 0; } // European strip fields & stone-walled pastures
+        } else if (bCode === 6 || bCode === 7) {
+          tc = (lat < 24 ? 3 : 2); tr = (lat < 24 ? 2 : 0); // Jungle vs Temperate forest canopy
+        } else {
+          tc = (lat < 36 ? 2 : 2); tr = (lat < 36 ? 1 : 3); // Scrub vs Meadow
+        }
+
+        const [x0, y0] = this.gridToScreen(gxA, gyA);
+        const [x1, y1] = this.gridToScreen(gxB, gyB);
+        const sx = Math.min(x0, x1), sy = Math.min(y0, y1);
+        const sw = Math.abs(x1 - x0) + 0.6, sh = Math.abs(y1 - y0) + 0.6;
+        if (sx + sw < 0 || sx > W || sy + sh < 0 || sy > H || sw < 4 || sh < 4) continue;
+        ctx.drawImage(ls, tc * tw, tr * th, tw, th, sx, sy, sw, sh);
+      }
+    }
+    ctx.restore();
+  }
+
+  drawCityLandmarkSprites(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const eurS = this.citiesEurSheet;
+    const gloS = this.citiesGlobalSheet;
+    // Smooth fade-out above 75x zoom as true-scale OSM street plans take over
+    const fade = this.zoom <= 75 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 75) / 55.0);
+    if (fade <= 0.04) return;
+
+    const placed = [];
+    const baseSz = Math.max(24, Math.min(54, 18 + Math.log1p(this.zoom) * 8.5));
+    ctx.save();
+    ctx.globalAlpha = 0.94 * fade;
+
+    for (let i = 0; i < this.world.nodes.length; i++) {
+      const nd = this.world.nodes[i];
+      if (this.isSynth[nd.id]) continue;
+      if (nd.fy != null && yr < nd.fy) continue;
+      if (nd.ty != null && yr > nd.ty) continue;
+      const pid = this.orgNodePol[nd.id];
+      const isSteppeNode = nd.macro === "Steppe";
+      const urb = this.getCityUrbanK(nd.id, yr);
+      // Show icons for major capitals/cities & Steppe ordo hubs without cluttering small villages
+      if (urb < 18 && !isSteppeNode && pid <= 0) continue;
+      if (this.zoom < 12 && urb < 30 && !isSteppeNode) continue;
+
+      const [sx, sy] = this.gridToScreen(nd.gx, nd.gy);
+      if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
+
+      // Collision check so landmark sprites never overlap!
+      const sz = baseSz * (urb >= 120 ? 1.18 : (isSteppeNode ? 1.05 : 0.90));
+      let hit = false;
+      for (let k = 0; k < placed.length; k++) {
+        if (Math.hypot(sx - placed[k][0], sy - placed[k][1]) < (sz + placed[k][2]) * 0.44) { hit = true; break; }
+      }
+      if (hit) continue;
+      placed.push([sx, sy, sz]);
+
+      const lat = nd.lat, lon = nd.lon;
+      const isSteppe = isSteppeNode || (lat >= 43 && lon >= 44 && lon <= 118 && urb < 80);
+      const isEastAsia = lon >= 100 && lat >= 18;
+      const isSouthAsia = lon >= 65 && lon < 100 && lat < 35;
+      const isMena = lat < 37.5 && lon >= 24 && lon <= 64 && yr >= 630;
+
+      if ((isSteppe || isEastAsia || isSouthAsia || isMena) && gloS) {
+        const tc = isSteppe ? 3 : (isEastAsia ? 1 : (isSouthAsia ? 2 : 0));
+        // Row 0 = Monumental/Royal Khan Ger, Row 1 = Fort/Ordo Camp, Row 2 = Housing/Corral, Row 3 = Port/Yam Post
+        const tr = (urb >= 80 || nd.id % 5 === 0) ? 0 : (nd.port ? 3 : ((nd.id % 3 === 0) ? 1 : 2));
+        const cw = gloS.width / 4, ch = gloS.height / 4;
+        ctx.drawImage(gloS, tc * cw, tr * ch, cw, ch, sx - sz * 0.5, sy - sz * 0.62, sz, sz);
+      } else if (eurS) {
+        // 5 Eras (cols 0..4): Antiquity -> Medieval -> Early Modern -> Industrial -> 21st Century!
+        const tc = yr < 500 ? 0 : (yr < 1500 ? 1 : (yr < 1830 ? 2 : (yr < 1945 ? 3 : 4)));
+        const tr = urb >= 90 ? 0 : (nd.id % 4 === 0 ? 1 : (nd.id % 3 === 0 ? 3 : 2));
+        const cw = eurS.width / 5, ch = eurS.height / 4;
+        ctx.drawImage(eurS, tc * cw, tr * ch, cw, ch, sx - sz * 0.5, sy - sz * 0.62, sz, sz);
+      }
+    }
+    ctx.restore();
   }
 
   drawTimeEvolvingHinterland(ctx, W, H) {
