@@ -220,6 +220,9 @@ class AtlasApp {
     this.cityHfIndex = null;
     this.cityHfData = new Map();
     this.cityHfLoading = new Set();
+    this.metroHfIndex = null;
+    this.metroHfData = new Map();
+    this.metroHfLoading = new Set();
     this.pfLoading = false;
     this._satTerrainKey = null;
     this.urbanHinterland = null;
@@ -246,18 +249,20 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/city_hf/index.json?v=1"),
+        optJson("data/metro_hf/index.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
       if (hfi) this.cityHfIndex = hfi;
+      if (mhi) this.metroHfIndex = mhi;
       this.staticFrameKey = null;
       this.render();
     };
@@ -3559,9 +3564,43 @@ class AtlasApp {
         }
       }
 
-      // Prepare 100% Real-OSM Pixel-Heightfield Cities (lazy-loaded on demand at zoom >= 50x, 0 KB startup!)
+      // Prepare 100% Real-OSM 45km Regional Metro Conurbation Heightfields (lazy-loaded at zoom >= 16x!)
+      const activeMetros = [];
+      if (zNow >= 16 && this.metroHfIndex && this.metroHfIndex.cities) {
+        const [vgx0, vgy0] = this.screenToGrid(0, 0);
+        const [vgx1, vgy1] = this.screenToGrid(W, H);
+        const minGx = Math.min(vgx0, vgx1) - 1.5, maxGx = Math.max(vgx0, vgx1) + 1.5;
+        const minGy = Math.min(vgy0, vgy1) - 1.5, maxGy = Math.max(vgy0, vgy1) + 1.5;
+        for (const [ckey, meta] of Object.entries(this.metroHfIndex.cities)) {
+          if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+          const buf = this.metroHfData.get(ckey);
+          if (buf) {
+            let popK = 50;
+            for (let ni = 0; ni < this.world.nodes.length; ni++) {
+              const nmL = this.world.nodes[ni].name.toLowerCase();
+              if (nmL === ckey || (this.metroHfIndex.aliases && this.metroHfIndex.aliases[nmL] === ckey)) {
+                popK = this.getCityUrbanK(this.world.nodes[ni].id, curYear);
+                break;
+              }
+            }
+            // Smooth historical conurbation expansion across the 45km basin:
+            // 10k (520 CE Londinium) -> 225 (tiny core + faint villages), 500k (1700) -> 148, 2M (1850) -> 98, 9M (2020 Greater London!) -> 32!
+            const eraCut = Math.max(28, Math.min(232, Math.round(272 - Math.log1p(Math.max(4, popK)) * 26.2)));
+            activeMetros.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, popK });
+          } else if (!this.metroHfLoading.has(ckey)) {
+            this.metroHfLoading.add(ckey);
+            this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=1`, 2)
+              .then((res) => res && res.ok ? res.arrayBuffer() : null)
+              .then((ab) => {
+                if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
+              }).catch(() => {});
+          }
+        }
+      }
+
+      // Prepare 100% Real-OSM 5km Historic Core Pixel-Heightfields (lazy-loaded on demand at zoom >= 70x!)
       const activeHfs = [];
-      if (zNow >= 50 && this.cityHfIndex && this.cityHfIndex.cities) {
+      if (zNow >= 70 && this.cityHfIndex && this.cityHfIndex.cities) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
@@ -3818,9 +3857,10 @@ class AtlasApp {
               else if (monTag === 85 && curYear < 1078) { mat = 7; hVal = 4.0; }
               else if (monTag === 86 && curYear < 1675) { mat = 7; hVal = 4.0; }
 
-              // Outside active historical urban perimeter: drop minor streets & buildings so fractal landscape flows naturally right up to the city,
-              // keeping ONLY primary consular highways (mat===3), real river (mat===1,2), stone bridges (mat===10) & monuments!
-              if (!inEra && monTag === 0 && mat !== 1 && mat !== 2 && mat !== 3 && mat !== 10) {
+              // Outside active historical urban perimeter: drop minor streets & buildings AND gate primary roads to a soft rim
+              // so tiny 520 CE Londinium doesn't have a giant modern 4km road square floating around it!
+              const nearRim = ep >= hf.eraCut - 24;
+              if (!inEra && monTag === 0 && mat !== 1 && mat !== 2 && mat !== 10 && !(mat === 3 && nearRim)) {
                 continue;
               }
               handledByHf = true;
@@ -3905,7 +3945,88 @@ class AtlasApp {
             }
           }
 
-          // Universal Regional Material-Culture City Shader (for the other 931 world cities without a dedicated z=14 heightfield!)
+          // 45km REAL-OSM REGIONAL METRO CONURBATION SHADER (outlying towns + expanding regional highways merging into Greater London/Rome/Paris!)
+          if (!handledByHf && activeMetros.length) {
+            for (let mi = 0; mi < activeMetros.length; mi++) {
+              const mh = activeMetros[mi];
+              const m = mh.meta;
+              if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
+              const uf = (gx - m.gx0) / (m.gx1 - m.gx0);
+              const vf = (gy - m.gy0) / (m.gy1 - m.gy0);
+              const hx = Math.max(0, Math.min(mh.w - 1, Math.floor(uf * mh.w)));
+              const hy = Math.max(0, Math.min(mh.h - 1, Math.floor(vf * mh.h)));
+              const hIdx = (hy * mh.w + hx) * 4;
+              const buf = mh.buf;
+              const mat = buf[hIdx];
+              if (mat === 0) continue; // Countryside transparent -> fractal fields & pixel trees show straight through!
+              const hVal = buf[hIdx + 1] / 25.0;
+              const ep = buf[hIdx + 2];
+              const rdEra = buf[hIdx + 3];
+
+              // Era gating:
+              // - Motorways (M25, GRA, Peripherique, mat===5) ONLY appear >= 1950!
+              // - Secondary suburban roads (mat===4) & urban fabric (mat===7,8) expand smoothly as eraCut drops with popK!
+              // - Primary regional highways (mat===3) expand outward ahead of the conurbation (ep >= eraCut - 48) connecting outlying towns!
+              if (mat === 5 && curYear < 1950) continue;
+              if (mat === 4 && (ep < mh.eraCut - 10 || curYear < 1650)) continue;
+              if (mat === 3 && (ep < mh.eraCut - 52 || curYear < -300)) continue;
+              if ((mat === 7 || mat === 8) && ep < mh.eraCut) continue;
+
+              const edgeD = Math.min(uf, 1 - uf, vf, 1 - vf);
+              const edgeFade = edgeD >= 0.10 ? 1.0 : Math.max(0.0, edgeD / 0.10);
+              handledByHf = true;
+
+              const st = mh.style;
+              let cr, cg, cb;
+              if (mat === 1) {
+                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.55);
+                cr = hi ? 72 : 42; cg = hi ? 136 : 102; cb = hi ? 176 : 142;
+              } else if (mat === 2) { cr = 206; cg = 194; cb = 156; }
+              else if (mat === 5) { cr = 210; cg = 216; cb = 224; } // Modern motorway
+              else if (mat === 3) {
+                cr = curYear >= 1900 ? 214 : 226;
+                cg = curYear >= 1900 ? 208 : 214;
+                cb = curYear >= 1900 ? 192 : 178;
+              } else if (mat === 4) {
+                cr = curYear >= 1900 ? 192 : 208;
+                cg = curYear >= 1900 ? 188 : 196;
+                cb = curYear >= 1900 ? 178 : 168;
+              } else if (mat === 6) {
+                // Real urban parks & greenbelt woods (Richmond Park, Hampstead Heath, Epping Forest, Villa Borghese)
+                const isTree = hash2(hx, hy, 719) > 0.68;
+                cr = isTree ? 58 : 88; cg = isTree ? 92 : 122; cb = isTree ? 42 : 64;
+              } else {
+                // Regional urban & suburban fabric: historic town nuclei keep regional roofs, outer 20th c. suburbs blend brick/slate/concrete!
+                const isOuterMod = curYear >= 1915 && ep < 135;
+                if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                  cr = mat === 8 ? 146 : 160; cg = mat === 8 ? 148 : 154; cb = mat === 8 ? 152 : 148;
+                } else if (st === "eastasia") {
+                  cr = mat === 8 ? 104 : 90; cg = mat === 8 ? 110 : 98; cb = mat === 8 ? 122 : 112;
+                } else if (st === "islamic") {
+                  cr = mat === 8 ? 186 : 204; cg = mat === 8 ? 154 : 174; cb = mat === 8 ? 108 : 126;
+                } else if (st === "southasia") {
+                  cr = mat === 8 ? 186 : 196; cg = mat === 8 ? 110 : 156; cb = mat === 8 ? 82 : 114;
+                } else if (st === "nweurope") {
+                  cr = mat === 8 ? 154 : 126; cg = mat === 8 ? 98 : 112; cb = mat === 8 ? 82 : 108;
+                } else {
+                  cr = mat === 8 ? 178 : 196; cg = mat === 8 ? 86 : 100; cb = mat === 8 ? 56 : 68;
+                }
+              }
+
+              const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
+              const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
+              const gr = (hash2(hx, hy, 29) - 0.5) * 12;
+              const lit = Math.max(-28, Math.min(28, (hVal - hNW) * 14.0 - (hSE - hVal) * 8.0));
+              cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
+              if (hNW > hVal + 0.9) { cr *= 0.70; cg *= 0.70; cb *= 0.72; }
+              r = r * (1 - edgeFade) + cr * edgeFade;
+              g = g * (1 - edgeFade) + cg * edgeFade;
+              b = b * (1 - edgeFade) + cb * edgeFade;
+              break;
+            }
+          }
+
+          // Universal Regional Material-Culture City Shader (for the other 931 world cities without a dedicated z=14/z=11 heightfield!)
           if (!handledByHf && activeCities.length) {
             for (let ci = 0; ci < activeCities.length; ci++) {
               const ac = activeCities[ci];
