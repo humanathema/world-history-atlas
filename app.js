@@ -255,7 +255,7 @@ class AtlasApp {
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/city_hf/index.json?v=1"),
-        optJson("data/metro_hf/index.json?v=1"),
+        optJson("data/metro_hf/index.json?v=2"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -3589,7 +3589,7 @@ class AtlasApp {
             activeMetros.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, popK });
           } else if (!this.metroHfLoading.has(ckey)) {
             this.metroHfLoading.add(ckey);
-            this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=1`, 2)
+            this.fetchRetry(`data/metro_hf/${encodeURIComponent(ckey)}.bin?v=2`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
@@ -4462,14 +4462,24 @@ class AtlasApp {
         ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
-          // Skip coarse Natural Earth river segments inside the inner 85% of a loaded real-OSM heightfield city (prevents double Tiber/Thames/Seine!)
-          if (z >= 50 && this.cityHfIndex && this.cityHfIndex.cities) {
+          // Skip coarse Natural Earth river segments inside loaded real-OSM metro/core heightfields (prevents double Thames/Tiber/Seine!)
+          if (z >= 18 && (this.cityHfIndex || this.metroHfIndex)) {
             const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             let inRealHf = false;
-            for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
-              const padX = (cm.gx1 - cm.gx0) * 0.06, padY = (cm.gy1 - cm.gy0) * 0.06;
-              if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.cityHfData.has(ck)) {
-                inRealHf = true; break;
+            if (this.metroHfIndex && this.metroHfIndex.cities) {
+              for (const [ck, cm] of Object.entries(this.metroHfIndex.cities)) {
+                const padX = (cm.gx1 - cm.gx0) * 0.08, padY = (cm.gy1 - cm.gy0) * 0.08;
+                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.metroHfData.has(ck)) {
+                  inRealHf = true; break;
+                }
+              }
+            }
+            if (!inRealHf && z >= 70 && this.cityHfIndex && this.cityHfIndex.cities) {
+              for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
+                const padX = (cm.gx1 - cm.gx0) * 0.06, padY = (cm.gy1 - cm.gy0) * 0.06;
+                if (mgx >= cm.gx0 + padX && mgx <= cm.gx1 - padX && mgy >= cm.gy0 + padY && mgy <= cm.gy1 - padY && this.cityHfData.has(ck)) {
+                  inRealHf = true; break;
+                }
               }
             }
             if (inRealHf) continue;
