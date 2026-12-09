@@ -217,6 +217,12 @@ class AtlasApp {
     this.prosopography = null;
     this.osmOldTowns = {};
     this.urbanHinterland = null;
+    this.landscapeSheet = null;
+    {
+      const lsImg = new Image();
+      lsImg.onload = () => { this.landscapeSheet = lsImg; this.staticFrameKey = null; if (this.world) this.render(); };
+      lsImg.src = "assets/sheets/landscape_fields.jpg?v=1";
+    }
     this.mesoByNode = new Map();
     const indexMeso = () => {
       this.mesoByNode.clear();
@@ -4627,11 +4633,27 @@ class AtlasApp {
           ctx.lineWidth = Math.max(0.6, Math.min(1.6, pxPerKm * 0.08));
           ctx.strokeRect(-pw * 0.45, -ph * 0.45, pw * 0.90, ph * 0.90);
         } else {
-          const pal = agPalette[kind] || agPalette.strip_field;
-          ctx.fillStyle = pal[tone % pal.length];
-          ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
-          // Hedgerow / irrigation channel parcel boundary
-          ctx.strokeStyle = kind === "irrigated_basin" ? "rgba(42, 92, 128, 0.42)" : "rgba(46, 68, 34, 0.36)";
+          const ls = this.landscapeSheet;
+          if (ls && pw >= 6) {
+            // Stamp real 4x4 Gemini pixel-art agricultural tile (automatically upgrades to modern center-pivot ag >= 1925!)
+            let tc = 0, tr = 0;
+            if (isModern && kind !== "rice_paddy") { tc = 3; tr = 0; }
+            else if (kind === "pasture") { tc = 1; tr = 0; }
+            else if (kind === "olive_terrace") { tc = (tone % 2 === 0) ? 0 : 2; tr = (tone % 2 === 0) ? 1 : 3; }
+            else if (kind === "irrigated_basin") { tc = 1; tr = 1; }
+            else if (kind === "rice_paddy") { tc = (tone % 2 === 0) ? 0 : 1; tr = 2; }
+            else { tc = 0; tr = 0; } // Medieval/Early Modern strip fields
+            const tw = ls.width / 4, th = ls.height / 4;
+            ctx.globalAlpha = 0.88;
+            ctx.drawImage(ls, tc * tw, tr * th, tw, th, -pw * 0.52, -ph * 0.52, pw * 1.04, ph * 1.04);
+            ctx.globalAlpha = 1.0;
+          } else {
+            const pal = agPalette[kind] || agPalette.strip_field;
+            ctx.fillStyle = pal[tone % pal.length];
+            ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+          }
+          // Subtle hedgerow / irrigation channel parcel boundary
+          ctx.strokeStyle = kind === "irrigated_basin" ? "rgba(42, 92, 128, 0.38)" : "rgba(36, 54, 28, 0.34)";
           ctx.lineWidth = Math.max(0.5, Math.min(1.4, pxPerKm * 0.06));
           ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
         }
@@ -4684,6 +4706,18 @@ class AtlasApp {
         const [sxH, syH] = toScrKm(hx, hy);
         if (sxH < -40 || sxH > W + 40 || syH < -40 || syH > H + 40) continue;
         const isSuburb = distH <= rCur * 1.15;
+        const ls = this.landscapeSheet;
+        if (ls && !isSuburb && pxPerKm >= 6) {
+          // Stamp pixel-art thatched peasant farmstead cluster (tile [1, 3])!
+          const tw = ls.width / 4, th = ls.height / 4;
+          const hs = Math.max(10, Math.min(48, pxPerKm * 1.15));
+          ctx.save();
+          ctx.beginPath(); ctx.arc(sxH, syH, hs * 0.48, 0, Math.PI * 2); ctx.clip();
+          ctx.globalAlpha = 0.92;
+          ctx.drawImage(ls, 1 * tw, 3 * th, tw, th, sxH - hs * 0.5, syH - hs * 0.5, hs, hs);
+          ctx.restore();
+          continue;
+        }
         const bSz = Math.max(1.5, Math.min(5.0, pxPerKm * (isSuburb ? 0.26 : 0.18)));
         ctx.fillStyle = isSuburb ? urbanBlockCol : (isAncient ? "rgba(188, 126, 86, 0.82)" : "rgba(156, 134, 108, 0.82)");
         for (let b = 0; b < Math.min(8, nBldg); b++) {
