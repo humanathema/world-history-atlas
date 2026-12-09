@@ -217,6 +217,9 @@ class AtlasApp {
     this.prosopography = null;
     this.osmOldTowns = null;
     this.osmLoading = false;
+    this.cityPlanIndex = null;
+    this.cityPlans = new Map();
+    this.cityPlanLoading = new Set();
     this.pfLoading = false;
     this._satTerrainKey = null;
     this.urbanHinterland = null;
@@ -243,16 +246,18 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr] = await Promise.all([
+      const [tr, cg, tp, pr, cpi] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
+        optJson("data/city_plans/index.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
+      if (cpi) this.cityPlanIndex = cpi;
       this.staticFrameKey = null;
       this.render();
     };
@@ -3539,11 +3544,12 @@ class AtlasApp {
           const radG = Math.max(0.045, Math.min(1.18, Math.pow(popK, 0.39) * 0.024));
           const style = this.getCityStyle(nd);
           const isPlannedGrid = style === "eastasia" || (style === "mediterranean" && curYear < 450);
+          const hasRealPlan = !!(this.cityPlanIndex && this.cityPlanIndex.aliases && this.cityPlanIndex.aliases[nd.name.toLowerCase()]);
           activeCities.push({
             id: nd.id, cgx: nd.gx, cgy: nd.gy, radG,
             gx0: nd.gx - radG * 1.35, gx1: nd.gx + radG * 1.35,
             gy0: nd.gy - radG * 1.35, gy1: nd.gy + radG * 1.35,
-            popK, style, isPlannedGrid,
+            popK, style, isPlannedGrid, hasRealPlan,
           });
         }
         if (activeCities.length > 16) {
@@ -3757,11 +3763,12 @@ class AtlasApp {
               const edgeWarp = distR - spokeBoost + (fbm2 - 0.5) * 0.34 + (fbm3 - 0.5) * 0.14;
               if (edgeWarp >= 1.08 && distR >= 1.28) continue;
 
-              // Curving avenues & concentric historic ring roads (extending cleanly out into the surrounding fields!)
+              // Curving avenues & concentric historic ring roads — SKIP synthetic spokes when real OSM street plan takes over at zoom >= 80x!
+              const skipSynthAve = ac.hasRealPlan && zNow >= 80;
               const aveW = Math.max(0.0022, Math.min(0.012, 1.35 / Math.max(20, zNow)));
               const rWarp = rDist + (fbm2 - 0.5) * ac.radG * 0.16;
-              const onSpoke = dSpoke < aveW && distR < 1.28 && rDist > ac.radG * 0.08;
-              const onRing = edgeWarp < 0.96 && (
+              const onSpoke = !skipSynthAve && dSpoke < aveW && distR < 1.28 && rDist > ac.radG * 0.08;
+              const onRing = !skipSynthAve && edgeWarp < 0.96 && (
                 Math.abs(rWarp - ac.radG * 0.34) < aveW * 0.85 ||
                 (Math.abs(rWarp - ac.radG * 0.68) < aveW * 0.72 && edgeWarp < 0.86)
               );
@@ -4950,16 +4957,9 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. On-demand lazy load & draw Real OSM Historic Core Street Network (zoom >= 500x, lean startup!)
-    if (this.zoom >= 500 && this.mode !== "plague") {
-      if (this.osmOldTowns) {
-        this.drawRealHistoricStreets(ctx, W, H);
-      } else if (!this.osmLoading) {
-        this.osmLoading = true;
-        this.fetchRetry("data/osm_oldtowns.json?v=1", 2).then((r) => r && r.ok ? r.json() : null).then((osm) => {
-          if (osm) { this.osmOldTowns = osm.cities || {}; this.staticFrameKey = null; this.render(); }
-        }).catch(() => {});
-      }
+    // 6f. 100% Real Historical Street Layouts, Rivers & Parks for 17 Flagship World Cities (lazy-loaded on zoom >= 80x!)
+    if (this.zoom >= 80 && this.cityPlanIndex && this.mode !== "plague") {
+      this.drawRealCityPlans(ctx, W, H);
     }
 
     // 6g. True-Coordinate Era-Evolving Great Historical Monuments in Top-Down Pixel Art (zoom >= 320x!)
@@ -5299,6 +5299,125 @@ class AtlasApp {
 
   // True-coordinate top-down NW-lit pixel-art architectural monuments (Colosseum, Circus Maximus, Pantheon,
   // Roman Forum, Baths of Caracalla, St. Peter's, Castel Sant'Angelo, Hagia Sophia, Parthenon, Great Pyramids...)
+  // 100% Real OpenStreetMap Historical Street Layouts, Rivers & Parks for 17 Flagship World Cities (~4.9km x 4.9km each, lazy-loaded!)
+  drawRealCityPlans(ctx, W, H) {
+    const idx = this.cityPlanIndex;
+    if (!idx || !idx.cities) return;
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const z = this.zoom;
+    const [vgx0, vgy0] = this.screenToGrid(0, 0);
+    const [vgx1, vgy1] = this.screenToGrid(W, H);
+    const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
+    const minGy = Math.min(vgy0, vgy1) - 0.5, maxGy = Math.max(vgy0, vgy1) + 0.5;
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const lwScale = Math.max(0.55, Math.min(2.6, Math.log1p(z / 80) * 0.72));
+
+    for (const [ckey, meta] of Object.entries(idx.cities)) {
+      if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+      const plan = this.cityPlans.get(ckey);
+      if (!plan) {
+        if (!this.cityPlanLoading.has(ckey)) {
+          this.cityPlanLoading.add(ckey);
+          this.fetchRetry(`data/city_plans/${encodeURIComponent(ckey)}.json?v=1`, 2)
+            .then((r) => r && r.ok ? r.json() : null)
+            .then((obj) => {
+              if (obj) { this.cityPlans.set(ckey, obj); this.staticFrameKey = null; this.render(); }
+            }).catch(() => {});
+        }
+        continue;
+      }
+
+      // 1. Real parks & historic green wedges (Villa Borghese, Palatine Hill, Tuileries, Hyde Park...)
+      if (plan.parks && plan.parks.length && z >= 120) {
+        ctx.fillStyle = "rgba(68, 102, 52, 0.58)";
+        for (const poly of plan.parks) {
+          if (poly.length < 3) continue;
+          ctx.beginPath();
+          const [x0, y0] = this.gridToScreen(poly[0][0], poly[0][1]);
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < poly.length; i++) {
+            const [xi, yi] = this.gridToScreen(poly[i][0], poly[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // 2. Real high-resolution rivers, canals & islands (Tiber Island, Grand Canal Venice, Seine Île de la Cité, Thames...)
+      if (plan.water && plan.water.length) {
+        for (const [gtype, pts] of plan.water) {
+          if (pts.length < 2) continue;
+          ctx.beginPath();
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < pts.length; i++) {
+            const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          if (gtype === 3) {
+            ctx.closePath();
+            ctx.fillStyle = "rgba(28, 74, 108, 0.90)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(74, 134, 174, 0.45)";
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = "rgba(28, 74, 108, 0.88)";
+            ctx.lineWidth = Math.max(1.5, 2.4 * lwScale);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 3. Real OpenStreetMap Street Layout — era-filtered (motorways >= 1945) & zoom-tiered!
+      if (plan.streets && plan.streets.length) {
+        const isMod = yr >= 1900;
+        // Pass A: subtle dark stone/earth casing for primary & secondary avenues
+        ctx.strokeStyle = "rgba(32, 26, 20, 0.42)";
+        for (const [tier, pts] of plan.streets) {
+          if (tier === 4 && yr < 1945) continue;
+          if (tier === 1 && z < 340) continue;
+          if (tier === 2 && z < 130) continue;
+          if (tier < 2) continue;
+          ctx.lineWidth = (tier >= 3 ? 3.4 : 2.1) * lwScale;
+          ctx.beginPath();
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < pts.length; i++) {
+            const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+        // Pass B: sunlit travertine / stone / asphalt road surface
+        for (const [tier, pts] of plan.streets) {
+          if (tier === 4 && yr < 1945) continue;
+          if (tier === 1 && z < 340) continue;
+          if (tier === 2 && z < 130) continue;
+          ctx.lineWidth = (tier >= 3 ? 2.2 : (tier === 2 ? 1.3 : 0.85)) * lwScale;
+          ctx.strokeStyle = tier === 4
+            ? "rgba(196, 204, 214, 0.85)"
+            : (isMod
+              ? (tier >= 3 ? "rgba(210, 208, 196, 0.86)" : (tier === 2 ? "rgba(186, 184, 174, 0.72)" : "rgba(162, 160, 152, 0.52)"))
+              : (tier >= 3 ? "rgba(232, 218, 182, 0.88)" : (tier === 2 ? "rgba(208, 194, 160, 0.72)" : "rgba(182, 168, 138, 0.50)")));
+          ctx.beginPath();
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < pts.length; i++) {
+            const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   // Real ground-truth OSM historic street layout anchored directly onto the fractal pixel-art fabric (ZERO city plate!)
   drawRealHistoricStreets(ctx, W, H) {
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
