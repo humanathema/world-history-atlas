@@ -226,8 +226,9 @@
           tf.y
         );
         float ocWob = ocBi + (fbm2 - 0.5) * 0.14 + (fbm3 - 0.5) * 0.08 + (fbm4 - 0.5) * 0.05;
-        if (ocWob > 0.52) coastVal = min(coastVal, 0.48 - (ocWob - 0.52) * 0.65);
-        else if (ocWob < 0.25 && coastVal < 0.48 && landBi > 0.12) coastVal = max(coastVal, 0.52);
+        // ONLY carve narrow continental harbours/rias (Sydney Harbour, SF Bay, Tokyo Bay) embedded inside mainland (>= 3 coarse land neighbors),
+        // NEVER erasing real 10m open-sea islands (Aegean Cyclades, Ionian, Caribbean, etc.)!
+        if (ocWob > 0.58 && (l00 + l10 + l01 + l11) >= 2.5) coastVal = min(coastVal, 0.48 - (ocWob - 0.58) * 0.65);
 
         float u00 = float((v00 >> 2u) & 7u), u10 = float((v10 >> 2u) & 7u);
         float u01 = float((v01 >> 2u) & 7u), u11 = float((v11 >> 2u) & 7u);
@@ -413,8 +414,8 @@
     }
 
     // TIER 2: Contiguous Web-Worker Live z=12 OSM Heightfield Tiles (ZERO circular fade moats, subtle NW-lit heightfield!)
-    if (uLiveCount > 0 && uZoom >= 120.0) {
-      float liveVis = clamp((uZoom - 120.0) / 70.0, 0.0, 1.0);
+    if (uLiveCount > 0 && uZoom >= 160.0) {
+      float liveVis = clamp((uZoom - 160.0) / 80.0, 0.0, 1.0);
       for (int li = 0; li < ${MAX_LIVE_TILES}; li++) {
         if (li >= uLiveCount) break;
         vec4 b = uLiveBounds[li];
@@ -747,17 +748,39 @@
         }
       }
 
-      // 4. Historical city population gravity texture (updated only when curYear changes!)
+      // 4. Historical city population gravity texture — splatted strictly at each dated city's true historical radius
+      //    (NOT across 120km Voronoi cells, so 100 CE never lights up modern 2026 suburbs 40km outside Rome!)
       const gravKey = `${curYear}`;
-      if (this.uploadedGravKey !== gravKey && app.nodeMap) {
+      if (this.uploadedGravKey !== gravKey && app.world && app.world.nodes) {
         this.uploadedGravKey = gravKey;
         const nG = cols * rows;
         if (!this._gravBuf || this._gravBuf.length !== nG) this._gravBuf = new Uint8Array(nG);
-        const nmap = app.nodeMap, dst = this._gravBuf;
-        for (let i = 0; i < nG; i++) {
-          const nid = nmap[i];
-          const v = nid >= 0 ? (urbBoost[nid] || 0) : 0;
-          dst[i] = v > 0 ? Math.min(255, (v * 255) | 0) : 0;
+        const dst = this._gravBuf;
+        dst.fill(0);
+        const nodes = app.world.nodes;
+        for (let ni = 0; ni < nodes.length; ni++) {
+          const nd = nodes[ni];
+          if (app.isSynth && app.isSynth[nd.id]) continue;
+          if (nd.fy != null && curYear < nd.fy) continue;
+          if (nd.ty != null && curYear > nd.ty) continue;
+          const popK = app.getCityUrbanK(nd.id, curYear);
+          if (popK < 4) continue;
+          // True historical urban footprint radius in 22km grid cells (e.g. 950k Rome -> ~0.75 cell = 16km, 45k Londinium -> ~0.26 cell = 5.5km)
+          const rad = Math.max(0.18, Math.min(0.85, Math.pow(popK, 0.30) * 0.095));
+          const rI = Math.ceil(rad + 1.0);
+          const cx = nd.gx, cy = nd.gy;
+          const y0 = Math.max(0, Math.floor(cy - rI)), y1 = Math.min(rows - 1, Math.ceil(cy + rI));
+          const x0 = Math.max(0, Math.floor(cx - rI)), x1 = Math.min(cols - 1, Math.ceil(cx + rI));
+          for (let yy = y0; yy <= y1; yy++) {
+            const dy = yy - cy;
+            const rowOff = yy * cols;
+            for (let xx = x0; xx <= x1; xx++) {
+              const d = Math.hypot(xx - cx, dy);
+              if (d >= rad + 0.5) continue;
+              const val = Math.round(Math.max(0, Math.min(1, 1.0 - d / (rad + 0.5))) * 255);
+              if (val > dst[rowOff + xx]) dst[rowOff + xx] = val;
+            }
+          }
         }
         gl.bindTexture(gl.TEXTURE_2D, this.texCityGrav);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cols, rows, 0, gl.RED, gl.UNSIGNED_BYTE, dst);
