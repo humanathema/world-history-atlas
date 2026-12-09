@@ -223,6 +223,9 @@ class AtlasApp {
     this.metroHfIndex = null;
     this.metroHfData = new Map();
     this.metroHfLoading = new Set();
+    this.cityMiniHfIndex = null;
+    this.cityMiniHfData = new Map();
+    this.cityMiniHfLoading = new Set();
     this.pfLoading = false;
     this._satTerrainKey = null;
     this.urbanHinterland = null;
@@ -249,13 +252,14 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
         optJson("data/city_hf/index.json?v=1"),
         optJson("data/metro_hf/index.json?v=3"),
+        optJson("data/city_mini_hf/index.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -263,6 +267,7 @@ class AtlasApp {
       if (pr) this.prosopography = pr;
       if (hfi) this.cityHfIndex = hfi;
       if (mhi) this.metroHfIndex = mhi;
+      if (cmhi) this.cityMiniHfIndex = cmhi;
       this.staticFrameKey = null;
       this.render();
     };
@@ -1388,8 +1393,39 @@ class AtlasApp {
     const cache = this.buildPolityNetworkCache();
     const isNet = this.visualStyle === "network";
     const maxJump = 125 * this.zoom;
+    // Arbitrary-precision pixel-art road renderer at regional/city zoom (z >= 14x):
+    // Recursively subdivides graph edges with natural terrain jitter and snaps to the exact terrain pixel grid!
+    const usePixNet = this.zoom >= 14;
+    const pixStep = this.zoom >= 120 ? 3 : 2;
+    const pixSubDepth = usePixNet ? Math.min(5, Math.max(1, Math.floor(Math.log2(this.zoom / 8)))) : 0;
+    const snapP = (v) => Math.round(v / pixStep) * pixStep;
+    const tracePixSeg = (x0, y0, x1, y1, seed, depth, jitter) => {
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.hypot(dx, dy);
+      if (depth <= 0 || len <= pixStep * 5 || len > maxJump) {
+        ctx.lineTo(snapP(x1), snapP(y1));
+        return;
+      }
+      const h = (hash2(seed, depth, 419) - 0.5) * jitter;
+      const mx = (x0 + x1) * 0.5 - dy * h;
+      const my = (y0 + y1) * 0.5 + dx * h;
+      tracePixSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1, jitter);
+      tracePixSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1, jitter);
+    };
+    // Check if a screen point falls inside a loaded flagship city core so regional graph edges plug cleanly into its perimeter
+    const inLoadedCore = (sx, sy) => {
+      if (this.zoom < 75 || !this.cityHfIndex || !this.cityHfIndex.cities) return false;
+      const [mgx, mgy] = this.screenToGrid(sx, sy);
+      for (const [ck, cm] of Object.entries(this.cityHfIndex.cities)) {
+        if (mgx >= cm.gx0 && mgx <= cm.gx1 && mgy >= cm.gy0 && mgy <= cm.gy1 && this.cityHfData.has(ck)) {
+          const uf = (mgx - cm.gx0) / (cm.gx1 - cm.gx0), vf = (mgy - cm.gy0) / (cm.gy1 - cm.gy0);
+          if (Math.hypot((uf - 0.5) / 0.47, (vf - 0.5) / 0.47) < 0.72) return true;
+        }
+      }
+      return false;
+    };
 
-    // Trace smooth quadratic-spline curves through each REAL historical road corridor!
+    // Trace smooth quadratic-spline curves at global/macro zoom, OR arbitrary-precision pixel-art roads at regional/city zoom!
     const traceSmoothEdges = (list) => {
       let any = false;
       ctx.beginPath();
@@ -1400,41 +1436,63 @@ class AtlasApp {
         const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
         const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
         if ((ux < -90 && vx < -90) || (ux > W + 90 && vx > W + 90) || (uy < -90 && vy < -90) || (uy > H + 90 && vy > H + 90)) continue;
+        const eSeed = ((Math.min(e[0], e[1]) * 131 + Math.max(e[0], e[1]) * 37) & 65535);
         const poly = e[5];
         if (poly && poly.length >= 3) {
           const pts = [];
           for (let k = 0; k < poly.length; k++) pts.push(this.gridToScreen(poly[k][0], poly[k][1]));
-          ctx.moveTo(pts[0][0], pts[0][1]);
-          for (let k = 1; k < pts.length - 1; k++) {
-            const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
-            if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > maxJump) {
-              ctx.moveTo(p2[0], p2[1]);
-              continue;
+          if (usePixNet) {
+            ctx.moveTo(snapP(pts[0][0]), snapP(pts[0][1]));
+            for (let k = 1; k < pts.length; k++) {
+              const p0 = pts[k - 1], p1 = pts[k];
+              if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || inLoadedCore((p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5)) {
+                ctx.moveTo(snapP(p1[0]), snapP(p1[1]));
+              } else {
+                tracePixSeg(p0[0], p0[1], p1[0], p1[1], (eSeed + k * 17) & 65535, pixSubDepth, 0.16);
+                any = true;
+              }
             }
-            ctx.quadraticCurveTo(p1[0], p1[1], (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5);
-            any = true;
-          }
-          const last = pts[pts.length - 1], prev = pts[pts.length - 2];
-          if (Math.hypot(last[0] - prev[0], last[1] - prev[1]) <= maxJump) {
-            ctx.lineTo(last[0], last[1]);
-            any = true;
+          } else {
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let k = 1; k < pts.length - 1; k++) {
+              const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
+              if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > maxJump) {
+                ctx.moveTo(p2[0], p2[1]);
+                continue;
+              }
+              ctx.quadraticCurveTo(p1[0], p1[1], (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5);
+              any = true;
+            }
+            const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+            if (Math.hypot(last[0] - prev[0], last[1] - prev[1]) <= maxJump) {
+              ctx.lineTo(last[0], last[1]);
+              any = true;
+            }
           }
         } else {
           const dx = vx - ux, dy = vy - uy, len = Math.hypot(dx, dy);
           if (len > maxJump || len < 0.8) continue;
-          const nx = -dy / len, ny = dx / len;
-          const bow = Math.sin((Math.min(e[0], e[1]) * 31 + Math.max(e[0], e[1])) * 12.9898) * Math.min(len * 0.14, 9.0);
-          ctx.moveTo(ux, uy);
-          ctx.quadraticCurveTo((ux + vx) * 0.5 + nx * bow, (uy + vy) * 0.5 + ny * bow, vx, vy);
-          any = true;
+          if (usePixNet) {
+            if (!inLoadedCore((ux + vx) * 0.5, (uy + vy) * 0.5)) {
+              ctx.moveTo(snapP(ux), snapP(uy));
+              tracePixSeg(ux, uy, vx, vy, eSeed, pixSubDepth, 0.18);
+              any = true;
+            }
+          } else {
+            const nx = -dy / len, ny = dx / len;
+            const bow = Math.sin((Math.min(e[0], e[1]) * 31 + Math.max(e[0], e[1])) * 12.9898) * Math.min(len * 0.14, 9.0);
+            ctx.moveTo(ux, uy);
+            ctx.quadraticCurveTo((ux + vx) * 0.5 + nx * bow, (uy + vy) * 0.5 + ny * bow, vx, vy);
+            any = true;
+          }
         }
       }
       return any;
     };
 
     if (isNet && (this.netWeight > 0.01 || this.hoverPolity > 0)) {
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
+      ctx.lineCap = usePixNet ? "square" : "round";
+      ctx.lineJoin = usePixNet ? "miter" : "round";
       const z = this.zoom;
       const baseWScale = 0.50 + this.netWeight * 0.65;
       const baseAlpha = Math.min(1.0, 0.12 + this.netWeight * 0.88);
@@ -1484,35 +1542,19 @@ class AtlasApp {
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
             rec[tier].push(pts);
           }
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
+          ctx.lineCap = usePixNet ? "square" : "round";
+          ctx.lineJoin = usePixNet ? "miter" : "round";
           const tierSpecs = [
             { lw: Math.max(1.8, Math.min(3.8, 1.85 * zScale)), op: 0.92, foliageW: 11.0 * Math.min(1.8, zScale), foliageOp: 0.14, casing: true  },
             { lw: Math.max(1.2, Math.min(2.6, 1.25 * zScale)), op: 0.82, foliageW:  7.0 * Math.min(1.6, zScale), foliageOp: 0.11, casing: true  },
             { lw: Math.max(0.8, Math.min(1.7, 0.85 * zScale)), op: 0.68, foliageW:  4.2 * Math.min(1.4, zScale), foliageOp: 0.08, casing: false },
             { lw: Math.max(0.5, Math.min(1.1, 0.55 * zScale)), op: 0.52, foliageW:  0.0,                         foliageOp: 0.00, casing: false },
           ];
-          const landBlend = z <= 22 ? 0.0 : Math.min(1.0, (z - 22) / 55.0);
-          // Deterministic terrain-hugging fractal midpoint subdivision for zoomed-in road segments (> 22 px)
-          const subRoadSeg = (x0, y0, x1, y1, seed, depth) => {
-            const dx = x1 - x0, dy = y1 - y0;
-            const len = Math.hypot(dx, dy);
-            if (depth <= 0 || len < 20 || len > maxJump) {
-              ctx.lineTo(Math.round(x1), Math.round(y1));
-              return;
-            }
-            const h = (hash2(seed, depth, 419) - 0.5) * 0.16;
-            const mx = (x0 + x1) * 0.5 - dy * h;
-            const my = (y0 + y1) * 0.5 + dx * h;
-            subRoadSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
-            subRoadSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1);
-          };
-          const useSub = z >= 32;
-          const subDepth = z >= 180 ? 3 : (z >= 70 ? 2 : 1);
+          // Blend toward sunlit stone/earth at close zoom while keeping >= 48% vivid polity color so empire control propagates visibly!
+          const landBlend = z <= 18 ? 0.0 : Math.min(0.52, (z - 18) / 90.0);
           for (const [pid, tiers] of byPid.entries()) {
             const rgb = this.polRgb.get(pid);
             if (!rgb) continue;
-            // Macro (z <= 22): vivid saturated polity RGB; Close zoom (z >= 77): natural sunlit stone/earth road!
             const pr = Math.min(255, Math.round(rgb[0] * 1.08));
             const pg = Math.min(255, Math.round(rgb[1] * 1.02));
             const pb = Math.min(255, Math.round(rgb[2] * 1.02));
@@ -1531,13 +1573,14 @@ class AtlasApp {
                 const last = pts[pts.length - 1];
                 const [xL, yL] = this.projToScreen(...this.latLonToProj(last[1], last[0]));
                 if ((x0 < -60 && xL < -60) || (x0 > W + 60 && xL > W + 60) || (y0 < -60 && yL < -60) || (y0 > H + 60 && yL > H + 60)) continue;
-                ctx.moveTo(x0, y0);
+                ctx.moveTo(usePixNet ? snapP(x0) : x0, usePixNet ? snapP(y0) : y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
-                  else {
-                    if (useSub) subRoadSeg(px, py, xk, yk, (pid * 131 + i * 31 + k) & 65535, subDepth);
+                  if (Math.hypot(xk - px, yk - py) > maxJump || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
+                    ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                  } else {
+                    if (usePixNet) tracePixSeg(px, py, xk, yk, (pid * 131 + i * 31 + k) & 65535, pixSubDepth, 0.16);
                     else ctx.lineTo(xk, yk);
                     anyH = true;
                   }
@@ -1670,17 +1713,21 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Smoothly fade abstract macro city-to-city wires as you zoom into pixel-art landscape scale (30x -> 105x)
-        const macroFade = z <= 30 ? 1.0 : Math.max(0.10, 1.0 - (z - 30) / 80.0);
+        // Keep regional polity-colored road network integrated at regional & city zoom (blends cleanly with pixel-art roads!)
+        const macroFade = z <= 30 ? 1.0 : Math.max(0.72, 1.0 - (z - 30) / 140.0);
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
         const caseMul = (isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA)) * macroFade;
         const wBoost = isHov ? 1.28 : 1.0;
         if (alphaMul <= 0.02) continue;
 
-        const [r, g, b] = net.rgb;
-        const hiR = Math.min(255, Math.round(r * 0.58 + 110));
-        const hiG = Math.min(255, Math.round(g * 0.58 + 110));
-        const hiB = Math.min(255, Math.round(b * 0.58 + 110));
+        const [r0, g0, b0] = net.rgb;
+        const roadMix = usePixNet ? Math.min(0.46, (z - 14) / 70.0) : 0.0;
+        const r = Math.round(r0 * (1 - roadMix) + 216 * roadMix);
+        const g = Math.round(g0 * (1 - roadMix) + 200 * roadMix);
+        const b = Math.round(b0 * (1 - roadMix) + 162 * roadMix);
+        const hiR = Math.min(255, Math.round(r0 * 0.58 + 110));
+        const hiG = Math.min(255, Math.round(g0 * 0.58 + 110));
+        const hiB = Math.min(255, Math.round(b0 * 0.58 + 110));
 
         // Radial subsidiary spokes disabled (replaced by unified polity-colored real DARMC/al-Thurayya road network!)
         if (false && net.subBranches && net.subBranches.length && z >= 1.8) {
@@ -3550,7 +3597,10 @@ class AtlasApp {
           const radG = Math.max(0.032, Math.min(0.38, Math.pow(popK, 0.34) * 0.0115));
           const style = this.getCityStyle(nd);
           const isPlannedGrid = style === "eastasia" || (style === "mediterranean" && curYear < 450);
-          const hasRealPlan = !!(this.cityHfIndex && this.cityHfIndex.aliases && this.cityHfIndex.aliases[nd.name.toLowerCase()]);
+          const hasRealPlan = !!(
+            (this.cityHfIndex && this.cityHfIndex.aliases && this.cityHfIndex.aliases[nd.name.toLowerCase()])
+            || (this.cityMiniHfIndex && this.cityMiniHfIndex.cities && this.cityMiniHfIndex.cities[String(nd.id)] && this.cityMiniHfData.has(String(nd.id)))
+          );
           activeCities.push({
             id: nd.id, cgx: nd.gx, cgy: nd.gy, radG,
             gx0: nd.gx - radG * 1.35, gx1: nd.gx + radG * 1.35,
@@ -3594,6 +3644,33 @@ class AtlasApp {
               .then((ab) => {
                 if (ab) { this.metroHfData.set(ckey, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
               }).catch(() => {});
+          }
+        }
+      }
+
+      // Prepare 176 Low-Res (80x80) Real-OSM World City Heightfields (lazy-loaded on demand at zoom >= 14x!)
+      const activeMiniHfs = [];
+      if (zNow >= 14 && this.cityMiniHfIndex && this.cityMiniHfIndex.cities) {
+        const [vgx0, vgy0] = this.screenToGrid(0, 0);
+        const [vgx1, vgy1] = this.screenToGrid(W, H);
+        const minGx = Math.min(vgx0, vgx1) - 0.6, maxGx = Math.max(vgx0, vgx1) + 0.6;
+        const minGy = Math.min(vgy0, vgy1) - 0.6, maxGy = Math.max(vgy0, vgy1) + 0.6;
+        for (const [cid, meta] of Object.entries(this.cityMiniHfIndex.cities)) {
+          if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+          const buf = this.cityMiniHfData.get(cid);
+          if (buf) {
+            const popK = this.getCityUrbanK(meta.id, curYear);
+            if (popK < 2) continue;
+            const eraCut = Math.max(26, Math.min(232, Math.round(272 - Math.log1p(Math.max(3, popK)) * 25.5)));
+            activeMiniHfs.push({ id: meta.id, meta, buf, w: meta.w || 80, h: meta.h || 80, style: meta.style || "mediterranean", eraCut, popK });
+          } else if (!this.cityMiniHfLoading.has(cid) && this.cityMiniHfLoading.size < 24) {
+            this.cityMiniHfLoading.add(cid);
+            this.fetchRetry(`data/city_mini_hf/${encodeURIComponent(cid)}.bin?v=1`, 2)
+              .then((res) => res && res.ok ? res.arrayBuffer() : null)
+              .then((ab) => {
+                this.cityMiniHfLoading.delete(cid);
+                if (ab) { this.cityMiniHfData.set(cid, new Uint8Array(ab)); this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }
+              }).catch(() => { this.cityMiniHfLoading.delete(cid); });
           }
         }
       }
@@ -4079,7 +4156,82 @@ class AtlasApp {
             }
           }
 
-          // Universal Regional Material-Culture City Shader (for the other 931 world cities without a dedicated z=14/z=11 heightfield!)
+          // LOW-RES (80x80) REAL-OSM WORLD CITY SHADER (176 major cities worldwide: real OSM footprint, street layout, river & regional style!)
+          if (!handledByHf && activeMiniHfs.length) {
+            for (let mi = 0; mi < activeMiniHfs.length; mi++) {
+              const mh = activeMiniHfs[mi];
+              const m = mh.meta;
+              if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
+              const wAmt = zNow >= 450 ? 0.004 : 0.0;
+              const uf = Math.max(0, Math.min(0.9999, (gx - m.gx0) / (m.gx1 - m.gx0) + (wAmt ? (fbm5 - 0.5) * wAmt : 0)));
+              const vf = Math.max(0, Math.min(0.9999, (gy - m.gy0) / (m.gy1 - m.gy0) + (wAmt ? (fbm4 - 0.5) * wAmt : 0)));
+              const hx = Math.max(0, Math.min(mh.w - 1, Math.floor(uf * mh.w)));
+              const hy = Math.max(0, Math.min(mh.h - 1, Math.floor(vf * mh.h)));
+              const hIdx = (hy * mh.w + hx) * 4;
+              const buf = mh.buf;
+              const mat = buf[hIdx];
+              if (mat === 0) continue;
+              const hVal = buf[hIdx + 1] / 25.0;
+              const ep = buf[hIdx + 2];
+
+              if (mat === 4 && (ep < mh.eraCut - 8 || curYear < 1200)) continue;
+              if (mat === 3 && ep < mh.eraCut - 26) continue;
+              if ((mat === 7 || mat === 8) && ep < mh.eraCut) continue;
+              if (mat === 6 && ep < mh.eraCut - 18) continue;
+
+              const rNorm = Math.hypot((uf - 0.5) / 0.46, (vf - 0.5) / 0.46) + (fbm2 - 0.5) * 0.22;
+              const edgeFade = mat === 1
+                ? Math.min(1.0, Math.min(uf, 1 - uf, vf, 1 - vf) / 0.14)
+                : (rNorm <= 0.58 ? 1.0 : Math.max(0.0, 1.0 - (rNorm - 0.58) / 0.40));
+              if (edgeFade <= 0.01) continue;
+              handledByHf = true;
+
+              const st = mh.style;
+              let cr, cg, cb;
+              if (mat === 1) {
+                const hi = (((hx + hy) % 5) === 0 && hash2(hx, hy, 41) > 0.58);
+                cr = hi ? 56 : 34; cg = hi ? 114 : 84; cb = hi ? 152 : 124;
+              } else if (mat === 3 || mat === 4) {
+                cr = curYear >= 1900 ? 206 : 220;
+                cg = curYear >= 1900 ? 200 : 208;
+                cb = curYear >= 1900 ? 186 : 174;
+              } else if (mat === 6) {
+                const isTree = hash2(hx, hy, 719) > 0.64;
+                cr = isTree ? 52 : 84; cg = isTree ? 86 : 116; cb = isTree ? 40 : 62;
+              } else {
+                const subRoof = zNow >= 450 ? ((fbm6 > 0.52 ? 1 : 0) ^ ((Math.floor(gx * 620) + Math.floor(gy * 620)) & 1)) : (mat === 8 ? 1 : 0);
+                const isOuterMod = curYear >= 1915 && ep < 145;
+                if (isOuterMod && hash2(hx >> 1, hy >> 1, 521) > 0.48) {
+                  cr = subRoof ? 144 : 162; cg = subRoof ? 148 : 156; cb = subRoof ? 154 : 150;
+                } else if (st === "eastasia") {
+                  cr = subRoof ? 104 : 90; cg = subRoof ? 110 : 98; cb = subRoof ? 122 : 112;
+                } else if (st === "islamic") {
+                  cr = subRoof ? 186 : 204; cg = subRoof ? 154 : 174; cb = subRoof ? 108 : 126;
+                } else if (st === "southasia") {
+                  cr = subRoof ? 186 : 196; cg = subRoof ? 110 : 156; cb = subRoof ? 82 : 114;
+                } else if (st === "mesoamerica") {
+                  cr = subRoof ? 196 : 180; cg = subRoof ? 168 : 146; cb = subRoof ? 124 : 104;
+                } else if (st === "nweurope") {
+                  cr = subRoof ? 154 : 126; cg = subRoof ? 98 : 112; cb = subRoof ? 82 : 108;
+                } else {
+                  cr = subRoof ? 178 : 196; cg = subRoof ? 86 : 100; cb = subRoof ? 56 : 68;
+                }
+              }
+
+              const hNW = (hx > 0 && hy > 0) ? buf[((hy - 1) * mh.w + (hx - 1)) * 4 + 1] / 25.0 : hVal;
+              const hSE = (hx < mh.w - 1 && hy < mh.h - 1) ? buf[((hy + 1) * mh.w + (hx + 1)) * 4 + 1] / 25.0 : hVal;
+              const gr = zNow >= 450 ? ((fbm6 - 0.5) * 16) : ((hash2(hx, hy, 29) - 0.5) * 12);
+              const lit = Math.max(-24, Math.min(24, (hVal - hNW) * 12.0 - (hSE - hVal) * 7.0));
+              cr += gr + lit; cg += gr + lit * 0.92; cb += gr * 0.8 + lit * 0.80;
+              if (hNW > hVal + 0.9 && zNow < 1000) { cr *= 0.72; cg *= 0.72; cb *= 0.74; }
+              r = r * (1 - edgeFade) + cr * edgeFade;
+              g = g * (1 - edgeFade) + cg * edgeFade;
+              b = b * (1 - edgeFade) + cb * edgeFade;
+              break;
+            }
+          }
+
+          // Universal Regional Material-Culture City Shader (for the remaining small towns without a dedicated OSM heightfield!)
           if (!handledByHf && activeCities.length) {
             for (let ci = 0; ci < activeCities.length; ci++) {
               const ac = activeCities[ci];
@@ -4484,22 +4636,32 @@ class AtlasApp {
         strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
       }
 
-      // Pass 2: Clean satellite / pixel-art meandering river channels (fractal-subdivided ONLY at close zoom >= 48x, never drawn over open sea!)
-      const useFracRiv = z >= 48;
-      const rivSubDepth = z >= 250 ? 3 : 2;
-      const zRivScale = useFracRiv ? Math.min(3.4, 2.0 + Math.log1p((z - 48) * 0.08) * 0.75) : zMul;
+      // Pass 2: Unified Multi-Scale Rivers — sleek dark ocean-blue dendritic network at global/regional zoom (z < 20x),
+      // transitioning seamlessly into arbitrary-precision pixel-snapped fractal pixel-art rivers at city scale (z >= 20x)!
+      const useFracRiv = z >= 20;
+      const rivPixStep = z >= 120 ? 3 : 2;
+      const snapR = (v) => Math.round(v / rivPixStep) * rivPixStep;
+      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 10)))) : 0;
+      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 20) / 55.0) : 0.0;
+      const zRivScale = useFracRiv ? Math.min(3.6, 1.85 + Math.log1p((z - 20) * 0.08) * 0.78) : zMul;
       const bWidths = [0.55 * zRivScale, 1.0 * zRivScale, 1.65 * zRivScale, 2.45 * zRivScale];
+      const mixRivCol = (r0, g0, b0, a) => {
+        const mr = Math.round(r0 * (1 - rivPixBlend) + 34 * rivPixBlend);
+        const mg = Math.round(g0 * (1 - rivPixBlend) + 84 * rivPixBlend);
+        const mb = Math.round(b0 * (1 - rivPixBlend) + 124 * rivPixBlend);
+        return `rgba(${mr}, ${mg}, ${mb}, ${a})`;
+      };
       const bCols = [
-        "rgba(26, 62, 92, 0.72)",
-        "rgba(20, 52, 80, 0.84)",
-        "rgba(16, 44, 70, 0.92)",
-        "rgba(13, 38, 62, 0.96)",
+        mixRivCol(22, 54, 84, 0.76),
+        mixRivCol(17, 46, 74, 0.86),
+        mixRivCol(14, 40, 66, 0.94),
+        mixRivCol(12, 34, 58, 0.98),
       ];
       const subRivSeg = (x0, y0, x1, y1, seed, depth) => {
         const dx = x1 - x0, dy = y1 - y0;
         const len = Math.hypot(dx, dy);
-        if (depth <= 0 || len < 14) {
-          ctx.lineTo(Math.round(x1), Math.round(y1));
+        if (depth <= 0 || len <= rivPixStep * 4) {
+          ctx.lineTo(snapR(x1), snapR(y1));
           return;
         }
         const h = (hash2(seed, depth, 607) - 0.5) * 0.24;
@@ -4508,6 +4670,8 @@ class AtlasApp {
         subRivSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
         subRivSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1);
       };
+      ctx.lineCap = useFracRiv ? "square" : "round";
+      ctx.lineJoin = useFracRiv ? "miter" : "round";
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
@@ -4559,16 +4723,16 @@ class AtlasApp {
             const mc = Math.round(mgx), mr = Math.round(mgy);
             if (mc >= 0 && mc < this.cols && mr >= 0 && mr < this.rows && this.terrain[(mr * this.cols + mc) * 4] <= 1) continue;
           }
-          ctx.moveTo(useFracRiv ? Math.round(x0) : x0, useFracRiv ? Math.round(y0) : y0);
+          ctx.moveTo(useFracRiv ? snapR(x0) : x0, useFracRiv ? snapR(y0) : y0);
           if (useFracRiv) subRivSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth);
           else ctx.lineTo(x1, y1);
         }
         ctx.lineWidth = lw;
         ctx.strokeStyle = bCols[bi];
         ctx.stroke();
-        if (useFracRiv && lw >= 2.4) {
-          ctx.lineWidth = Math.max(0.9, lw * 0.36);
-          ctx.strokeStyle = "rgba(68, 128, 168, 0.42)";
+        if (useFracRiv && lw >= 2.0) {
+          ctx.lineWidth = Math.max(1.0, lw * 0.34);
+          ctx.strokeStyle = `rgba(72, 134, 172, ${(0.22 + rivPixBlend * 0.32).toFixed(2)})`;
           ctx.stroke();
         }
       }
