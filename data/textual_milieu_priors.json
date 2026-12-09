@@ -1,0 +1,210 @@
+{
+  "source_counts": {
+    "extant": 880,
+    "lost_tagged": 31,
+    "everyday_artifacts": 130,
+    "everyday_collections": {
+      "Cuneiform Tablet": 130
+    }
+  },
+  "era_milieus": [
+    {
+      "era": "Bronze & Early Iron (-1800..-500)",
+      "y0": -1800,
+      "y1": -500,
+      "functional_literacy_pct": 1.5,
+      "everyday_genres": [
+        "Cuneiform copper/grain complaint",
+        "Temple ration ledger",
+        "Merchant caravan contract",
+        "Royal boundary stele"
+      ],
+      "active_concepts": [
+        "sexagesimal_arithmetic",
+        "land_surveying",
+        "omen_astrology"
+      ]
+    },
+    {
+      "era": "Classical & Hellenistic (-500..0)",
+      "y0": -500,
+      "y1": 0,
+      "functional_literacy_pct": 8.5,
+      "everyday_genres": [
+        "Oxyrhynchus grain receipt",
+        "Private family letter",
+        "Curse tablet / market graffiti",
+        "Civic decree & ostrakon"
+      ],
+      "active_concepts": [
+        "axiomatic_deduction",
+        "method_of_exhaustion",
+        "conic_sections",
+        "trigonometric_chords"
+      ]
+    },
+    {
+      "era": "High Roman Imperial (1..400 CE)",
+      "y0": 1,
+      "y1": 400,
+      "functional_literacy_pct": 11.0,
+      "everyday_genres": [
+        "Vindolanda garrison supply note",
+        "Birthday invitation / soldier letter",
+        "Tax receipt & dowry contract",
+        "Tavern wall graffiti & election slogan"
+      ],
+      "active_concepts": [
+        "heron_geodesy",
+        "ptolemaic_astronomy",
+        "roman_civil_law",
+        "syncopated_algebra"
+      ]
+    },
+    {
+      "era": "Early Medieval Bottleneck (401..850 CE)",
+      "y0": 401,
+      "y1": 850,
+      "functional_literacy_pct": 2.5,
+      "everyday_genres": [
+        "Monastic land-grant charter",
+        "Witness list with Leitnamen",
+        "Saints' life / miracle chronicle",
+        "Royal capitulary / tribute tally"
+      ],
+      "active_concepts": [
+        "computus_calendar",
+        "latin_grammar_trivium",
+        "patristic_exegesis",
+        "abbasid_translation_wave"
+      ]
+    },
+    {
+      "era": "High Medieval Revival (851..1500 CE)",
+      "y0": 851,
+      "y1": 1500,
+      "functional_literacy_pct": 7.0,
+      "everyday_genres": [
+        "Manorial court roll & rent dispute",
+        "Guild apprenticeship indenture",
+        "Merchant double-entry bill",
+        "Parish baptism/burial tally"
+      ],
+      "active_concepts": [
+        "arabic_algebra_reception",
+        "scholastic_logic",
+        "double_entry_accounting",
+        "perspective_geometry"
+      ]
+    }
+  ],
+  "greek_math_inpainting": [
+    {
+      "id": "euclid_por",
+      "year": -290,
+      "author": "Euclid",
+      "title": "Porisms",
+      "n_avail_prereq_concepts": 13,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Pappus",
+        "Proclus"
+      ],
+      "overdetermination": 0.96,
+      "verdict": "High (Tightly Overdetermined)",
+      "target_concepts": [
+        "projective_invariants",
+        "cross_ratio_proto",
+        "locus_conditions"
+      ]
+    },
+    {
+      "id": "archimedes_b",
+      "year": -245,
+      "author": "Archimedes",
+      "title": "On Balances & Semi-Regular Polyhedra",
+      "n_avail_prereq_concepts": 13,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Pappus",
+        "Heron"
+      ],
+      "overdetermination": 0.96,
+      "verdict": "High (Tightly Overdetermined)",
+      "target_concepts": [
+        "lever_equilibrium_proofs",
+        "13_archimedean_solids"
+      ]
+    },
+    {
+      "id": "hipparchus_c",
+      "year": -140,
+      "author": "Hipparchus",
+      "title": "12-Book Table of Chords",
+      "n_avail_prereq_concepts": 21,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Ptolemy",
+        "Theon"
+      ],
+      "overdetermination": 0.96,
+      "verdict": "High (Tightly Overdetermined)",
+      "target_concepts": [
+        "trigonometric_chords",
+        "half_angle_formula",
+        "spherical_astronomy"
+      ]
+    },
+    {
+      "id": "apollonius_t",
+      "year": -195,
+      "author": "Apollonius",
+      "title": "Tangencies (On Contacts)",
+      "n_avail_prereq_concepts": 21,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Pappus"
+      ],
+      "overdetermination": 0.91,
+      "verdict": "High (Tightly Overdetermined)",
+      "target_concepts": [
+        "three_circle_tangent_problem",
+        "inversion_proto"
+      ]
+    },
+    {
+      "id": "euclid_surf",
+      "year": -290,
+      "author": "Euclid",
+      "title": "Surface-Loci",
+      "n_avail_prereq_concepts": 13,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Pappus"
+      ],
+      "overdetermination": 0.79,
+      "verdict": "Moderate (Partial Lemmas)",
+      "target_concepts": [
+        "quadric_surfaces",
+        "cylindrical_conical_loci"
+      ]
+    },
+    {
+      "id": "apollonius_p",
+      "year": -195,
+      "author": "Apollonius",
+      "title": "Plane Loci",
+      "n_avail_prereq_concepts": 21,
+      "prereq_surv_frac": 1.0,
+      "cited_by": [
+        "Pappus"
+      ],
+      "overdetermination": 0.79,
+      "verdict": "Moderate (Partial Lemmas)",
+      "target_concepts": [
+        "circle_of_apollonius",
+        "homothety_loci"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,149 @@
+{
+  "urban_regimes": {
+    "Classical_Palimpsest": {
+      "target_h_orient": 0.967,
+      "target_grid_score": 0.211,
+      "target_bld_cov": 0.29,
+      "mean_seg_norm": 0.029,
+      "sample_cities": [
+        "Rome"
+      ]
+    },
+    "Roman_Grid_Core": {
+      "target_h_orient": 0.92,
+      "target_grid_score": 0.268,
+      "target_bld_cov": 0.324,
+      "mean_seg_norm": 0.031,
+      "sample_cities": [
+        "Trier",
+        "Ravenna",
+        "Florence"
+      ]
+    },
+    "Islamic_Courtyard_Core": {
+      "target_h_orient": 0.782,
+      "target_grid_score": 0.482,
+      "target_bld_cov": 0.212,
+      "mean_seg_norm": 0.056,
+      "sample_cities": [
+        "Damascus"
+      ]
+    },
+    "Mediterranean_Peninsula": {
+      "target_h_orient": 0.976,
+      "target_grid_score": 0.172,
+      "target_bld_cov": 0.259,
+      "mean_seg_norm": 0.037,
+      "sample_cities": [
+        "Constantinople"
+      ]
+    },
+    "Medieval_European_Organic": {
+      "target_h_orient": 0.812,
+      "target_grid_score": 0.418,
+      "target_bld_cov": 0.48,
+      "mean_seg_norm": 0.032,
+      "sample_cities": [
+        "London",
+        "Paris"
+      ]
+    }
+  },
+  "city_fingerprints": [
+    {
+      "h_orient": 0.967,
+      "grid_score": 0.211,
+      "mean_seg": 0.029,
+      "total_street_len": 48.56,
+      "bld_cov": 0.29,
+      "n_streets": 345,
+      "n_buildings": 1055,
+      "city": "Rome",
+      "regime": "Classical_Palimpsest"
+    },
+    {
+      "h_orient": 0.929,
+      "grid_score": 0.265,
+      "mean_seg": 0.03,
+      "total_street_len": 59.18,
+      "bld_cov": 0.355,
+      "n_streets": 492,
+      "n_buildings": 1100,
+      "city": "Trier",
+      "regime": "Roman_Grid_Core"
+    },
+    {
+      "h_orient": 0.832,
+      "grid_score": 0.35,
+      "mean_seg": 0.022,
+      "total_street_len": 54.53,
+      "bld_cov": 0.608,
+      "n_streets": 700,
+      "n_buildings": 798,
+      "city": "London",
+      "regime": "Medieval_European_Organic"
+    },
+    {
+      "h_orient": 0.793,
+      "grid_score": 0.487,
+      "mean_seg": 0.041,
+      "total_street_len": 51.26,
+      "bld_cov": 0.353,
+      "n_streets": 305,
+      "n_buildings": 702,
+      "city": "Paris",
+      "regime": "Medieval_European_Organic"
+    },
+    {
+      "h_orient": 0.911,
+      "grid_score": 0.299,
+      "mean_seg": 0.037,
+      "total_street_len": 60.64,
+      "bld_cov": 0.241,
+      "n_streets": 368,
+      "n_buildings": 1100,
+      "city": "Ravenna",
+      "regime": "Roman_Grid_Core"
+    },
+    {
+      "h_orient": 0.919,
+      "grid_score": 0.239,
+      "mean_seg": 0.027,
+      "total_street_len": 73.75,
+      "bld_cov": 0.375,
+      "n_streets": 700,
+      "n_buildings": 1100,
+      "city": "Florence",
+      "regime": "Roman_Grid_Core"
+    },
+    {
+      "h_orient": 0.782,
+      "grid_score": 0.482,
+      "mean_seg": 0.056,
+      "total_street_len": 60.79,
+      "bld_cov": 0.212,
+      "n_streets": 262,
+      "n_buildings": 642,
+      "city": "Damascus",
+      "regime": "Islamic_Courtyard_Core"
+    },
+    {
+      "h_orient": 0.976,
+      "grid_score": 0.172,
+      "mean_seg": 0.037,
+      "total_street_len": 73.35,
+      "bld_cov": 0.259,
+      "n_streets": 544,
+      "n_buildings": 1100,
+      "city": "Constantinople",
+      "regime": "Mediterranean_Peninsula"
+    }
+  ],
+  "tobler_road_calibration": {
+    "n_darmc_roads": 30,
+    "straight_line_err_km": 11.77,
+    "best_beta_slope": 1.5,
+    "best_elev_pen": 1.0,
+    "calibrated_err_km": 12.43
+  }
+}

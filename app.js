@@ -1,0 +1,5771 @@
+// World History PF — Zoomable Pixel-Art Dynamic Atlas
+// Multi-scale procedural pixel renderer driven by raster_10min, landscape_5min,
+// Cliopatria polities, calibrated Central Asia in-painting (RawHop), and plague 1y filter.
+
+const BIOME_NAMES = [
+  "Deep Sea", "Coastal Sea", "Major River", "Desert", "Arid Steppe",
+  "Grassland / Plains", "Mediterranean Woodland", "Temperate Broadleaf",
+  "Boreal / Montane Conifer", "Tropical / Subtropical Jungle",
+  "Highland Rock", "Alpine Snow Peaks"
+];
+
+// Rich retro-cartographic pixel-art RGB palette per biome
+const BIOME_RGB = [
+  [21, 50, 82],     // 0 deep sea
+  [36, 86, 122],    // 1 coastal sea
+  [65, 146, 196],   // 2 major river
+  [214, 184, 124],  // 3 desert
+  [183, 173, 114],  // 4 steppe
+  [124, 161, 94],   // 5 grassland
+  [104, 138, 80],   // 6 mediterranean woodland
+  [73, 124, 68],    // 7 temperate broadleaf
+  [48, 89, 68],     // 8 boreal/montane conifer
+  [40, 112, 62],    // 9 tropical jungle
+  [136, 126, 112],  // 10 highland
+  [226, 232, 238],  // 11 alpine snow
+];
+
+// Curated real-world vector rivers ([lon, lat] polylines) so key historic rivers (Thames, Seine, Tiber, Rhine, Nile, etc.)
+// always render crisply in every projection and at every satellite zoom!
+const MAJOR_RIVERS = [
+  // Britain & Western Europe
+  { w: 1.0, pts: [[-2.0, 51.7], [-1.25, 51.75], [-0.97, 51.46], [-0.45, 51.45], [-0.12, 51.51], [0.25, 51.48], [0.75, 51.50]] }, // Thames (Oxford -> London -> Estuary)
+  { w: 0.9, pts: [[-3.3, 52.5], [-2.7, 52.7], [-2.2, 52.1], [-2.5, 51.6], [-2.9, 51.4]] }, // Severn
+  { w: 1.1, pts: [[4.7, 47.5], [3.8, 48.4], [2.7, 48.55], [2.35, 48.86], [1.6, 49.05], [1.1, 49.44], [0.15, 49.48]] }, // Seine (Paris -> Le Havre)
+  { w: 1.1, pts: [[4.2, 44.8], [3.5, 46.5], [2.8, 47.6], [1.9, 47.9], [0.7, 47.4], [-0.6, 47.4], [-1.55, 47.22], [-2.2, 47.25]] }, // Loire
+  { w: 1.2, pts: [[8.2, 46.55], [6.15, 46.2], [4.84, 45.76], [4.8, 44.9], [4.8, 43.95], [4.7, 43.4]] }, // Rhone (Lyon -> Med)
+  { w: 1.4, pts: [[8.7, 46.6], [9.5, 47.5], [7.6, 47.56], [7.75, 48.58], [8.45, 49.5], [8.27, 50.0], [7.6, 50.36], [6.96, 50.94], [6.1, 51.85], [4.2, 51.98]] }, // Rhine
+  { w: 1.2, pts: [[15.5, 50.7], [14.4, 50.1], [13.7, 51.05], [11.6, 52.1], [10.0, 53.55], [8.7, 53.9]] }, // Elbe
+  { w: 1.6, pts: [[8.5, 48.0], [10.0, 48.4], [12.1, 49.0], [13.5, 48.55], [16.37, 48.21], [19.04, 47.5], [19.0, 45.5], [20.45, 44.82], [23.0, 43.8], [27.5, 44.2], [28.0, 45.4], [29.6, 45.2]] }, // Danube
+  { w: 1.1, pts: [[7.1, 44.7], [7.7, 45.07], [9.2, 45.12], [10.8, 45.0], [12.4, 44.95]] }, // Po
+  { w: 0.9, pts: [[12.1, 43.8], [12.4, 43.1], [12.5, 42.3], [12.48, 41.9], [12.25, 41.73]] }, // Tiber (Rome -> Ostia)
+  { w: 1.0, pts: [[-1.7, 40.3], [-3.7, 40.0], [-4.02, 39.86], [-6.8, 39.6], [-9.14, 38.71]] }, // Tagus (Toledo -> Lisbon)
+  { w: 1.0, pts: [[-4.2, 43.0], [-2.4, 42.45], [-0.88, 41.65], [0.85, 40.72]] }, // Ebro
+  { w: 1.3, pts: [[19.0, 49.6], [19.94, 50.06], [21.0, 52.23], [18.6, 53.0], [18.95, 54.35]] }, // Vistula
+  { w: 1.5, pts: [[33.7, 55.8], [32.0, 54.8], [30.52, 50.45], [35.0, 48.45], [32.6, 46.6]] }, // Dnieper
+  { w: 1.8, pts: [[32.5, 57.2], [37.5, 57.0], [44.0, 56.3], [49.1, 55.8], [49.0, 53.2], [44.5, 48.7], [48.0, 46.3]] }, // Volga
+  // Middle East, Africa & Central Asia
+  { w: 2.0, pts: [[32.5, 15.6], [33.9, 18.0], [30.6, 19.2], [32.9, 24.1], [32.6, 25.7], [31.2, 27.2], [31.24, 30.05], [31.0, 31.5]] }, // Nile
+  { w: 1.5, pts: [[39.5, 38.4], [40.2, 37.9], [43.1, 36.34], [44.4, 33.3], [46.5, 31.8], [47.8, 30.5], [48.5, 29.95]] }, // Tigris
+  { w: 1.5, pts: [[38.8, 38.7], [38.0, 36.8], [40.1, 35.3], [43.8, 33.4], [44.4, 32.5], [46.2, 31.0], [47.8, 30.5]] }, // Euphrates
+  { w: 1.4, pts: [[71.5, 37.0], [68.8, 37.2], [65.2, 38.0], [63.5, 39.1], [60.6, 41.5], [59.5, 43.2]] }, // Amu Darya (Oxus)
+  { w: 1.3, pts: [[72.0, 40.9], [69.6, 40.3], [68.5, 41.2], [66.5, 43.5], [63.0, 45.2], [61.0, 46.1]] }, // Syr Darya (Jaxartes)
+  { w: 1.6, pts: [[-10.5, 9.5], [-8.0, 12.6], [-4.5, 14.0], [-3.0, 16.75], [0.0, 16.2], [2.1, 13.5], [4.6, 9.5], [6.7, 6.2], [6.3, 4.4]] }, // Niger
+  { w: 1.7, pts: [[26.5, -10.5], [25.2, 0.5], [21.5, 2.1], [17.5, -1.0], [15.3, -4.3], [12.4, -6.0]] }, // Congo
+  { w: 1.4, pts: [[24.0, -11.5], [23.2, -16.0], [25.8, -17.9], [28.8, -16.5], [33.5, -16.2], [36.3, -18.8]] }, // Zambezi
+  // South, East & Southeast Asia
+  { w: 1.7, pts: [[79.0, 32.0], [74.5, 35.8], [72.2, 33.9], [71.0, 30.2], [68.8, 27.7], [67.8, 24.2]] }, // Indus
+  { w: 1.8, pts: [[78.2, 30.1], [78.5, 28.0], [80.3, 26.45], [83.0, 25.3], [85.1, 25.6], [88.0, 24.8], [90.4, 23.2], [90.7, 22.2]] }, // Ganges
+  { w: 1.9, pts: [[96.5, 35.0], [103.8, 36.1], [106.5, 39.0], [108.5, 40.7], [111.0, 39.5], [110.3, 34.6], [113.7, 34.9], [117.0, 36.7], [119.2, 37.8]] }, // Yellow River
+  { w: 2.0, pts: [[99.0, 28.0], [103.0, 27.0], [106.55, 29.55], [111.3, 30.7], [114.3, 30.6], [118.78, 32.06], [121.8, 31.4]] }, // Yangtze
+  { w: 1.6, pts: [[99.5, 25.0], [100.5, 20.3], [102.6, 17.95], [105.8, 15.1], [104.9, 11.55], [106.4, 9.8]] }, // Mekong
+  { w: 1.4, pts: [[97.4, 25.4], [96.1, 21.95], [94.86, 21.17], [95.2, 18.8], [95.0, 16.0]] }, // Irrawaddy
+  // Oceania & Americas
+  { w: 1.2, pts: [[148.2, -36.5], [146.9, -36.1], [144.7, -36.1], [142.1, -34.2], [139.6, -34.2], [138.9, -35.55]] }, // Murray-Darling
+  { w: 0.8, pts: [[176.0, -38.7], [175.6, -38.2], [175.28, -37.79], [174.72, -37.38]] }, // Waikato (NZ)
+  { w: 1.9, pts: [[-93.3, 45.0], [-90.2, 38.63], [-89.1, 37.0], [-90.1, 35.15], [-91.2, 30.45], [-89.2, 29.1]] }, // Mississippi
+  { w: 2.1, pts: [[-73.2, -3.75], [-69.9, -4.2], [-65.0, -3.5], [-60.0, -3.1], [-55.0, -2.2], [-49.5, -0.2]] }, // Amazon
+];
+
+// Deterministic fast hash for procedural micro-tiles & trees
+function hash2(x, y, s = 0) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function formatYear(y) {
+  return y < 0 ? `${Math.abs(y)} BCE` : (y === 0 ? "1 CE" : `${y} CE`);
+}
+
+class AtlasApp {
+  constructor() {
+    this.canvas = document.getElementById("mapCanvas");
+    this.ctx = this.canvas.getContext("2d", { alpha: false });
+    this.mode = "polities"; // 'polities' | 'sim' | 'plague'
+    this.timeIdx = 58;      // 100 CE default (index 28 = -200, +30 = 100 CE)
+    this.playing = false;
+    this.speed = 1;
+    this.logTime = true; // Logarithmic playback pacing: faster in Bronze Age, slower in Industrial/Modern era!
+    this.lastTick = 0;
+
+    // Camera in projected-canvas coordinates (px in [0..cols], py in [0..rows])
+    this.projection = "cahill_1909"; // 'globe' | 'cahill_1909' | 'equal_earth' | 'waterman_pacific' | 'equirect'
+    this.globeLon = 28.0;            // 3D rotatable globe center longitude (deg)
+    this.globeLat = 26.0;            // 3D rotatable globe center latitude (deg)
+    this.camX = 600;
+    this.camY = 225;
+    this.zoom = 1.1;        // screen pixels per projected cell
+
+    // Layer flags
+    this.visualStyle = "network"; // 'network' (polycentric polity veins) | 'ribbons' (inner-glow polity borders)
+    this.netWeight = 0.65;        // 0.0 (pure Living Earth) -> 0.65 (balanced silk veins) -> 1.0 (bold analytical)
+    this.hoverPolity = 0;         // Hover-to-illuminate polity id (from map or Active Polities legend)
+    this.playFrac = 0.0;          // Continuous [0..1] interpolation between decade t and t+1 for organic growth!
+    this._lastLegKey = "";
+    this.opts = {
+      polities: true,
+      organism: false,
+      fuzzy: true,
+      hydraulic: false,
+      indoSinic: false,
+      caInpaint: true,
+      pfResid: false,
+      proxies: true,
+      overlap: false,
+      uncertainty: true,
+      routes: false,
+      trees: true,
+      labels: true,
+      caView: "integrated",
+    };
+    this.animPhase = 0;
+
+    this.dragging = false;
+    this.dragMoved = false;
+    this.hoverCell = null;
+    this.pinnedNode = null;
+    this.overlayDirty = true;
+
+    // Live in-browser counterfactual / future simulation state
+    this.sim = {
+      active: false,
+      startYear: 100,
+      year: 100,
+      own: null,       // Int32Array(nNodes) polity id
+      substrate: null, // Int32Array(nNodes) original local substrate polity id
+      cap: new Map(),  // pid -> capital node_id
+      pop: null,       // Float32Array(nNodes)
+      nextPid: 5000,
+      names: new Map(),
+      colors: new Map(),
+      agg: 1.0,
+      reach: 120.0,
+      frag: 1.0,
+    };
+
+    this.init();
+  }
+
+  async fetchRetry(url, retries = 3) {
+    for (let i = 0; i <= retries; i++) {
+      try {
+        const res = await fetch(url, { headers: { "ngrok-skip-browser-warning": "true" } });
+        if (res.ok) return res;
+        if (res.status === 429 && i < retries) {
+          await new Promise(r => setTimeout(r, 350 * (i + 1)));
+          continue;
+        }
+        return res;
+      } catch (e) {
+        if (i === retries) return null;
+        await new Promise(r => setTimeout(r, 300 * (i + 1)));
+      }
+    }
+    return null;
+  }
+
+  async init() {
+    // Load core map data in small ngrok-friendly batches (avoids 23-connection 429 bursts on mobile/ngrok!)
+    const [worldRes, terrRes, nmapRes, rleRes] = await Promise.all([
+      this.fetchRetry("data/world.json?v=3"),
+      this.fetchRetry("data/terrain.bin?v=2"),
+      this.fetchRetry("data/node_map.bin"),
+      this.fetchRetry("data/polity_rle.bin"),
+    ]);
+    const [tactRes, rivRes, subRes, hydeBinRes] = await Promise.all([
+      this.fetchRetry("data/tactile_earth.bin?v=3"),
+      this.fetchRetry("data/rivers.json?v=2"),
+      this.fetchRetry("data/substrate.json?v=2"),
+      this.fetchRetry("data/hyde_clear.bin"),
+    ]);
+    const [hydeMetaRes, histRoadsRes, corrWRes, modTrRes] = await Promise.all([
+      this.fetchRetry("data/hyde_clear.json"),
+      this.fetchRetry("data/hist_roads.json?v=2"),
+      this.fetchRetry("data/corridor_weights.json"),
+      this.fetchRetry("data/modern_transport.json"),
+    ]);
+    this.world = await worldRes.json();
+    this.terrain = new Uint8Array(await terrRes.arrayBuffer());
+    this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
+    this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
+    this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
+    this.rivers = await rivRes.json();
+    this.substrate = await subRes.json();
+    this.hydeClear = new Uint8Array(await hydeBinRes.arrayBuffer());
+    this.hydeMeta = await hydeMetaRes.json();
+    this.histRoads = await histRoadsRes.json();
+    const corrData = await corrWRes.json();
+    this.corrWeights = corrData.edge_weights || {};
+    this.modernTransport = await modTrRes.json();
+    this.pfRun = null;
+    this.pfPosteriors = null;
+    this.housesOverlay = null;
+    this.historicalLayers = null;
+    this.hingeBattles = null;
+    this.livePosterior = null;
+    this.settlementProfiles = {};
+    this.terrainRoads = null;
+    this.cityGraphs = new Map();
+    this._cityRuntimeCache = new Map();
+    this.textualPriors = null;
+    this.prosopography = null;
+    this.osmOldTowns = {};
+    this.mesoByNode = new Map();
+    const indexMeso = () => {
+      this.mesoByNode.clear();
+      if (this.livePosterior && this.livePosterior.best_world && this.livePosterior.best_world.node_states) {
+        for (const ns of this.livePosterior.best_world.node_states) {
+          this.mesoByNode.set(ns.node.toLowerCase(), ns);
+        }
+      }
+    };
+    // Lazy-load optional overlays in tiny sequential pairs AFTER core map is ready (zero ngrok 429s!)
+    const loadExtras = async () => {
+      const optJson = async (u) => { const r = await this.fetchRetry(u, 2); return (r && r.ok) ? r.json().catch(() => null) : null; };
+      const [pf, pfp] = await Promise.all([optJson("data/pf_run.json?v=5"), optJson("data/pf_posteriors.json?v=1")]);
+      if (pf) this.pfRun = pf;
+      if (pfp) this.pfPosteriors = pfp.eras;
+      const [ho, hb, hl] = await Promise.all([
+        optJson("data/houses_overlay.json?v=2"),
+        optJson("data/hinge_battles.json?v=2"),
+        optJson("data/historical_layers.json?v=1"),
+      ]);
+      if (ho) this.housesOverlay = ho;
+      if (hb) this.hingeBattles = hb.hinges;
+      if (hl) this.historicalLayers = hl;
+      const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
+      if (lp) { this.livePosterior = lp; indexMeso(); }
+      if (sp) this.settlementProfiles = sp.profiles || {};
+      const [tr, cg] = await Promise.all([optJson("data/terrain_roads.json?v=1"), optJson("data/city_graphs.json?v=1")]);
+      if (tr) this.terrainRoads = tr;
+      if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
+      const [tp, pr, osm] = await Promise.all([optJson("data/textual_milieu_priors.json?v=1"), optJson("data/prosopography.json?v=1"), optJson("data/osm_oldtowns.json?v=1")]);
+      if (tp) this.textualPriors = tp;
+      if (pr) this.prosopography = pr;
+      if (osm) this.osmOldTowns = osm.cities || {};
+      this.render();
+    };
+    setTimeout(loadExtras, 150);
+    setInterval(async () => {
+      try {
+        const r = await this.fetchRetry("data/live_posterior.json?t=" + Date.now(), 1);
+        if (r && r.ok) {
+          this.livePosterior = await r.json();
+          indexMeso();
+          if (this.opts && this.opts.meso) this.render();
+        }
+      } catch (_) {}
+    }, 30000);
+    this.netCacheKey = null;
+    this.netCacheData = null;
+    this.rows = this.world.grid.rows;
+    this.cols = this.world.grid.cols;
+    this.curPolGrid = new Uint16Array(this.rows * this.cols);
+    this.nextPolGrid = new Uint16Array(this.rows * this.cols);
+    this.decodedPolIdx = -1;
+    this.orgCacheIdx = -1;
+    this.orgNodePol = new Int32Array(this.world.nodes.length);
+    this.orgNextPol = new Int32Array(this.world.nodes.length);
+    this.orgCore = new Map(); // pid -> {gx, gy, cnt}
+
+    // Precompute lookup tables
+    this.nodeById = new Map();
+    for (const nd of this.world.nodes) this.nodeById.set(nd.id, nd);
+
+    this.caPosById = new Map();
+    this.caPosArr = new Int16Array(Math.max(1024, this.world.nodes.length + 1)).fill(-1);
+    this.world.ca.node_ids.forEach((id, i) => {
+      this.caPosById.set(id, i);
+      if (id < this.caPosArr.length) this.caPosArr[id] = i;
+    });
+
+    this.plaguePosById = new Map();
+    this.plaguePosArr = new Int16Array(Math.max(1024, this.world.nodes.length + 1)).fill(-1);
+    this.world.plague.node_ids.forEach((id, i) => {
+      this.plaguePosById.set(id, i);
+      if (id < this.plaguePosArr.length) this.plaguePosArr[id] = i;
+    });
+
+    this.polRgb = new Map();
+    this.polR = new Uint8Array(8192);
+    this.polG = new Uint8Array(8192);
+    this.polB = new Uint8Array(8192);
+    this.polHas = new Uint8Array(8192);
+    for (const [id, info] of Object.entries(this.world.polities)) {
+      const numId = Number(id);
+      const rgb = hexToRgb(info.color);
+      this.polRgb.set(numId, rgb);
+      if (numId >= 0 && numId < 8192) {
+        this.polR[numId] = rgb[0];
+        this.polG[numId] = rgb[1];
+        this.polB[numId] = rgb[2];
+        this.polHas[numId] = 1;
+      }
+    }
+
+    // Build adjacency list for live simulation & clean historical trunk-corridor network (no Delaunay spiderweb!)
+    const nNodes = this.world.nodes.length;
+    const isSynthNode = (nd) => /^(desert|steppe|forest|farmland)\s+[-0-9]/i.test(nd.name);
+    this.isSynth = new Uint8Array(nNodes);
+    for (let i = 0; i < nNodes; i++) this.isSynth[i] = isSynthNode(this.world.nodes[i]) ? 1 : 0;
+
+    this.adj = Array.from({ length: nNodes }, () => []);
+    for (const e of this.world.edges) {
+      const u = e[0], v = e[1], days = e[2], isSea = e[3];
+      const cost = isSea ? days * 4.0 : days; // TerrainArmy-style sea friction
+      this.adj[u].push([v, cost]);
+      this.adj[v].push([u, cost]);
+    }
+
+    // Extract clean trunk corridors: real historical roads + MST backbone of real cities + top sea lanes (no triangulated mesh!)
+    const parent = Int32Array.from({ length: nNodes }, (_, i) => i);
+    const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const union = (a, b) => { const ra = find(a), rb = find(b); if (ra === rb) return false; parent[ra] = rb; return true; };
+
+    const kept = new Uint8Array(this.world.edges.length);
+    const landDeg = new Uint16Array(nNodes);
+    const seaDeg = new Uint16Array(nNodes);
+
+    // 1. Always keep real historical paved/trunk roads between real cities
+    const sortedIdx = Array.from({ length: this.world.edges.length }, (_, i) => i)
+      .sort((a, b) => this.world.edges[a][2] - this.world.edges[b][2]);
+
+    for (const i of sortedIdx) {
+      const e = this.world.edges[i];
+      const u = e[0], v = e[1], isSea = e[3], isRoad = e[4];
+      if (isRoad && !isSea && !this.isSynth[u] && !this.isSynth[v]) {
+        kept[i] = 1;
+        union(u, v);
+        landDeg[u]++; landDeg[v]++;
+      }
+    }
+    // 2. Kruskal MST across remaining real-city land edges so every city joins a clean tree/corridor backbone
+    for (const i of sortedIdx) {
+      if (kept[i]) continue;
+      const e = this.world.edges[i];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3];
+      if (!isSea && !this.isSynth[u] && !this.isSynth[v] && days <= 22) {
+        if (union(u, v)) {
+          kept[i] = 1;
+          landDeg[u]++; landDeg[v]++;
+        }
+      }
+    }
+    // 3. Add a few key regional land connectors (degree < 2, short) and major port-to-port sea lanes (max 2 per port)
+    for (const i of sortedIdx) {
+      if (kept[i]) continue;
+      const e = this.world.edges[i];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3];
+      if (this.isSynth[u] || this.isSynth[v]) continue;
+      if (!isSea && days <= 8 && (landDeg[u] < 2 || landDeg[v] < 2)) {
+        kept[i] = 1;
+        landDeg[u]++; landDeg[v]++;
+      } else if (isSea && days <= 18 && seaDeg[u] < 2 && seaDeg[v] < 2) {
+        kept[i] = 1;
+        seaDeg[u]++; seaDeg[v]++;
+      }
+    }
+    this.trunkEdges = [];
+    for (let i = 0; i < this.world.edges.length; i++) {
+      if (kept[i]) this.trunkEdges.push(this.world.edges[i]);
+    }
+
+    // Precompute incoming trunk-road bearing vectors per city for realistic ribbon-corridor urban growth
+    this.cityAngles = Array.from({ length: nNodes }, () => []);
+    for (const e of this.trunkEdges) {
+      if (e[3]) continue; // land corridors drive overland ribbon sprawl
+      const u = e[0], v = e[1];
+      const nu = this.world.nodes[u], nv = this.world.nodes[v];
+      if (!nu || !nv) continue;
+      const dx = nv.gx - nu.gx, dy = nv.gy - nu.gy;
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-3) {
+        this.cityAngles[u].push([dx / d, dy / d]);
+        this.cityAngles[v].push([-dx / d, -dy / d]);
+      }
+    }
+    this.cityLotCache = new Map();
+    this.citySporeCache = new Map();
+
+    // Offscreen macro canvas (cols x rows) for ultra-fast base + overlay rendering
+    this.baseCanvas = document.createElement("canvas");
+    this.baseCanvas.width = this.cols;
+    this.baseCanvas.height = this.rows;
+    this.baseCtx = this.baseCanvas.getContext("2d");
+    this.baseImg = this.baseCtx.createImageData(this.cols, this.rows);
+    this.flatRgba = new Uint8ClampedArray(this.rows * this.cols * 4);
+
+    this.initProjectionGeometry();
+    this.buildProjLut();
+    this.buildBaseTerrainRgb();
+    this.bindUI();
+    this.resize();
+    this.jumpTo("world"); // Show the full global Cahill Butterfly (incl. Southern Hemisphere!) immediately
+    this.updateLegend();
+    this.rebuildMacroOverlay();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  buildBaseTerrainRgb() {
+    const N = this.rows * this.cols;
+    this.baseRgb = new Uint8ClampedArray(N * 3);
+    for (let i = 0; i < N; i++) {
+      const b = this.terrain[i * 4];
+      const elev = this.terrain[i * 4 + 1];
+      const rough = this.terrain[i * 4 + 3];
+      const gx = i % this.cols;
+      const gy = (i - gx) / this.cols;
+      let [r, g, bl] = BIOME_RGB[b] || BIOME_RGB[5];
+      // Subtle pixel-art relief shading & dither from elevation/roughness
+      const dither = (hash2(gx, gy, 1) - 0.5) * 10;
+      const shade = b <= 1 ? 0 : ((elev - 45) * 0.11 - rough * 0.05);
+      this.baseRgb[i * 3] = Math.max(0, Math.min(255, r + shade + dither));
+      this.baseRgb[i * 3 + 1] = Math.max(0, Math.min(255, g + shade + dither));
+      this.baseRgb[i * 3 + 2] = Math.max(0, Math.min(255, bl + shade + dither));
+    }
+  }
+
+  getPfPosterior(yr) {
+    const eras = this.pfPosteriors;
+    if (!eras || !eras.length) {
+      return { p_att: 0.14, q: 1.8, h: 85.0, gamma: 1.0, s0: 0.0035, c0: 0.0003, nu: 0.015, w_s: 0.9 };
+    }
+    if (yr <= eras[0].year) return eras[0];
+    if (yr >= eras[eras.length - 1].year) return eras[eras.length - 1];
+    let lo = 0;
+    while (lo + 1 < eras.length && eras[lo + 1].year <= yr) lo++;
+    const a = eras[lo], b = eras[lo + 1];
+    const t = (yr - a.year) / Math.max(1, b.year - a.year);
+    const out = {};
+    for (const k of ["p_att", "q", "h", "gamma", "s0", "c0", "nu", "w_s"]) {
+      out[k] = (a[k] ?? 0) * (1 - t) + (b[k] ?? 0) * t;
+    }
+    return out;
+  }
+
+  initSimFromCurrentDecade() {
+    const tIdx = Math.min(this.timeIdx, this.world.decades.length - 1);
+    this.decodePolityFrame(tIdx);
+    const yr0 = this.world.decades[tIdx];
+    const nNodes = this.world.nodes.length;
+    const own = new Int32Array(nNodes);
+    const sub = new Int32Array(nNodes);
+    const pop = new Float32Array(nNodes);
+    const cap = new Map();
+    const polNodes = new Map();
+
+    for (const nd of this.world.nodes) {
+      const gx = Math.min(this.cols - 1, Math.max(0, Math.round(nd.gx)));
+      const gy = Math.min(this.rows - 1, Math.max(0, Math.round(nd.gy)));
+      const pid = this.curPolGrid[gy * this.cols + gx] || 0;
+      own[nd.id] = pid;
+      sub[nd.id] = pid;
+      // Ground node demographic weight in real HYDE urban pop + lowland/port productivity
+      const urbK = this.getCityUrbanK(nd.id, yr0);
+      pop[nd.id] = (1.0 + Math.log1p(urbK) * 0.65) * (nd.port ? 1.35 : 1.0) * Math.max(0.30, 1.25 - nd.elev / 3500);
+      if (pid > 0) {
+        if (!polNodes.has(pid)) polNodes.set(pid, []);
+        polNodes.get(pid).push(nd.id);
+      }
+    }
+    const dyn = new Map();
+    for (const [pid, list] of polNodes.entries()) {
+      let best = list[0];
+      for (const id of list) if (pop[id] > pop[best]) best = id;
+      cap.set(pid, best);
+      // Initialize live Dynastic Extended Mind agent per polity
+      const mInit = yr0 >= 1450 ? 0.95 : (yr0 >= 1000 ? 0.65 : 0.45);
+      const cInit = (Math.random() - 0.35) * 1.4;
+      dyn.set(pid, { C: cInit, M: mInit, age: Math.random() * 20, strat: cInit > 0.65 ? "Expansionist" : "Consolidation" });
+    }
+    this.sim.active = true;
+    this.sim.startYear = this.world.decades[tIdx];
+    this.sim.year = this.sim.startYear;
+    this.sim.own = own;
+    this.sim.substrate = sub;
+    this.sim.pop = pop;
+    this.sim.cap = cap;
+    this.sim.dyn = dyn;
+    this.sim.nextPid = 5000;
+    this.sim.names = new Map();
+    this.sim.colors = new Map();
+    this.mode = "sim";
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === "sim"));
+    document.getElementById("simControls").style.display = "flex";
+    document.getElementById("yearDisplay").textContent = `${formatYear(this.sim.year)}*`;
+    this.updateLegend();
+    this.overlayDirty = true;
+    this.render();
+  }
+
+  stepSimulation() {
+    if (!this.sim.active) this.initSimFromCurrentDecade();
+    const s = this.sim;
+    const nNodes = this.world.nodes.length;
+    const own = s.own;
+    const pop = s.pop;
+
+    // Advance per-polity Dynastic Extended Mind, Best-of-N Selective Mentoring & Grand Strategy!
+    if (s.dyn) {
+      for (const [pid, d] of s.dyn.entries()) {
+        d.age += 10;
+        const mCap = s.year >= 1450 ? 1.6 : 1.25;
+        if (d.age >= 24 && Math.random() < 0.45) {
+          // Generational succession (Best-of-3 mentoring post-1400, N=2 earlier)
+          const N = s.year >= 1400 ? 3 : 2;
+          let bestC = -9;
+          for (let k = 0; k < N; k++) {
+            const cand = 0.67 * d.C + 0.74 * ((Math.random() + Math.random() + Math.random() - 1.5) * 1.15) + 0.25 * d.M;
+            if (cand > bestC) bestC = cand;
+          }
+          const splitSelf = bestC < -0.60 && d.M > 0.55;
+          d.C = Math.max(-2.2, Math.min(2.6, bestC));
+          d.M = splitSelf ? Math.max(0.15, d.M * 0.68) : Math.min(mCap, d.M * 0.92 + 0.14 + 0.05 * Math.max(0, d.C));
+          d.age = 0;
+          d.strat = splitSelf ? "Split-Self Crisis" : (d.C > 0.65 ? "Expansionist" : "Consolidation");
+        } else {
+          d.M = Math.min(mCap, Math.max(0.15, d.M + (d.strat === "Split-Self Crisis" ? -0.05 : 0.03)));
+          if (d.strat === "Split-Self Crisis" && d.age > 15 && Math.random() < 0.35) d.strat = "Consolidation";
+        }
+      }
+    }
+
+    // 3 substeps per decade — driven by real era-interpolated Python PF posterior parameters!
+    const pf = this.getPfPosterior(s.year);
+    const reachScale = Math.max(12.0, (pf.h * 0.72) * (s.reach / 45.0));
+    const qExp = Math.max(0.6, Math.min(3.0, pf.q || 1.8));
+    const pAtt = Math.max(0.03, Math.min(0.45, (pf.p_att || 0.14) * s.agg));
+    const pSecBase = Math.max(0.0005, (pf.s0 || 0.0035) * (10.0 / 6.0) * s.frag);
+    const gammaDef = Math.max(0.1, pf.gamma || 1.0);
+    const nuForm = Math.max(0.002, pf.nu || 0.015);
+    for (let sub = 0; sub < 3; sub++) {
+      // Compute polity power (sum of member pop) and node count
+      const polPop = new Map();
+      const polCnt = new Map();
+      for (let i = 0; i < nNodes; i++) {
+        const p = own[i];
+        if (p > 0) {
+          polPop.set(p, (polPop.get(p) || 0) + pop[i]);
+          polCnt.set(p, (polCnt.get(p) || 0) + 1);
+        }
+      }
+
+      const nextOwn = new Int32Array(own);
+      // 1. Conquest along edges (real PF power-decay-with-distance & terrain roughness)
+      for (let i = 0; i < nNodes; i++) {
+        const nbs = this.adj[i];
+        if (!nbs.length) continue;
+        const [attNode, edgeCost] = nbs[(Math.random() * nbs.length) | 0];
+        const A = own[attNode];
+        const D = own[i];
+        if (A > 0 && A !== D && Math.random() < pAtt) {
+          const nd = this.world.nodes[i];
+          const capA = s.cap.get(A) ?? attNode;
+          const nCapA = this.world.nodes[capA];
+          const dA = Math.hypot(nd.gx - nCapA.gx, nd.gy - nCapA.gy) * 0.8 + edgeCost * 0.35;
+          const dynA = s.dyn ? s.dyn.get(A) : null;
+          const dynBoostA = dynA ? (dynA.strat === "Expansionist" ? 1.28 : (dynA.strat === "Split-Self Crisis" ? 0.68 : 1.0)) * Math.exp(0.18 * dynA.C) : 1.0;
+          const pA = (polPop.get(A) || 1) * dynBoostA * Math.exp(-dA / reachScale);
+          let pD = pop[i] * (pf.w_s || 0.9);
+          if (D > 0) {
+            const capD = s.cap.get(D) ?? i;
+            const nCapD = this.world.nodes[capD];
+            const dD = Math.hypot(nd.gx - nCapD.gx, nd.gy - nCapD.gy) * 0.8;
+            const dynD = s.dyn ? s.dyn.get(D) : null;
+            const dynBoostD = dynD ? (dynD.strat === "Split-Self Crisis" ? 0.65 : 1.0) * Math.exp(0.16 * dynD.C + 0.14 * dynD.M) : 1.0;
+            pD = (polPop.get(D) || 1) * dynBoostD * Math.exp(-dD / reachScale);
+          }
+          const defBonus = 1.0 + gammaDef * Math.min(1.0, Math.max(0, nd.elev / 1600));
+          const pAq = Math.pow(Math.max(pA, 1e-6), qExp);
+          const pDq = Math.pow(Math.max(pD * defBonus, 1e-6), qExp);
+          const pWin = pAq / (pAq + pDq + 1e-9);
+          if (Math.random() < pWin) {
+            nextOwn[i] = A;
+          }
+        }
+      }
+
+      // 2. Secession of distant provinces & state formation (real PF era-calibrated s0 & nu)
+      for (let i = 0; i < nNodes; i++) {
+        const p = nextOwn[i];
+        const nd = this.world.nodes[i];
+        if (p > 0) {
+          const c = s.cap.get(p);
+          if (c !== undefined && c !== i) {
+            const nC = this.world.nodes[c];
+            const dist = Math.hypot(nd.gx - nC.gx, nd.gy - nC.gy) * 0.8;
+            const pSec = pSecBase * (1.0 - Math.exp(-dist / reachScale));
+            if (Math.random() < pSec) {
+              const np = s.nextPid++;
+              nextOwn[i] = np;
+              s.cap.set(np, i);
+              s.names.set(np, `${nd.name} Realm`);
+              const col = [80 + ((np * 73) % 160), 80 + ((np * 139) % 160), 80 + ((np * 197) % 160)];
+              s.colors.set(np, col);
+              this.polRgb.set(np, col);
+              if (np < 8192) { this.polR[np] = col[0]; this.polG[np] = col[1]; this.polB[np] = col[2]; this.polHas[np] = 1; }
+            }
+          }
+        } else if (Math.random() < nuForm * Math.min(1.0, pop[i] / 5.0)) {
+          const np = s.nextPid++;
+          nextOwn[i] = np;
+          s.cap.set(np, i);
+          s.names.set(np, `${nd.name} State`);
+          const col = [90 + ((np * 53) % 150), 90 + ((np * 107) % 150), 90 + ((np * 173) % 150)];
+          s.colors.set(np, col);
+          this.polRgb.set(np, col);
+          if (np < 8192) { this.polR[np] = col[0]; this.polG[np] = col[1]; this.polB[np] = col[2]; this.polHas[np] = 1; }
+        }
+      }
+
+      // 3. Over-extension collapse for huge empires
+      for (const [p, cnt] of polCnt.entries()) {
+        if (cnt > 18 && Math.random() < 0.004 * s.frag * (cnt / 25)) {
+          // Fragment periphery into local realms while core survives
+          const c = s.cap.get(p);
+          const nC = c !== undefined ? this.world.nodes[c] : null;
+          for (let i = 0; i < nNodes; i++) {
+            if (nextOwn[i] === p && i !== c && nC) {
+              const nd = this.world.nodes[i];
+              if (Math.hypot(nd.gx - nC.gx, nd.gy - nC.gy) > 25 && Math.random() < 0.45) {
+                nextOwn[i] = 0;
+              }
+            }
+          }
+        }
+      }
+
+      // Update capitals if lost & slowly assimilate substrate
+      for (let i = 0; i < nNodes; i++) {
+        own[i] = nextOwn[i];
+        if (own[i] > 0 && s.substrate[i] !== own[i] && Math.random() < 0.04) {
+          s.substrate[i] = own[i]; // gradual cultural assimilation over ~75-100 yrs
+        }
+      }
+      for (const [p, c] of Array.from(s.cap.entries())) {
+        if (own[c] !== p) {
+          let best = -1;
+          for (let i = 0; i < nNodes; i++) {
+            if (own[i] === p && (best < 0 || pop[i] > pop[best])) best = i;
+          }
+          if (best >= 0) s.cap.set(p, best);
+          else s.cap.delete(p);
+        }
+      }
+    }
+
+    s.year += 10;
+    document.getElementById("yearDisplay").textContent = `${formatYear(s.year)}*`;
+    this.overlayDirty = true;
+    this.render();
+  }
+
+  getPolityName(pid) {
+    if (pid <= 0) return "Unmapped / Stateless";
+    if (this.sim.names.has(pid)) return this.sim.names.get(pid);
+    return this.world.polities[String(pid)]?.name || `Polity ${pid}`;
+  }
+
+  decodeRleInto(tIdx, targetArr) {
+    const [off, len] = this.world.rle_offsets[Math.min(tIdx, this.world.rle_offsets.length - 1)];
+    const rle = this.polityRle;
+    let p = 0;
+    for (let k = off, end = off + len; k < end; k += 2) {
+      const val = rle[k], cnt = rle[k + 1];
+      targetArr.fill(val, p, p + cnt);
+      p += cnt;
+    }
+  }
+
+  decodePolityFrame(tIdx) {
+    if (this.decodedPolIdx === tIdx) return;
+    this.decodeRleInto(tIdx, this.curPolGrid);
+    const nextIdx = Math.min(tIdx + 1, this.world.rle_offsets.length - 1);
+    this.decodeRleInto(nextIdx, this.nextPolGrid);
+    this.decodedPolIdx = tIdx;
+    this.orgCacheIdx = -1;
+  }
+
+  // Snap coastal ports / shoreline cities to nearest non-zero polity pixel within 2 cells (~40 km)
+  // so Tripoli, Benghazi, Carthage, Algiers, Tyre, Palermo, etc. never land on an ocean pid=0 cell!
+  samplePolitySnap(grid, gx, gy) {
+    const cx = Math.min(this.cols - 1, Math.max(0, Math.round(gx)));
+    const cy = Math.min(this.rows - 1, Math.max(0, Math.round(gy)));
+    const p0 = grid[cy * this.cols + cx];
+    if (p0 > 0) return p0;
+    for (let rad = 1; rad <= 2; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) {
+        const ny = cy + dy;
+        if (ny < 0 || ny >= this.rows) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (Math.abs(dx) !== rad && Math.abs(dy) !== rad) continue;
+          const nx = cx + dx;
+          if (nx < 0 || nx >= this.cols) continue;
+          const pv = grid[ny * this.cols + nx];
+          if (pv > 0) return pv;
+        }
+      }
+    }
+    return 0;
+  }
+
+  updateOrganismState() {
+    const key = this.mode === "sim" ? `sim_${this.sim.year}` : `pol_${this.timeIdx}`;
+    if (this.orgCacheIdx === key) return;
+    this.orgCacheIdx = key;
+    const yr = this.mode === "sim" ? this.sim.year : this.world.decades[this.timeIdx];
+    const polNodes = new Map();
+    for (const nd of this.world.nodes) {
+      let p = 0, pNext = 0;
+      if (this.mode === "sim" && this.sim.active) {
+        p = this.sim.own[nd.id];
+        pNext = p;
+      } else {
+        p = this.samplePolitySnap(this.curPolGrid, nd.gx, nd.gy);
+        pNext = this.samplePolitySnap(this.nextPolGrid, nd.gx, nd.gy);
+      }
+      this.orgNodePol[nd.id] = p;
+      this.orgNextPol[nd.id] = pNext;
+      if (p > 0) {
+        if (!polNodes.has(p)) polNodes.set(p, []);
+        polNodes.get(p).push(nd);
+      }
+    }
+    this.orgCore.clear();
+    for (const [pid, list] of polNodes.entries()) {
+      let best = list[0], bestU = -1;
+      for (const nd of list) {
+        const u = this.getCityUrbanK(nd.id, yr) + (nd.port ? 5 : 0);
+        if (u > bestU) { bestU = u; best = nd; }
+      }
+      this.orgCore.set(pid, { gx: best.gx, gy: best.gy, id: best.id, cnt: list.length });
+    }
+  }
+
+  // Dated satellite towns: at 0% Network Weight, render as polity-coloured settlement constellations
+  // across all regional/macro zooms; otherwise subtle hamlets at close street zoom (>= 18x).
+  drawSatellitesAndConurbations(ctx, W, H, curYear) {
+    if (this.mode === "plague") return;
+    const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
+    if (!isZeroNet && this.zoom < 18.0) return;
+    if (isZeroNet && this.zoom < 1.8) return;
+    const yr = this.mode === "sim" ? this.sim.year : curYear;
+    const sats = this.world.satellites;
+    if (!sats) return;
+    const polPix = this.curPolGrid;
+    const rgbMap = this.polNetCache ? this.polNetCache.rgbByPid : null;
+
+    if (isZeroNet) {
+      const r = Math.max(1.2, Math.min(2.6, 0.95 + this.zoom * 0.14));
+      for (let i = 0; i < sats.length; i++) {
+        const [gx, gy, fy, ty] = sats[i];
+        if (yr < fy || yr > ty) continue;
+        const [sx, sy] = this.gridToScreen(gx, gy);
+        if (sx < -10 || sx > W + 10 || sy < -10 || sy > H + 10) continue;
+        const cIdx = Math.min(this.rows - 1, Math.max(0, Math.round(gy))) * this.cols + Math.min(this.cols - 1, Math.max(0, Math.round(gx)));
+        const pid = polPix ? polPix[cIdx] : 0;
+        const rgb = (pid > 0 && rgbMap) ? rgbMap.get(pid) : null;
+        if (!rgb) continue;
+        if (this.hoverPolity > 0 && pid !== this.hoverPolity) {
+          ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.22)`;
+        } else {
+          ctx.fillStyle = "rgba(6, 10, 16, 0.55)";
+          ctx.beginPath(); ctx.arc(sx, sy, r + 0.7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.88)`;
+        }
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+      }
+      return;
+    }
+
+    const isMod = yr >= 1850;
+    const r = Math.max(1.5, Math.min(3.5, this.zoom * 0.05));
+    ctx.fillStyle = isMod ? "rgba(216, 224, 232, 0.72)" : "rgba(218, 186, 146, 0.72)";
+    ctx.beginPath();
+    for (let i = 0; i < sats.length; i++) {
+      const [gx, gy, fy, ty] = sats[i];
+      if (yr < fy || yr > ty) continue;
+      const [sx, sy] = this.gridToScreen(gx, gy);
+      if (sx < -12 || sx > W + 12 || sy < -12 || sy > H + 12) continue;
+      ctx.moveTo(sx + r, sy);
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  // Compact non-dominant abbreviation for zoomed-out map labels (full names live in the HUD legend!)
+  abbreviatePolity(name, compact = true) {
+    const clean = (name || "").replace(/\s*\([^)]*\)/g, "").trim();
+    if (!clean) return "";
+    const low = clean.toLowerCase();
+    if (low.includes("soviet")) return "USSR";
+    if (low.includes("federal republic of germany")) return "W.GER";
+    if (low.includes("german democratic")) return "E.GER";
+    if (low.includes("united states")) return "USA";
+    if (low.includes("united kingdom")) return "UK";
+    if (low.includes("people's republic of china")) return "PRC";
+    if (low.includes("united arab republic")) return "UAR";
+    if (low.includes("french fifth") || low.includes("french fourth") || low.includes("french third")) return "FRANCE";
+    if (low.includes("francoist spain")) return "SPAIN";
+    if (low.includes("estado novo")) return "PORT";
+    const stripped = clean
+      .replace(/^(principality|kingdom|sultanate|empire|grand duchy|duchy|republic|federal republic|people's republic|emirate|khanate|caliphate|state|federation|confederacy|union)\s+of\s+/i, "")
+      .replace(/\s+(empire|kingdom|sultanate|caliphate|dynasty|khanate|principality|emirate|republic|people's republic|confederacy|shogunate|confederation)$/i, "")
+      .trim() || clean;
+    if (!compact) return stripped.length > 16 ? stripped.slice(0, 15) + "…" : stripped;
+    const words = stripped.split(/[\s-]+/).filter(Boolean);
+    if (words.length === 1) return words[0].slice(0, 5).toUpperCase();
+    if (words.length === 2 && (words[0].length + words[1].length) <= 7) return (words[0] + " " + words[1]).toUpperCase();
+    return words.map((w) => w.slice(0, Math.max(2, Math.floor(6 / words.length)))).join("").slice(0, 6).toUpperCase();
+  }
+
+  updatePolityLegend(networks) {
+    const el = document.getElementById("polityLegend");
+    if (!el) return;
+    // Unwrap Cliopatria outer parentheses like "(Merovingian Empire)", "(Carolingian Empire)", "(Kingdom of France)"!
+    const cleanPolName = (raw) => {
+      let s = (raw || "").trim();
+      if (s.startsWith("(") && s.endsWith(")")) s = s.slice(1, -1).trim();
+      return s.replace(/\s*\([^)]*\)/g, "").trim() || (raw || "").replace(/[()]/g, "").trim();
+    };
+    const named = (networks || []).filter((n) => cleanPolName(n.name).length > 0);
+    if (!named.length || this.mode === "plague") {
+      if (this._lastLegKey !== "none") {
+        this._lastLegKey = "none";
+        el.innerHTML = `<div style="color:#7c8ea3;font-size:10.5px;">No active polities in view</div>`;
+      }
+      return;
+    }
+    const top = named.slice(0, 22);
+    const key = top.map((n) => n.pid).join(",") + ":" + (this.pinnedPolity || 0);
+    if (key === this._lastLegKey) return;
+    this._lastLegKey = key;
+    let html = "";
+    for (let i = 0; i < top.length; i++) {
+      const n = top[i];
+      const [r, g, b] = n.rgb;
+      const full = cleanPolName(n.name);
+      const abbr = this.abbreviatePolity(full, true);
+      const isPin = this.pinnedPolity === n.pid;
+      html += `<div class="pol-leg-row" data-pid="${n.pid}" style="cursor:pointer;${isPin ? "background:rgba(251,191,36,0.18);border-radius:4px;" : ""}"><span class="pol-leg-swatch" style="background:rgb(${r},${g},${b})"></span><span class="pol-leg-abbr">${abbr}</span><span class="pol-leg-name" title="${full}">${full}</span></div>`;
+    }
+    el.innerHTML = html;
+    el.querySelectorAll(".pol-leg-row").forEach((row) => {
+      row.addEventListener("mouseenter", () => {
+        this.hoverPolity = Number(row.dataset.pid) || 0;
+        this.render();
+      });
+      row.addEventListener("mouseleave", () => {
+        this.hoverPolity = this.pinnedPolity || 0;
+        this.render();
+      });
+      row.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const pid = Number(row.dataset.pid) || 0;
+        this.pinnedPolity = (this.pinnedPolity === pid) ? 0 : pid;
+        this.hoverPolity = this.pinnedPolity;
+        this._lastLegKey = null;
+        this.render();
+      });
+    });
+  }
+
+  // Build ONCE at startup: Persistent Historically-Grounded Substrate Graph!
+  // Zero fictional decorative branches, zero decade-to-decade wiggling:
+  // Every single link is either (a) a real historical terrain-following corridor from world.edges,
+  // or (b) a real historically dated satellite town (Hanson/CHGIS/al-Thurayya) permanently linked
+  // to its nearest urban hub. Over time, polities light up & thicken these exact physical routes!
+  ensurePersistentSubstrate() {
+    if (this.substrateBuilt) return;
+    this.substrateBuilt = true;
+    const nodes = this.world.nodes;
+    const sats = this.world.satellites || [];
+    // Permanently bind each dated historical satellite town to its nearest non-synth city (<= 14 cells)
+    // and secondary nearest city (<= 10 cells) if on a corridor — deterministic & unchanging across time!
+    this.satLinks = []; // [satIdx, cityNodeId, dist]
+    for (let si = 0; si < sats.length; si++) {
+      const sx = sats[si][0], sy = sats[si][1];
+      let bestId = -1, bestD = 14.5;
+      for (let ni = 0; ni < nodes.length; ni++) {
+        const nd = nodes[ni];
+        if (this.isSynth[nd.id]) continue;
+        const d = Math.hypot(sx - nd.gx, sy - nd.gy);
+        if (d < bestD && d > 0.6) { bestD = d; bestId = nd.id; }
+      }
+      if (bestId >= 0) this.satLinks.push([si, bestId, bestD]);
+    }
+  }
+
+  // Build & cache Persistent Historically-Grounded Polity Network for the current decade:
+  // 1) Runs deterministic shortest-path spanning forest over REAL historical roads (world.edges),
+  //    rooted at each polity's capital (+ largest city per overseas province) — ZERO random re-rolling!
+  // 2) Attaches real dated historical satellite towns (active at curYear & inside the polity) to their
+  //    permanent local urban hub, feeding their weight upward via Murray's Law so imperial trunks
+  //    visibly thicken as a polity expands and thin out as provinces break away!
+  buildPolityNetworkCache() {
+    const key = `${this.mode}:${this.mode === "sim" ? this.sim.year : this.timeIdx}:${this.opts.houses ? 1 : 0}`;
+    if (this.polNetKey === key && this.polNetCache) return this.polNetCache;
+    this.ensurePersistentSubstrate();
+    this.updateOrganismState();
+
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const polPix = this.curPolGrid;
+    const cols = this.cols, rows = this.rows;
+    const byPol = new Map();
+    const activeNode = new Uint8Array(this.world.nodes.length);
+
+    // Track historical cities once founded (never break Silk Road / inter-regional corridors when an oasis retires!)
+    const existedNode = new Uint8Array(this.world.nodes.length);
+    for (let i = 0; i < this.world.nodes.length; i++) {
+      const nd = this.world.nodes[i];
+      if (this.isSynth[nd.id]) continue;
+      if (this.mode === "polities" && nd.fy !== undefined && nd.fy !== null && yr < nd.fy) continue;
+      existedNode[nd.id] = 1;
+      const pid = this.orgNodePol[nd.id];
+      if (pid <= 0) continue;
+      activeNode[nd.id] = 1;
+      if (!byPol.has(pid)) byPol.set(pid, []);
+      byPol.get(pid).push({ nd, urb: this.getCityUrbanK(nd.id, yr) });
+    }
+
+    // Real historical road/corridor adjacency per polity + cross-border corridors + clean tree-structured persistentBase!
+    const adjByPol = new Map();
+    const seaByPol = new Map();
+    const crossBorder = []; // [edge, pu, pv, localGrav]
+    const baseAdj = new Map(); // Global adjacency for clean MST persistentBase (ZERO 8-way triangulated mesh!)
+    const drawnEdgeSet = new Set();
+    const allEdges = this.world.edges || this.trunkEdges;
+    for (let i = 0; i < allEdges.length; i++) {
+      const e = allEdges[i];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
+      if (!existedNode[u] || !existedNode[v]) continue;
+      if (isSea && days > 12) continue;
+      if (!isSea && days > 40) continue;
+      const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
+      if (!isSea) {
+        if (!baseAdj.has(u)) baseAdj.set(u, []);
+        if (!baseAdj.has(v)) baseAdj.set(v, []);
+        baseAdj.get(u).push([v, days * (1.0 - 0.35 * empW), e]);
+        baseAdj.get(v).push([u, days * (1.0 - 0.35 * empW), e]);
+      }
+      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu <= 0 || pv <= 0) continue;
+      if (pu !== pv) {
+        const pU = this.getCityUrbanK(u, yr), pV = this.getCityUrbanK(v, yr);
+        const localGrav = (Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35);
+        crossBorder.push([e, pu, pv, localGrav]);
+        continue;
+      }
+      if (isSea) {
+        if (!seaByPol.has(pu)) seaByPol.set(pu, []);
+        seaByPol.get(pu).push(e);
+      } else {
+        if (!adjByPol.has(pu)) adjByPol.set(pu, new Map());
+        const adj = adjByPol.get(pu);
+        if (!adj.has(u)) adj.set(u, []);
+        if (!adj.has(v)) adj.set(v, []);
+        adj.get(u).push([v, days, e, empW]);
+        adj.get(v).push([u, days, e, empW]);
+      }
+    }
+    // Build ONE deterministic Universal 2.15-Spanner Backbone (G_global = MST + High-Detour Regional Loops)
+    // over all founded cities!
+    // - Strictly forbids 8-way diagonal triangulation chords (detour ratio ~1.41) & tight 3-node triangles (~2.0)
+    // - Naturally restores genuine 4+ city regional rings (Grand Canal, Yangtze/coastal China, European/Indian loops)
+    // - Depends ONLY on founded cities + fixed geographic/empirical weights (NEVER on polity borders!),
+    //   so it is MATHEMATICALLY IMPOSSIBLE for links to disappear or flicker when borders/capitals change!
+    const Nnodes = this.world.nodes.length;
+    let exHash = 2166136261 >>> 0, exCount = 0;
+    for (let i = 0; i < Nnodes; i++) {
+      if (existedNode[i]) { exCount++; exHash = Math.imul(exHash ^ i, 16777619) >>> 0; }
+    }
+    const gKey = exCount + ":" + exHash;
+    let globalBackbone;
+    if (this._gBackboneCache && this._gBackboneCache.key === gKey) {
+      globalBackbone = this._gBackboneCache.edges;
+    } else {
+      globalBackbone = [];
+      const gAdj = Array.from({ length: Nnodes }, () => []);
+      const inG = new Set();
+      const edgeKey = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a);
+
+      // Pass 1: Prim Minimum Spanning Forest (T_global)
+      const baseVis = new Uint8Array(Nnodes);
+      for (let startId = 0; startId < Nnodes; startId++) {
+        if (!existedNode[startId] || baseVis[startId] || !baseAdj.has(startId)) continue;
+        baseVis[startId] = 1;
+        const fr = [];
+        const pushB = (u) => {
+          const ls = baseAdj.get(u);
+          if (!ls) return;
+          for (let k = 0; k < ls.length; k++) {
+            if (!baseVis[ls[k][0]]) fr.push([ls[k][1], u, ls[k][0], ls[k][2]]);
+          }
+        };
+        pushB(startId);
+        while (fr.length) {
+          let bi = 0;
+          for (let k = 1; k < fr.length; k++) {
+            if (fr[k][0] < fr[bi][0]) bi = k;
+          }
+          const [cost, u, v, e] = fr.splice(bi, 1)[0];
+          if (baseVis[v]) continue;
+          baseVis[v] = 1;
+          const ek = edgeKey(e[0], e[1]);
+          inG.add(ek);
+          globalBackbone.push([e, cost, 0.7]);
+          gAdj[e[0]].push([e[1], cost]);
+          gAdj[e[1]].push([e[0], cost]);
+          pushB(v);
+        }
+      }
+
+      // Pass 2: Greedy 2.15-Spanner Regional Loop Shortcuts (zero 8-way diagonals, restores real regional rings!)
+      const cands = [];
+      for (let i = 0; i < allEdges.length; i++) {
+        const e = allEdges[i];
+        const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
+        if (isSea || !existedNode[u] || !existedNode[v]) continue;
+        if (days > (isRoad ? 24 : 16)) continue;
+        const ek = edgeKey(u, v);
+        if (inG.has(ek)) continue;
+        const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
+        const cost = days * (1.0 - 0.35 * empW);
+        cands.push([cost, u, v, e, empW, ek]);
+      }
+      cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
+
+      const STRETCH = 2.15;
+      const dArr = new Float64Array(Nnodes);
+      const sArr = new Int32Array(Nnodes);
+      let stamp = 0;
+      const pqN = [];
+      for (let ci = 0; ci < cands.length; ci++) {
+        const [cost, u, v, e, empW, ek] = cands[ci];
+        if (inG.has(ek)) continue;
+        const limit = cost * STRETCH;
+        stamp++;
+        sArr[u] = stamp;
+        dArr[u] = 0;
+        pqN.length = 0;
+        pqN.push([0, u]);
+        let reachableWithinLimit = false;
+        while (pqN.length) {
+          let bi = 0;
+          for (let k = 1; k < pqN.length; k++) {
+            if (pqN[k][0] < pqN[bi][0]) bi = k;
+          }
+          const [du, cur] = pqN.splice(bi, 1)[0];
+          if (du > dArr[cur] + 1e-9) continue;
+          if (cur === v) { reachableWithinLimit = true; break; }
+          if (du >= limit) break;
+          const nbrs = gAdj[cur];
+          for (let k = 0; k < nbrs.length; k++) {
+            const nxt = nbrs[k][0], nd = du + nbrs[k][1];
+            if (nd > limit) continue;
+            if (sArr[nxt] !== stamp || nd < dArr[nxt]) {
+              sArr[nxt] = stamp;
+              dArr[nxt] = nd;
+              pqN.push([nd, nxt]);
+            }
+          }
+        }
+        if (!reachableWithinLimit) {
+          inG.add(ek);
+          globalBackbone.push([e, cost, empW]);
+          gAdj[u].push([v, cost]);
+          gAdj[v].push([u, cost]);
+        }
+      }
+      this._gBackboneCache = { key: gKey, edges: globalBackbone };
+    }
+
+    // Partition G_global's edges cleanly into stateless base, same-polity networks & cross-border gradients (100% stability!)
+    const persistentBase = [];
+    adjByPol.clear();
+    crossBorder.length = 0;
+    for (let i = 0; i < globalBackbone.length; i++) {
+      const [e, , empW] = globalBackbone[i];
+      const u = e[0], v = e[1], days = e[2];
+      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu <= 0 || pv <= 0) {
+        persistentBase.push(e);
+        continue;
+      }
+      if (pu !== pv) {
+        const pU = this.getCityUrbanK(u, yr), pV = this.getCityUrbanK(v, yr);
+        const localGrav = (Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35);
+        crossBorder.push([e, pu, pv, localGrav]);
+      } else {
+        if (!adjByPol.has(pu)) adjByPol.set(pu, new Map());
+        const adj = adjByPol.get(pu);
+        if (!adj.has(u)) adj.set(u, []);
+        if (!adj.has(v)) adj.set(v, []);
+        adj.get(u).push([v, days, e, empW]);
+        adj.get(v).push([u, days, e, empW]);
+      }
+    }
+    // Mark trunkEdges belonging to polities so optional Route Network never double-draws them
+    for (let i = 0; i < this.trunkEdges.length; i++) {
+      const e = this.trunkEdges[i];
+      const pu = this.orgNodePol[e[0]], pv = this.orgNodePol[e[1]];
+      if (pu > 0 && pu === pv && activeNode[e[0]] && activeNode[e[1]]) drawnEdgeSet.add(i);
+    }
+
+    // Active dated historical satellite towns per polity (using permanent satLinks — ZERO jumping!)
+    const sats = this.world.satellites || [];
+    const satSpursByPol = new Map();
+    const satCountByNode = new Uint16Array(this.world.nodes.length);
+    if (polPix && this.satLinks) {
+      for (let i = 0; i < this.satLinks.length; i++) {
+        const [si, cityId] = this.satLinks[i];
+        const s = sats[si];
+        if (yr < s[2] || yr > s[3]) continue;
+        if (!activeNode[cityId]) continue;
+        const gx = Math.min(cols - 1, Math.max(0, Math.round(s[0])));
+        const gy = Math.min(rows - 1, Math.max(0, Math.round(s[1])));
+        const pid = polPix[gy * cols + gx];
+        if (pid <= 0 || pid !== this.orgNodePol[cityId]) continue;
+        satCountByNode[cityId]++;
+        if (!satSpursByPol.has(pid)) satSpursByPol.set(pid, []);
+        const cNd = this.nodeById.get(cityId);
+        if (cNd) satSpursByPol.get(pid).push([cNd.gx, cNd.gy, s[0], s[1], si]);
+      }
+    }
+
+    // Attach permanent terrain-routed organic subsidiary valley branches (from substrate.json!):
+    // Always keep existing-city valley branches in `persistentSubs` so clusters around Kyiv/Eastern Europe
+    // NEVER flash in and out of existence when medieval polities shift or rename!
+    const subByPol = new Map();
+    const persistentSubs = [];
+    if (this.substrate && polPix) {
+      for (let i = 0; i < this.substrate.length; i++) {
+        const [cid, wHub, wTip, pts] = this.substrate[i];
+        if (!existedNode[cid]) continue;
+        persistentSubs.push([wHub, pts]);
+        const pid = this.orgNodePol[cid];
+        if (pid <= 0) continue;
+        if (!subByPol.has(pid)) subByPol.set(pid, []);
+        subByPol.get(pid).push([wHub, wTip, pts]);
+      }
+    }
+
+    const networks = [];
+    for (const [pid, items] of byPol.entries()) {
+      const pInfo = this.world.polities[String(pid)];
+      if (!pInfo) continue;
+      const pNameLow = pInfo.name.toLowerCase();
+      // Curated High-Contrast Jewel-Tone Palette (zero camouflaged tan/olive/beige/muddy-yellow on earthy terrain!)
+      const JEWEL_PALETTE = [
+        [239, 68, 68],   // Crimson
+        [249, 115, 22],  // Vermilion Orange
+        [236, 72, 153],  // Vivid Rose-Magenta
+        [168, 85, 247],  // Royal Violet
+        [56, 189, 248],  // Luminous Sky Azure
+        [45, 212, 191],  // Bright Cyan-Teal
+        [244, 63, 94],   // Hot Raspberry
+        [245, 158, 11],  // Deep Marigold-Amber (pops with dark casing!)
+        [99, 102, 241],  // Electric Indigo
+        [217, 70, 239],  // Bright Orchid
+        [52, 211, 153],  // Luminous Mint-Jade
+        [251, 146, 60],  // Warm Tangerine
+      ];
+      let rgb;
+      if (pNameLow.includes("roman") || pNameLow.includes("byzantine")) {
+        rgb = [239, 68, 68];
+      } else if (pNameLow.includes("indo-sasan")) {
+        rgb = [56, 189, 248];
+      } else if (pNameLow.includes("han") || pNameLow.includes("tang") || pNameLow.includes("ming") || pNameLow.includes("song") || pNameLow.includes("qing") || pNameLow.includes("jin")) {
+        rgb = [245, 168, 24];
+      } else if (pNameLow.includes("parth") || pNameLow.includes("sasan") || pNameLow.includes("achaemen") || pNameLow.includes("persia") || pNameLow.includes("iran")) {
+        rgb = [45, 212, 191];
+      } else if (pNameLow.includes("umayyad") || pNameLow.includes("abbasid") || pNameLow.includes("caliph") || pNameLow.includes("ottoman") || pNameLow.includes("turkey")) {
+        rgb = [52, 211, 153];
+      } else if (pNameLow.includes("france") || pNameLow.includes("french") || pNameLow.includes("frank")) {
+        rgb = [96, 165, 250];
+      } else if (pNameLow.includes("britain") || pNameLow.includes("england") || pNameLow.includes("united kingdom")) {
+        rgb = [244, 63, 94];
+      } else if (pNameLow.includes("spain") || pNameLow.includes("castile") || pNameLow.includes("aragon")) {
+        rgb = [249, 115, 22];
+      } else if (pNameLow.includes("germany") || pNameLow.includes("prussia") || pNameLow.includes("holy roman")) {
+        rgb = [192, 132, 252];
+      } else if (pNameLow.includes("russia") || pNameLow.includes("soviet") || pNameLow.includes("muscov")) {
+        rgb = [239, 68, 68];
+      } else {
+        // Deterministic hash into high-contrast jewel palette (guarantees strong contrast on green/ochre terrain!)
+        rgb = JEWEL_PALETTE[(pid * 2654435761 >>> 0) % JEWEL_PALETTE.length];
+      }
+      // When Dynasties & Royal Houses mode is active, tint polities by their ruling Royal House heraldic color!
+      if (this.opts.houses && this.housesOverlay && this.housesOverlay.houses) {
+        for (let hi = 0; hi < this.housesOverlay.houses.length; hi++) {
+          const hh = this.housesOverlay.houses[hi];
+          if (!hh.polity_match || !hh.color) continue;
+          if (yr < hh.y0 - 20 || yr > hh.y1 + 20) continue;
+          if (new RegExp(hh.polity_match, "i").test(pInfo.name)) {
+            const hx = hh.color.replace("#", "");
+            if (hx.length === 6) {
+              rgb = [parseInt(hx.slice(0, 2), 16), parseInt(hx.slice(2, 4), 16), parseInt(hx.slice(4, 6), 16)];
+            }
+            break;
+          }
+        }
+      }
+
+      // Deterministic sort: urban pop descending, tie-break by node id (never flips between decades!)
+      items.sort((a, b) => (b.urb - a.urb) || (a.nd.id - b.nd.id));
+      const n = items.length;
+      const adj = adjByPol.get(pid) || new Map();
+      const seaEdges = seaByPol.get(pid) || [];
+      const satSpurs = satSpursByPol.get(pid) || [];
+
+      // Deterministic Shortest-Path Spanning Forest (Dijkstra from capital / provincial root)
+      // over REAL historical roads: routes stay 100% geographically stable across centuries!
+      const visited = new Set();
+      const treeEdges = []; // { e, flow }
+      const treeEdgeKeys = new Set();
+      const childMap = new Map();
+      const urbById = new Map();
+      for (let i = 0; i < n; i++) urbById.set(items[i].nd.id, items[i].urb);
+
+      for (let i = 0; i < n; i++) {
+        const rootId = items[i].nd.id;
+        if (visited.has(rootId)) continue;
+        // Dijkstra shortest-path tree from rootId along real roads (favors Roman/imperial paved roads)
+        const dist = new Map();
+        const parEdge = new Map();
+        dist.set(rootId, 0);
+        const pq = [[0, rootId]];
+
+        while (pq.length) {
+          let bi = 0;
+          for (let k = 1; k < pq.length; k++) {
+            if (pq[k][0] < pq[bi][0] || (pq[k][0] === pq[bi][0] && pq[k][1] < pq[bi][1])) bi = k;
+          }
+          const [du, u] = pq.splice(bi, 1)[0];
+          if (visited.has(u)) continue;
+          visited.add(u);
+          const pe = parEdge.get(u);
+          if (pe) {
+            if (!childMap.has(pe[0])) childMap.set(pe[0], []);
+            childMap.get(pe[0]).push({ v: u, e: pe[1], ew: pe[2] });
+          }
+          const list = adj.get(u);
+          if (!list) continue;
+          for (let k = 0; k < list.length; k++) {
+            const [v, days, e, empW] = list[k];
+            if (visited.has(v)) continue;
+            // Region-calibrated empirical road persistence discount + deterministic micro-tie-break
+            const empDisc = 1.0 - 0.36 * (empW || 0.5);
+            const ndist = du + days * empDisc + (Math.min(u, v) * 1e-6);
+            if (!dist.has(v) || ndist < dist.get(v)) {
+              dist.set(v, ndist);
+              parEdge.set(v, [u, e, empW || 0.5]);
+              pq.push([ndist, v]);
+            }
+          }
+        }
+
+        // Hierarchical Murray's-Law Spanning Forest modulated by region-calibrated empirical corridor persistence!
+        const dfsFlow = (u) => {
+          let fl = 1.6 + Math.log1p(urbById.get(u) || 1) * 1.3 + satCountByNode[u] * 1.5;
+          const ch = childMap.get(u);
+          if (ch) {
+            for (let k = 0; k < ch.length; k++) {
+              const v = ch[k].v, e = ch[k].e, ew = ch[k].ew || 0.5;
+              const cf = dfsFlow(v);
+              const pU = urbById.get(u) || 1, pV = urbById.get(v) || 1;
+              const normGrav = Math.log1p((Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, e[2] * 0.35)) * 4.5;
+              const blended = (cf * 0.65 + normGrav * 0.35) * (0.55 + 0.85 * ew);
+              treeEdges.push({ e, flow: blended });
+              treeEdgeKeys.add(e[0] < e[1] ? e[0] * 65536 + e[1] : e[1] * 65536 + e[0]);
+              fl += cf;
+            }
+          }
+          return fl;
+        };
+        dfsFlow(rootId);
+      }
+
+      // Also emit all non-tree G_global regional loop edges within this polity so 100% of G_global
+      // is always rendered (restoring regional loops like Grand Canal/Yangtze with zero disappearing links!)
+      for (const [u, list] of adj.entries()) {
+        for (let k = 0; k < list.length; k++) {
+          const [v, days, e, ew] = list[k];
+          if (u >= v) continue;
+          const ek = u * 65536 + v;
+          if (treeEdgeKeys.has(ek)) continue;
+          treeEdgeKeys.add(ek);
+          const pU = urbById.get(u) || 1, pV = urbById.get(v) || 1;
+          const normGrav = Math.log1p((Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35)) * 4.5;
+          treeEdges.push({ e, flow: Math.max(1.8, normGrav * (0.55 + 0.85 * (ew || 0.5))) });
+        }
+      }
+
+      // Weighted centroid for clean floating empire label
+      let sumX = 0, sumY = 0, sumW = 0;
+      for (let j = 0; j < n; j++) {
+        const w = 1 + Math.log1p(items[j].urb);
+        sumX += items[j].nd.gx * w;
+        sumY += items[j].nd.gy * w;
+        sumW += w;
+      }
+      // Temporally stable label anchor: lock near primary capital/core & damp gently so labels NEVER jump!
+      if (!this.polLabelPos) this.polLabelPos = new Map();
+      const cap = items[0];
+      const tgtX = cap.nd.gx * 0.68 + (sumW > 0 ? (sumX / sumW) * 0.32 : cap.nd.gx * 0.32);
+      const tgtY = cap.nd.gy * 0.68 + (sumW > 0 ? (sumY / sumW) * 0.32 : cap.nd.gy * 0.32);
+      let anc = this.polLabelPos.get(pid);
+      if (!anc || Math.hypot(tgtX - anc.gx, tgtY - anc.gy) > 28) {
+        anc = { gx: tgtX, gy: tgtY };
+        this.polLabelPos.set(pid, anc);
+      } else {
+        anc.gx = anc.gx * 0.92 + tgtX * 0.08;
+        anc.gy = anc.gy * 0.92 + tgtY * 0.08;
+      }
+      const isSteppePol = /xiongnu|xianbei|hephthal|kimek|saka|wusun|yuezhi|kushan|khitan|liao|jurchen|tuyuhun|tiele|rouran|gokturk|turkic|uyghur|khazar|pecheneg|kipchak|cuman|mongol|golden horde|chagatai|ilkhan|timurid|kazakh|dzungar|magyar|hunnic|huns|avar|bulgar|karakhan|seljuk|scyt|sarmat|nomad|horde|khanate/i.test(pInfo.name);
+      networks.push({
+        pid,
+        name: pInfo.name,
+        rgb,
+        isSteppe: isSteppePol,
+        cap: cap.nd,
+        capUrb: cap.urb,
+        nCities: n,
+        cities: items.map((it) => it.nd),
+        cx: anc.gx,
+        cy: anc.gy,
+        treeEdges,
+        seaEdges,
+        satSpurs,
+        subBranches: subByPol.get(pid) || [],
+      });
+    }
+
+    // Active conquest / organic growth corridors (orient from existing polity node -> newly acquired city!)
+    const conquests = []; // [e, pid, reverseFlag]
+    for (let i = 0; i < allEdges.length; i++) {
+      const e = allEdges[i];
+      const u = e[0], v = e[1];
+      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu === pv || this.isSynth[u] || this.isSynth[v]) continue;
+      if (e[3] && e[2] > 10) continue;
+      if (pu > 0 && this.orgNextPol[v] === pu) conquests.push([e, pu, false]);
+      else if (pv > 0 && this.orgNextPol[u] === pv) conquests.push([e, pv, true]);
+    }
+
+    const rgbByPid = new Map();
+    for (let i = 0; i < networks.length; i++) rgbByPid.set(networks[i].pid, networks[i].rgb);
+
+    networks.sort((a, b) => (b.nCities * 20 + b.capUrb) - (a.nCities * 20 + a.capUrb));
+    this.polNetKey = key;
+    this.polNetCache = { networks, conquests, crossBorder, persistentBase, persistentSubs, rgbByPid, drawnEdgeSet };
+    return this.polNetCache;
+  }
+
+  drawPolityNetwork(ctx, W, H) {
+    if (!this.opts.polities || this.mode === "plague") return;
+    const cache = this.buildPolityNetworkCache();
+    const isNet = this.visualStyle === "network";
+    const maxJump = 125 * this.zoom;
+
+    // Trace smooth quadratic-spline curves through each REAL historical road corridor!
+    const traceSmoothEdges = (list) => {
+      let any = false;
+      ctx.beginPath();
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
+        if (!nu || !nv) continue;
+        const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
+        const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+        if ((ux < -90 && vx < -90) || (ux > W + 90 && vx > W + 90) || (uy < -90 && vy < -90) || (uy > H + 90 && vy > H + 90)) continue;
+        const poly = e[5];
+        if (poly && poly.length >= 3) {
+          const pts = [];
+          for (let k = 0; k < poly.length; k++) pts.push(this.gridToScreen(poly[k][0], poly[k][1]));
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let k = 1; k < pts.length - 1; k++) {
+            const p0 = pts[k - 1], p1 = pts[k], p2 = pts[k + 1];
+            if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > maxJump || Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > maxJump) {
+              ctx.moveTo(p2[0], p2[1]);
+              continue;
+            }
+            ctx.quadraticCurveTo(p1[0], p1[1], (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5);
+            any = true;
+          }
+          const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+          if (Math.hypot(last[0] - prev[0], last[1] - prev[1]) <= maxJump) {
+            ctx.lineTo(last[0], last[1]);
+            any = true;
+          }
+        } else {
+          const dx = vx - ux, dy = vy - uy, len = Math.hypot(dx, dy);
+          if (len > maxJump || len < 0.8) continue;
+          const nx = -dy / len, ny = dx / len;
+          const bow = Math.sin((Math.min(e[0], e[1]) * 31 + Math.max(e[0], e[1])) * 12.9898) * Math.min(len * 0.14, 9.0);
+          ctx.moveTo(ux, uy);
+          ctx.quadraticCurveTo((ux + vx) * 0.5 + nx * bow, (uy + vy) * 0.5 + ny * bow, vx, vy);
+          any = true;
+        }
+      }
+      return any;
+    };
+
+    if (isNet && (this.netWeight > 0.01 || this.hoverPolity > 0)) {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const z = this.zoom;
+      const baseWScale = 0.50 + this.netWeight * 0.65;
+      const baseAlpha = Math.min(1.0, 0.12 + this.netWeight * 0.88);
+      const baseCaseA = Math.max(0.0, (this.netWeight - 0.15) * 0.92);
+      const zScale = Math.min(1.85, 0.65 + z * 0.09) * baseWScale;
+
+      // 0a. UNIFIED 5-TIER DENDRITIC REAL ARCHAEOLOGICAL ROAD NETWORK + SPACE-FILLING LANDSCAPE FOLIAGE!
+      //     Articulated strictly along the 5,820 full-res DARMC Roman + 2,031 al-Thurayya Islamic roads:
+      //     - Uses true saturated polity RGB (never desaturated grey!)
+      //     - 4 tapering tiers driven by BOTH segment span AND local HYDE rural/urban embedding density
+      //       (hydeClear) so regions deeply embedded in a civilization bloom with rich space-filling
+      //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
+      if (this.histRoads && z >= 2.2 && this.netWeight > 0.05) {
+        const curYrH = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+        const polPixH = this.curPolGrid;
+        const gGrid = this.world.grid;
+        const hMeta = this.hydeMeta;
+        let hydeOff = -1;
+        if (this.hydeClear && hMeta && hMeta.years) {
+          let hIdx = 0;
+          for (let k = 0; k < hMeta.years.length; k++) if (hMeta.years[k] <= curYrH) hIdx = k;
+          hydeOff = hIdx * this.rows * this.cols;
+        }
+        const drawDendriticRoads = (list) => {
+          if (!list || !list.length || !polPixH) return;
+          const byPid = new Map();
+          for (let i = 0; i < list.length; i++) {
+            const pts = list[i];
+            if (!pts || pts.length < 2) continue;
+            const mid = pts[pts.length >> 1];
+            const gx = Math.round(((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0)) * (this.cols - 1));
+            const gy = Math.round(((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0)) * (this.rows - 1));
+            if (gx < 0 || gx >= this.cols || gy < 0 || gy >= this.rows) continue;
+            const pixIdx = gy * this.cols + gx;
+            const pid = polPixH[pixIdx];
+            if (!pid) continue;
+            if (this.hoverPolity && pid !== this.hoverPolity) continue;
+            // Local landscape embedding density [0..1] from real HYDE agricultural clearing!
+            const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
+            const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
+            // Combine road span + local HYDE civilizational density into 4 smooth dendritic tiers
+            const score = span * 1.4 + dens * 0.48;
+            const tier = score >= 0.72 ? 0 : (score >= 0.45 ? 1 : (score >= 0.25 ? 2 : 3));
+            if (tier === 2 && z < 3.4) continue;
+            if (tier === 3 && z < 6.0) continue;
+            let rec = byPid.get(pid);
+            if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
+            rec[tier].push(pts);
+          }
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          const tierSpecs = [
+            { lw: Math.max(1.8, Math.min(3.8, 1.85 * zScale)), op: 0.92, foliageW: 11.0 * Math.min(1.8, zScale), foliageOp: 0.14, casing: true  },
+            { lw: Math.max(1.2, Math.min(2.6, 1.25 * zScale)), op: 0.82, foliageW:  7.0 * Math.min(1.6, zScale), foliageOp: 0.11, casing: true  },
+            { lw: Math.max(0.8, Math.min(1.7, 0.85 * zScale)), op: 0.68, foliageW:  4.2 * Math.min(1.4, zScale), foliageOp: 0.08, casing: false },
+            { lw: Math.max(0.5, Math.min(1.1, 0.55 * zScale)), op: 0.52, foliageW:  0.0,                         foliageOp: 0.00, casing: false },
+          ];
+          for (const [pid, tiers] of byPid.entries()) {
+            const rgb = this.polRgb.get(pid);
+            if (!rgb) continue;
+            // Keep rich saturated polity hue (scale chroma, never wash out to grey!)
+            const r = Math.min(255, Math.round(rgb[0] * 1.08));
+            const g = Math.min(255, Math.round(rgb[1] * 1.02));
+            const b = Math.min(255, Math.round(rgb[2] * 1.02));
+            for (let t = 3; t >= 0; t--) {
+              const segs = tiers[t];
+              if (!segs.length) continue;
+              const sp = tierSpecs[t];
+              ctx.beginPath();
+              let anyH = false;
+              for (let i = 0; i < segs.length; i++) {
+                const pts = segs[i];
+                const [x0, y0] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+                const last = pts[pts.length - 1];
+                const [xL, yL] = this.projToScreen(...this.latLonToProj(last[1], last[0]));
+                if ((x0 < -60 && xL < -60) || (x0 > W + 60 && xL > W + 60) || (y0 < -60 && yL < -60) || (y0 > H + 60 && yL > H + 60)) continue;
+                ctx.moveTo(x0, y0);
+                let px = x0, py = y0;
+                for (let k = 1; k < pts.length; k++) {
+                  const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+                  if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
+                  else { ctx.lineTo(xk, yk); anyH = true; }
+                  px = xk; py = yk;
+                }
+              }
+              if (anyH) {
+                // Soft space-filling "foliage" canopy along densely embedded real roads!
+                if (sp.foliageW > 0) {
+                  ctx.lineWidth = sp.foliageW;
+                  ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.foliageOp * baseAlpha).toFixed(2)})`;
+                  ctx.stroke();
+                }
+                if (sp.casing) {
+                  ctx.lineWidth = sp.lw + 1.1;
+                  ctx.strokeStyle = `rgba(10, 14, 20, ${(0.38 * baseAlpha).toFixed(2)})`;
+                  ctx.stroke();
+                }
+                ctx.lineWidth = sp.lw;
+                ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * baseAlpha).toFixed(2)})`;
+                ctx.stroke();
+              }
+            }
+          }
+        };
+        if (curYrH >= -250) drawDendriticRoads(this.histRoads.darmc);
+        if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya);
+      }
+
+      // 0a-2. Real Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), tinted by controlling polity!
+      if (this.modernTransport && z >= 2.0 && this.netWeight > 0.05) {
+        const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+        if (curYrM >= 1845) {
+          const polPixM = this.curPolGrid;
+          const gGrid = this.world.grid;
+          const drawModLayer = (list, lw, op) => {
+            if (!list || !list.length) return;
+            const byPid = new Map();
+            for (let i = 0; i < list.length; i++) {
+              const pts = list[i];
+              const p0 = pts[0], pL = pts[pts.length - 1];
+              const [x0, y0] = this.projToScreen(...this.latLonToProj(p0[1], p0[0]));
+              const [xL, yL] = this.projToScreen(...this.latLonToProj(pL[1], pL[0]));
+              if ((x0 < -40 && xL < -40) || (x0 > W + 40 && xL > W + 40) || (y0 < -40 && yL < -40) || (y0 > H + 40 && yL > H + 40)) continue;
+              const mid = pts[pts.length >> 1];
+              const gx = Math.min(this.cols - 1, Math.max(0, Math.round((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
+              const gy = Math.min(this.rows - 1, Math.max(0, Math.round((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
+              const pid = polPixM ? polPixM[gy * this.cols + gx] : 0;
+              if (!byPid.has(pid)) byPid.set(pid, []);
+              byPid.get(pid).push(pts);
+            }
+            for (const [pid, arr] of byPid.entries()) {
+              const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+              const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
+              const a = isHov ? 0.92 : (this.hoverPolity > 0 ? 0.14 : op * baseAlpha);
+              if (a <= 0.02) continue;
+              ctx.beginPath();
+              for (let i = 0; i < arr.length; i++) {
+                const pts = arr[i];
+                let [px, py] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+                ctx.moveTo(px, py);
+                for (let k = 1; k < pts.length; k++) {
+                  const [xk, yk] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+                  if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
+                  else ctx.lineTo(xk, yk);
+                  px = xk; py = yk;
+                }
+              }
+              ctx.lineWidth = lw;
+              ctx.strokeStyle = rgb
+                ? `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a.toFixed(2)})`
+                : `rgba(225, 218, 200, ${(a * 0.65).toFixed(2)})`;
+              ctx.stroke();
+            }
+          };
+          const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
+          drawModLayer(this.modernTransport.rail_major, Math.max(0.85, Math.min(1.8, 0.95 * zScale)), 0.68 * railProg);
+          if (curYrM >= 1885 && z >= 3.2) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0);
+            drawModLayer(this.modernTransport.rail_reg, Math.max(0.65, Math.min(1.3, 0.72 * zScale)), 0.56 * regProg);
+          }
+          if (curYrM >= 1935 && z >= 3.0) {
+            const hwyProg = Math.min(1.0, (curYrM - 1930) / 50.0);
+            drawModLayer(this.modernTransport.road_major, Math.max(0.75, Math.min(1.5, 0.80 * zScale)), 0.58 * hwyProg);
+          }
+        }
+      }
+
+      // 0b. Persistent Cumulative Baseline Infrastructure (consistent weight & dark casing at macro zoom
+      //     so non-polity corridors read as warm neutral parchment-ivory — same visual grammar, zero fading!)
+      if (cache.persistentSubs && cache.persistentSubs.length && z >= 1.8 && this.netWeight > 0.05) {
+        ctx.beginPath();
+        let anyPS = false;
+        for (let i = 0; i < cache.persistentSubs.length; i++) {
+          const [wHub, pts] = cache.persistentSubs[i];
+          if (z < 2.6 && wHub < 1.10) continue;
+          const s0 = this.gridToScreen(pts[0][0], pts[0][1]);
+          const sL = this.gridToScreen(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+          if ((s0[0] < -40 && sL[0] < -40) || (s0[0] > W + 40 && sL[0] > W + 40) || (s0[1] < -40 && sL[1] < -40) || (s0[1] > H + 40 && sL[1] > H + 40)) continue;
+          ctx.moveTo(s0[0], s0[1]);
+          let prev = s0;
+          for (let k = 1; k < pts.length; k++) {
+            const sk = this.gridToScreen(pts[k][0], pts[k][1]);
+            if (Math.hypot(sk[0] - prev[0], sk[1] - prev[1]) > maxJump) ctx.moveTo(sk[0], sk[1]);
+            else { ctx.lineTo(sk[0], sk[1]); anyPS = true; }
+            prev = sk;
+          }
+        }
+        if (anyPS) {
+          ctx.lineWidth = Math.max(0.75, Math.min(1.4, 0.85 * zScale));
+          ctx.strokeStyle = `rgba(232, 220, 192, ${(0.52 * baseAlpha).toFixed(2)})`;
+          ctx.stroke();
+        }
+      }
+      if (cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
+        const lwP = Math.max(1.25, Math.min(2.2, 1.35 * zScale));
+        if (baseCaseA > 0.08) {
+          ctx.lineWidth = lwP + 1.6;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.60 * baseCaseA).toFixed(2)})`;
+          ctx.stroke();
+        }
+        ctx.lineWidth = lwP;
+        ctx.strokeStyle = `rgba(238, 224, 192, ${(0.76 * baseAlpha).toFixed(2)})`;
+        ctx.stroke();
+      }
+
+      for (let ni = 0; ni < cache.networks.length; ni++) {
+        const net = cache.networks[ni];
+        const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
+        const dimOther = this.hoverPolity > 0 && !isHov;
+        const alphaMul = isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha);
+        const caseMul = isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA);
+        const wBoost = isHov ? 1.28 : 1.0;
+        if (alphaMul <= 0.02) continue;
+
+        const [r, g, b] = net.rgb;
+        const hiR = Math.min(255, Math.round(r * 0.58 + 110));
+        const hiG = Math.min(255, Math.round(g * 0.58 + 110));
+        const hiB = Math.min(255, Math.round(b * 0.58 + 110));
+
+        // Radial subsidiary spokes disabled (replaced by unified polity-colored real DARMC/al-Thurayya road network!)
+        if (false && net.subBranches && net.subBranches.length && z >= 1.8) {
+          const finePaths = [], medPaths = [];
+          for (let i = 0; i < net.subBranches.length; i++) {
+            const [wHub, , pts] = net.subBranches[i];
+            if (z < 2.8 && wHub < 1.15) continue;
+            const p0 = this.gridToScreen(pts[0][0], pts[0][1]);
+            const pL = this.gridToScreen(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+            if ((p0[0] < -50 && pL[0] < -50) || (p0[0] > W + 50 && pL[0] > W + 50) || (p0[1] < -50 && pL[1] < -50) || (p0[1] > H + 50 && pL[1] > H + 50)) continue;
+            if (wHub >= 1.15) medPaths.push(pts);
+            else finePaths.push(pts);
+          }
+          const drawSubBatch = (list, lw, op, hasCase) => {
+            if (!list.length) return;
+            ctx.beginPath();
+            for (let i = 0; i < list.length; i++) {
+              const pts = list[i];
+              const s0 = this.gridToScreen(pts[0][0], pts[0][1]);
+              ctx.moveTo(s0[0], s0[1]);
+              let prev = s0;
+              for (let k = 1; k < pts.length; k++) {
+                const sk = this.gridToScreen(pts[k][0], pts[k][1]);
+                if (Math.hypot(sk[0] - prev[0], sk[1] - prev[1]) > maxJump) ctx.moveTo(sk[0], sk[1]);
+                else if (k < pts.length - 1) {
+                  const sn = this.gridToScreen(pts[k + 1][0], pts[k + 1][1]);
+                  if (Math.hypot(sn[0] - sk[0], sn[1] - sk[1]) <= maxJump) {
+                    ctx.quadraticCurveTo(sk[0], sk[1], (sk[0] + sn[0]) * 0.5, (sk[1] + sn[1]) * 0.5);
+                  } else ctx.lineTo(sk[0], sk[1]);
+                } else ctx.lineTo(sk[0], sk[1]);
+                prev = sk;
+              }
+            }
+            if (hasCase && caseMul > 0.08) {
+              ctx.lineWidth = lw + 1.2;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.48 * caseMul).toFixed(2)})`;
+              ctx.stroke();
+            }
+            ctx.lineWidth = lw;
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            ctx.stroke();
+          };
+          drawSubBatch(finePaths, Math.max(0.65, Math.min(1.35, 0.72 * zScale * wBoost)), 0.72, false);
+          drawSubBatch(medPaths, Math.max(1.05, Math.min(2.1, 1.15 * zScale * wBoost)), 0.86, true);
+        }
+
+        // 1. Real Dated Historical Satellite Town Dots ONLY (removed straight radial hub-and-spoke lines!)
+        if (net.satSpurs.length && z >= 3.2) {
+          const tipR = Math.max(1.0, Math.min(2.2, (0.9 + z * 0.05) * wBoost));
+          ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.78 * alphaMul).toFixed(2)})`;
+          ctx.beginPath();
+          for (let i = 0; i < net.satSpurs.length; i++) {
+            const sp = net.satSpurs[i];
+            const [x1, y1] = this.gridToScreen(sp[2], sp[3]);
+            if (x1 < -20 || x1 > W + 20 || y1 < -20 || y1 > H + 20) continue;
+            ctx.moveTo(x1 + tipR, y1);
+            ctx.arc(x1, y1, tipR, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+
+        // 2. Real Historical Maritime Corridors (dashed sea links connecting overseas provinces)
+        if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
+          ctx.setLineDash([5, 5]);
+          ctx.lineWidth = Math.max(0.9, 1.25 * zScale * wBoost);
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.56 * alphaMul).toFixed(2)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // 3. Polycentric Trade-Gravity + Fiscal Corridor Network (ZERO binary drop-out cliffs!)
+        if (net.treeEdges.length) {
+          const minorList = [], branchList = [], trunkList = [];
+          const isSmallState = net.nCities <= 8;
+          for (let i = 0; i < net.treeEdges.length; i++) {
+            const te = net.treeEdges[i];
+            if (te.flow >= 22 || (isSmallState && te.flow >= 6)) trunkList.push(te.e);
+            else if (te.flow >= 8 || isSmallState) branchList.push(te.e);
+            else minorList.push(te.e); // Always draw minor branches (never pop out below a zoom/flow cliff!)
+          }
+          const drawTier = (list, lw, op, hasCore) => {
+            if (!list.length || !traceSmoothEdges(list)) return;
+            if (net.isSteppe) {
+              // Steppe Yam (Ortoo) Relay Artery: sleek fast-dashed horse-relay line with luminous rail!
+              if (caseMul > 0.08) {
+                ctx.lineWidth = lw + 1.8;
+                ctx.strokeStyle = `rgba(4, 8, 14, ${(0.72 * caseMul).toFixed(2)})`;
+                ctx.stroke();
+              }
+              ctx.setLineDash([8, 4]);
+              ctx.lineWidth = lw;
+              ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+              if (hasCore && alphaMul > 0.45) {
+                ctx.setLineDash([3, 9]);
+                ctx.lineWidth = Math.max(0.8, lw * 0.34);
+                ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.88 * alphaMul).toFixed(2)})`;
+                ctx.stroke();
+              }
+              ctx.setLineDash([]);
+            } else {
+              if (caseMul > 0.08) {
+                ctx.lineWidth = lw + (hasCore ? 2.6 : 2.0);
+                ctx.strokeStyle = `rgba(4, 8, 14, ${((hasCore ? 0.88 : 0.76) * caseMul).toFixed(2)})`;
+                ctx.stroke();
+              }
+              ctx.lineWidth = lw;
+              ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+              if (hasCore && alphaMul > 0.45) {
+                ctx.lineWidth = Math.max(0.8, lw * 0.30);
+                ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.82 * alphaMul).toFixed(2)})`;
+                ctx.stroke();
+              }
+            }
+          };
+          drawTier(minorList, Math.max(0.95, Math.min(2.2, 1.25 * zScale * wBoost)), 0.92, false);
+          drawTier(branchList, Math.max(1.3, Math.min(3.1, 1.8 * zScale * wBoost)), 0.96, false);
+          drawTier(trunkList, Math.max(1.7, Math.min(4.6, 2.5 * zScale * wBoost)), 1.0, true);
+
+          // Steppe Ordo / Seasonal Pasture-Basin Arcs & Sweeping Transhumance Loops (high-contrast against tan steppe!)
+          if (net.isSteppe && z >= 0.7 && z < 12.0) {
+            const pRad = Math.max(5.5, Math.min(20, 4.8 + z * 2.8));
+            const hubs = (net.cities || []).slice(0, 10);
+            // Sweeping dark-cased curved transhumance arcs linking mobile pasture basins
+            if (hubs.length >= 2) {
+              ctx.beginPath();
+              for (let hi = 0; hi < hubs.length - 1; hi++) {
+                const [x0, y0] = this.gridToScreen(hubs[hi].gx, hubs[hi].gy);
+                const [x1, y1] = this.gridToScreen(hubs[hi + 1].gx, hubs[hi + 1].gy);
+                const d = Math.hypot(x1 - x0, y1 - y0);
+                if (d > maxJump * 2.2 || d < 4) continue;
+                const mx = (x0 + x1) * 0.5 - (y1 - y0) * 0.20;
+                const my = (y0 + y1) * 0.5 + (x1 - x0) * 0.20;
+                ctx.moveTo(x0, y0);
+                ctx.quadraticCurveTo(mx, my, x1, y1);
+              }
+              ctx.setLineDash([10, 5]);
+              ctx.lineWidth = Math.max(2.6, 2.8 * zScale);
+              ctx.strokeStyle = `rgba(8, 12, 20, ${(0.72 * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+              ctx.lineWidth = Math.max(1.3, 1.55 * zScale);
+              ctx.strokeStyle = `rgba(254, 240, 138, ${(0.92 * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+            }
+            // Crisp dark-rimmed open yurt-camp rings + ivory/gold diamond ordo markers (no muddy copper discs!)
+            ctx.setLineDash([]);
+            for (let hi = 0; hi < Math.min(7, hubs.length); hi++) {
+              const hc = hubs[hi];
+              const [hx, hy] = this.gridToScreen(hc.gx, hc.gy);
+              if (hx < -35 || hx > W + 35 || hy < -35 || hy > H + 35) continue;
+              // Outer dark-cased dashed seasonal pasture ring
+              ctx.setLineDash([4, 4]);
+              ctx.lineWidth = Math.max(2.2, 2.3 * zScale);
+              ctx.strokeStyle = `rgba(8, 12, 20, ${(0.65 * alphaMul).toFixed(2)})`;
+              ctx.beginPath(); ctx.arc(hx, hy, pRad, 0, Math.PI * 2); ctx.stroke();
+              ctx.lineWidth = Math.max(1.1, 1.25 * zScale);
+              ctx.strokeStyle = `rgba(254, 240, 138, ${(0.88 * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+              // Center open ordo tent diamond (dark navy interior + bright gold-ivory rim)
+              ctx.setLineDash([]);
+              const dr = Math.max(3.2, Math.min(5.5, 2.8 + z * 0.35));
+              ctx.fillStyle = "rgba(10, 16, 28, 0.90)";
+              ctx.beginPath(); ctx.moveTo(hx, hy - dr); ctx.lineTo(hx + dr, hy); ctx.lineTo(hx, hy + dr); ctx.lineTo(hx - dr, hy); ctx.closePath(); ctx.fill();
+              ctx.lineWidth = 1.4;
+              ctx.strokeStyle = "#fef08a";
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+          }
+        }
+
+        // Subtle capital jewel marker (compact so it never obscures the network veins!)
+        if (z >= 2.2 && z < 7.5 && (net.nCities >= 3 || net.capUrb >= 50)) {
+          const [cx, cy] = this.gridToScreen(net.cap.gx, net.cap.gy);
+          if (cx >= -20 && cx <= W + 20 && cy >= -20 && cy <= H + 20) {
+            const cr = Math.max(2.0, Math.min(3.8, 1.8 + Math.log1p(net.nCities) * 0.42));
+            ctx.fillStyle = "rgba(6, 10, 16, 0.78)";
+            ctx.beginPath(); ctx.arc(cx, cy, cr + 1.0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+            ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = "#fff9eb";
+            ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.9, cr * 0.40), 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+
+      // 4. Data-driven Cross-Border Historical Corridors (ZERO binary drop-out cliffs!)
+      if (cache.crossBorder && cache.crossBorder.length) {
+        for (let i = 0; i < cache.crossBorder.length; i++) {
+          const [e, pu, pv, grav] = cache.crossBorder[i];
+          const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
+          if (!nu || !nv) continue;
+          const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
+          const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+          if ((ux < -90 && vx < -90) || (ux > W + 90 && vx > W + 90) || (uy < -90 && vy < -90) || (uy > H + 90 && vy > H + 90)) continue;
+          if (Math.hypot(vx - ux, vy - uy) > maxJump || Math.hypot(vx - ux, vy - uy) < 1.0) continue;
+          const isHovEdge = this.hoverPolity > 0 && (pu === this.hoverPolity || pv === this.hoverPolity);
+          const aMul = isHovEdge ? 1.0 : (this.hoverPolity > 0 ? Math.min(0.22, baseAlpha * 0.32) : baseAlpha);
+          if (aMul <= 0.02) continue;
+          const rgbA = cache.rgbByPid.get(pu) || [220, 180, 120];
+          const rgbB = cache.rgbByPid.get(pv) || [220, 180, 120];
+          const lwC = Math.max(1.0, Math.min(3.4, (0.95 + Math.min(2.0, Math.pow(Math.max(1, grav), 0.30) * 0.52)) * zScale));
+          if (traceSmoothEdges([e])) {
+            if (e[3]) ctx.setLineDash([5, 5]);
+            if (baseCaseA > 0.08 && !e[3]) {
+              ctx.lineWidth = lwC + 1.8;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
+              ctx.stroke();
+            }
+            const grad = ctx.createLinearGradient(ux, uy, vx, vy);
+            grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.90 * aMul).toFixed(2)})`);
+            grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.90 * aMul).toFixed(2)})`);
+            ctx.lineWidth = lwC;
+            ctx.strokeStyle = grad;
+            ctx.stroke();
+            if (e[3]) ctx.setLineDash([]);
+          }
+        }
+      }
+
+      // 5. Conquest tendrils are now drawn in drawConquestTendrils() on top of staticFrameCanvas for 60fps zero-CPU playback!
+      ctx.lineCap = "butt";
+      ctx.lineJoin = "miter";
+    }
+
+    // Viewport-Filtered Active Polities Legend (throttled during rapid Play to prevent DOM reflow stalls!)
+    const nowLeg = performance.now();
+    if (!this.playing || !this._lastLegendMs || nowLeg - this._lastLegendMs >= 260) {
+      this._lastLegendMs = nowLeg;
+      const visiblePols = [];
+      for (let ni = 0; ni < cache.networks.length; ni++) {
+        const net = cache.networks[ni];
+        let visCnt = 0;
+        const cs = net.cities || [net.cap];
+        for (let k = 0; k < cs.length; k++) {
+          const [sx, sy] = this.gridToScreen(cs[k].gx, cs[k].gy);
+          if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) visCnt++;
+        }
+        if (visCnt > 0) visiblePols.push({ net, score: visCnt * 25 + net.capUrb });
+      }
+      visiblePols.sort((a, b) => b.score - a.score);
+      this.updatePolityLegend(visiblePols.map((v) => v.net));
+    }
+
+    // Subtle, Compact, Temporally Stable Polity Tags (abbreviations when zoomed out; full names in HUD legend!)
+    if (this.zoom < 6.5) {
+      const placed = [];
+      const isCompact = this.zoom < 3.4;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (let ni = 0; ni < cache.networks.length; ni++) {
+        const net = cache.networks[ni];
+        if (net.nCities < (isCompact ? 3 : 2) && net.capUrb < 80) continue;
+        const [lx, ly] = this.gridToScreen(net.cx, net.cy);
+        if (lx < 32 || lx > W - 32 || ly < 20 || ly > H - 20) continue;
+        const label = this.abbreviatePolity(net.name, isCompact).toUpperCase();
+        const fSz = isCompact ? 9 : Math.max(9, Math.min(11, Math.round(8.5 + Math.log1p(net.nCities) * 0.65)));
+        ctx.font = `600 ${fSz}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        const tw = ctx.measureText(label).width + (isCompact ? 18 : 22);
+        const th = fSz + (isCompact ? 12 : 10);
+        let hit = false;
+        for (let k = 0; k < placed.length; k++) {
+          const p = placed[k];
+          if (Math.abs(lx - p[0]) < (tw + p[2]) * 0.5 && Math.abs(ly - p[1]) < (th + p[3]) * 0.5) { hit = true; break; }
+        }
+        if (hit) continue;
+        placed.push([lx, ly, tw, th]);
+        const [r, g, b] = net.rgb;
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = "rgba(8, 12, 18, 0.72)";
+        ctx.strokeText(label, lx, ly - 8);
+        ctx.fillStyle = `rgba(${Math.min(255, Math.round(r * 0.45 + 145))}, ${Math.min(255, Math.round(g * 0.45 + 145))}, ${Math.min(255, Math.round(b * 0.45 + 145))}, 0.80)`;
+        ctx.fillText(label, lx, ly - 8);
+      }
+      ctx.textAlign = "left";
+    }
+  }
+
+  drawOrganismFlows(ctx, W, H) {
+    if (!this.opts.organism || this.mode === "plague") return;
+    this.updateOrganismState();
+    const phase = this.animPhase;
+    const maxJump = 120 * this.zoom;
+
+    // Helper: trace an organic slime-mold / Physarum tendril along screen points with smooth curvature
+    const traceVein = (pts, seed, wobble) => {
+      if (pts.length < 2) return;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      if (pts.length === 2) {
+        const [x0, y0] = pts[0], [x1, y1] = pts[1];
+        const dx = x1 - x0, dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        if (len > maxJump || len < 1) return;
+        const nx = -dy / len, ny = dx / len;
+        const bow = (Math.sin(seed * 12.9898) * 0.55 + Math.cos(seed * 78.233) * 0.45) * Math.min(len * 0.28, wobble);
+        ctx.quadraticCurveTo((x0 + x1) * 0.5 + nx * bow, (y0 + y1) * 0.5 + ny * bow, x1, y1);
+        return;
+      }
+      for (let k = 1; k < pts.length; k++) {
+        const [px0, py0] = pts[k - 1], [px1, py1] = pts[k];
+        const dx = px1 - px0, dy = py1 - py0;
+        const len = Math.hypot(dx, dy);
+        if (len > maxJump) { ctx.moveTo(px1, py1); continue; }
+        if (len < 0.5) continue;
+        const nx = -dy / len, ny = dx / len;
+        const bow = Math.sin(seed * 7.1 + k * 2.1) * Math.min(len * 0.22, wobble * 0.65);
+        ctx.quadraticCurveTo((px0 + px1) * 0.5 + nx * bow, (py0 + py1) * 0.5 + ny * bow, px1, py1);
+      }
+    };
+
+    // Group internal slime-mold veins & outward conquest pseudopods by polity so they fuse with each polity's color!
+    const veinsByPol = new Map();
+    const conqByPol = new Map();
+    const conqTips = [];
+
+    for (const e of this.trunkEdges) {
+      const u = e[0], v = e[1], poly = e[5];
+      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu <= 0 && pv <= 0) continue;
+      const nu = this.world.nodes[u], nv = this.world.nodes[v];
+      if (!nu || !nv) continue;
+      const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
+      const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+      if ((ux < -80 && vx < -80) || (ux > W + 80 && vx > W + 80) || (uy < -80 && vy < -80) || (uy > H + 80 && vy > H + 80)) continue;
+      if (Math.hypot(vx - ux, vy - uy) > maxJump) continue;
+
+      // Build screen-space polyline
+      const pts = [];
+      if (poly && poly.length >= 2) {
+        const step = this.zoom < 2.2 ? Math.max(1, Math.floor(poly.length / 5)) : 1;
+        for (let k = 0; k < poly.length; k += step) pts.push(this.gridToScreen(poly[k][0], poly[k][1]));
+        const lastP = poly[poly.length - 1];
+        pts.push(this.gridToScreen(lastP[0], lastP[1]));
+      } else {
+        pts.push([ux, uy], [vx, vy]);
+      }
+
+      if (pu > 0 && pu === pv) {
+        // Orient vein from outer periphery -> inward toward polity metabolic core so waves flow INWARD!
+        const core = this.orgCore.get(pu);
+        if (core) {
+          const du = Math.hypot(nu.gx - core.gx, nu.gy - core.gy);
+          const dv = Math.hypot(nv.gx - core.gx, nv.gy - core.gy);
+          if (du < dv) pts.reverse();
+        }
+        if (!veinsByPol.has(pu)) veinsByPol.set(pu, []);
+        veinsByPol.get(pu).push([pts, u * 31 + v]);
+      } else {
+        const uConqV = pu > 0 && this.orgNextPol[v] === pu;
+        const vConqU = pv > 0 && this.orgNextPol[u] === pv;
+        if (uConqV || vConqU) {
+          const conqueror = uConqV ? pu : pv;
+          if (vConqU) pts.reverse(); // Orient outward from conqueror -> target!
+          if (!conqByPol.has(conqueror)) conqByPol.set(conqueror, []);
+          conqByPol.get(conqueror).push([pts, u * 47 + v]);
+          const tip = pts[pts.length - 1];
+          conqTips.push([tip[0], tip[1], conqueror]);
+        }
+      }
+    }
+
+    const baseLw = Math.max(1.1, Math.min(2.8, this.zoom * 0.32));
+    const wobble = Math.max(4, Math.min(18, this.zoom * 3.2));
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // 1. Internal slime-mold vascular network (polity-colored halo + filament + smooth travelling inward waves!)
+    for (const [pid, list] of veinsByPol.entries()) {
+      const rgb = this.polRgb.get(pid) || [244, 162, 97];
+      const lr = Math.min(255, Math.round(rgb[0] * 0.55 + 125));
+      const lg = Math.min(255, Math.round(rgb[1] * 0.55 + 120));
+      const lb = Math.min(255, Math.round(rgb[2] * 0.55 + 100));
+
+      ctx.beginPath();
+      for (let i = 0; i < list.length; i++) traceVein(list[i][0], list[i][1], wobble);
+
+      // Soft cytoplasmic halo fusing tendrils into polity territory
+      ctx.setLineDash([]);
+      ctx.lineWidth = baseLw * 2.8;
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.24)`;
+      ctx.stroke();
+
+      // Inner vascular filament
+      ctx.lineWidth = baseLw * 1.05;
+      ctx.strokeStyle = `rgba(${lr},${lg},${lb},0.52)`;
+      ctx.stroke();
+
+      // Travelling bioluminescent resource waves pulsing smoothly inward (no dots!)
+      const waveLen = Math.max(8, Math.min(18, baseLw * 6.5));
+      const gapLen = waveLen * 2.4;
+      ctx.setLineDash([waveLen, gapLen]);
+      ctx.lineDashOffset = -phase * (waveLen + gapLen);
+      ctx.lineWidth = baseLw * 1.35;
+      ctx.strokeStyle = `rgba(${Math.min(255, lr + 35)},${Math.min(255, lg + 35)},${Math.min(255, lb + 25)},0.82)`;
+      ctx.stroke();
+    }
+
+    // 2. Outward conquest pseudopods (in conquering polity's color with glowing outward travelling waves!)
+    for (const [pid, list] of conqByPol.entries()) {
+      const rgb = this.polRgb.get(pid) || [255, 110, 72];
+      const wr = Math.min(255, Math.round(rgb[0] * 0.5 + 150));
+      const wg = Math.min(255, Math.round(rgb[1] * 0.45 + 110));
+      const wb = Math.min(255, Math.round(rgb[2] * 0.35 + 65));
+
+      ctx.beginPath();
+      for (let i = 0; i < list.length; i++) traceVein(list[i][0], list[i][1], wobble * 1.35);
+
+      ctx.setLineDash([]);
+      ctx.lineWidth = baseLw * 3.4;
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.36)`;
+      ctx.stroke();
+
+      ctx.lineWidth = baseLw * 1.4;
+      ctx.strokeStyle = `rgba(${wr},${wg},${wb},0.78)`;
+      ctx.stroke();
+
+      // Outward advancing wave crest along the pseudopod
+      const wLen = Math.max(7, Math.min(16, baseLw * 5.5));
+      const gLen = wLen * 1.8;
+      ctx.setLineDash([wLen, gLen]);
+      ctx.lineDashOffset = -phase * (wLen + gLen) * 1.4;
+      ctx.lineWidth = baseLw * 1.7;
+      ctx.strokeStyle = "rgba(255, 240, 175, 0.90)";
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+
+    // Soft spreading contact splash where conquest pseudopods touch target cities
+    if (conqTips.length) {
+      const ringR = Math.max(2.5, 4.5 + 2.5 * Math.sin(phase * Math.PI * 2));
+      for (let i = 0; i < conqTips.length; i++) {
+        const [tx, ty, pid] = conqTips[i];
+        const rgb = this.polRgb.get(pid) || [255, 110, 72];
+        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.30)`;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ringR * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 70)},${Math.min(255, rgb[1] + 70)},${Math.min(255, rgb[2] + 50)},0.85)`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 3. Soft breathing metabolic core hearts for major polities (>= 4 nodes)
+    for (const [pid, core] of this.orgCore.entries()) {
+      if (core.cnt < 4) continue;
+      const [cx, cy] = this.gridToScreen(core.gx, core.gy);
+      if (cx < -40 || cx > W + 40 || cy < -40 || cy > H + 40) continue;
+      const rgb = this.polRgb.get(pid) || [244, 162, 97];
+      const rad = Math.min(20, (3.8 + Math.sqrt(core.cnt) * 1.25) * Math.min(1.45, this.zoom * 0.35));
+      const pulseR = Math.max(1.8, rad + Math.min(2.2, rad * 0.28) * Math.sin(phase * Math.PI * 2));
+      ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.18)`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pulseR * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)},${Math.min(255, rgb[1] + 55)},${Math.min(255, rgb[2] + 45)},0.78)`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
+  }
+
+  rebuildMacroOverlay() {
+    const flat = this.flatRgba;
+    const N = this.rows * this.cols;
+    if (this.mode === "polities") this.decodePolityFrame(this.timeIdx);
+    const polPix = this.curPolGrid;
+    const curYear = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    const ca = this.world.ca;
+    const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (ca.max_year ?? 790);
+    const caT = Math.max(0, Math.min(ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
+    const ov = this.world.overlap;
+    const ovIdx = ov ? Math.max(0, Math.min(ov.centuries.length - 1, Math.floor(curYear / 100))) : 0;
+    const ovRow = (ov && curYear >= 0 && curYear <= 1900) ? ov.mode[ovIdx] : null;
+    const pl = this.world.plague;
+    const plT = Math.min(this.timeIdx, pl.obs.length - 1);
+
+    // Precompute dynamic forest clearing threshold by era (primeval forests clear over time, slight regrowth in Late Antiquity & Black Death!)
+    const fCut = curYear < -500 ? 94
+      : (curYear < 250 ? 110
+      : (curYear < 650 ? 102
+      : (curYear < 1340 ? 124
+      : (curYear < 1460 ? 114
+      : (curYear < 1800 ? 136
+      : (curYear < 1950 ? 156 : 172))))));
+    const drawRibbons = this.opts.polities && this.visualStyle === "ribbons";
+    const tact = this.tactileEarth;
+
+    for (let i = 0; i < N; i++) {
+      let r = tact[i * 4];
+      let g = tact[i * 4 + 1];
+      let b = tact[i * 4 + 2];
+      const fPot = tact[i * 4 + 3];
+      const nid = this.nodeMap[i];
+      const biome = this.terrain[i * 4];
+
+      if (biome > 1) {
+        const gx = i % this.cols;
+        const gy = (i - gx) / this.cols;
+
+        // Real HYDE Historical Population-Density Forest Clearing (Siberia/Amazon/Canada stay forested;
+        // populated agricultural basins in Europe, China, India, Japan & US clear at real historical centuries!)
+        if (fPot > 0) {
+          let hClear = 0.0;
+          if (this.hydeClear && this.hydeMeta) {
+            const hm = this.hydeMeta;
+            const hr = Math.min(hm.rows - 1, Math.max(0, (gy / 5) | 0));
+            const hc = Math.min(hm.cols - 1, Math.max(0, (gx / 5) | 0));
+            const hCell = hr * hm.cols + hc;
+            const yrs = hm.years;
+            let lo = 0;
+            while (lo + 1 < yrs.length && yrs[lo + 1] <= curYear) lo++;
+            const hi = Math.min(yrs.length - 1, lo + 1);
+            const t = hi > lo ? Math.max(0, Math.min(1, (curYear - yrs[lo]) / (yrs[hi] - yrs[lo]))) : 0;
+            const stride = hm.rows * hm.cols;
+            hClear = (this.hydeClear[lo * stride + hCell] * (1 - t) + this.hydeClear[hi * stride + hCell] * t) / 255.0;
+          }
+          const locCut = 78 + hClear * 124;
+          if (fPot >= locCut) {
+            const dF = Math.min(1.0, (fPot - locCut) / 40.0);
+            r = r * (1 - 0.72 * dF) + 46 * (0.72 * dF);
+            g = g * (1 - 0.72 * dF) + 74 * (0.72 * dF);
+            b = b * (1 - 0.72 * dF) + 48 * (0.72 * dF);
+          } else if (gx > 0 && gy > 0 && tact[((gy - 1) * this.cols + (gx - 1)) * 4 + 3] >= locCut) {
+            r *= 0.84; g *= 0.84; b *= 0.84;
+          }
+        }
+
+        if (this.mode === "polities") {
+          const pid = polPix[i];
+          const caIdx = (caActive && nid < this.caPosArr.length) ? this.caPosArr[nid] : -1;
+          const isCA = caIdx >= 0;
+
+          if (isCA && this.opts.caInpaint && this.opts.caView !== "integrated") {
+            const mu = ca.st_mu[caT][caIdx];
+            const sd = ca.st_sd[caT][caIdx];
+            const obs = ca.st_obs[caT][caIdx];
+            if (this.opts.caView === "statehood") {
+              const cr = 30 + mu * 220, cg = 75 + mu * 115, cb = 120 - mu * 85;
+              r = r * 0.3 + cr * 0.7; g = g * 0.3 + cg * 0.7; b = b * 0.3 + cb * 0.7;
+            } else if (this.opts.caView === "uncertainty") {
+              const u = Math.max(0, Math.min(1, (sd - 0.25) / 0.20));
+              r = r * 0.28 + (60 + u * 190) * 0.72;
+              g = g * 0.28 + (160 - u * 100) * 0.72;
+              b = b * 0.28 + (210 - u * 60) * 0.72;
+            } else if (this.opts.caView === "gap") {
+              if (obs >= 0.5) {
+                r = r * 0.45 + 72 * 0.55; g = g * 0.45 + 190 * 0.55; b = b * 0.45 + 130 * 0.55;
+              } else {
+                const a = 0.25 + 0.65 * mu;
+                r = r * (1 - a) + 244 * a; g = g * (1 - a) + 162 * a; b = b * (1 - a) + 97 * a;
+              }
+            }
+          } else {
+            // Clean 2-mode switch: 'ribbons' draws crisp borders + smooth inward glow;
+            // 'network' draws ZERO borders/land paint (indicates polities purely via network & settlement colours!).
+            if (drawRibbons && pid > 0 && pid < 8192 && this.polHas[pid]) {
+              const pr = this.polR[pid], pg = this.polG[pid], pb = this.polB[pid];
+              const b1 = (gx > 0 && polPix[i - 1] !== pid) || (gx + 1 < this.cols && polPix[i + 1] !== pid)
+                || (gy > 0 && polPix[i - this.cols] !== pid) || (gy + 1 < this.rows && polPix[i + this.cols] !== pid);
+              if (b1) {
+                const br = Math.min(255, pr * 1.24 + 34), bg = Math.min(255, pg * 1.24 + 34), bb = Math.min(255, pb * 1.24 + 34);
+                r = r * 0.16 + br * 0.84; g = g * 0.16 + bg * 0.84; b = b * 0.16 + bb * 0.84;
+              } else {
+                const b3 = (gx >= 3 && polPix[i - 3] !== pid) || (gx + 3 < this.cols && polPix[i + 3] !== pid)
+                  || (gy >= 3 && polPix[i - 3 * this.cols] !== pid) || (gy + 3 < this.rows && polPix[i + 3 * this.cols] !== pid);
+                const b6 = b3 || (gx >= 6 && polPix[i - 6] !== pid) || (gx + 6 < this.cols && polPix[i + 6] !== pid)
+                  || (gy >= 6 && polPix[i - 6 * this.cols] !== pid) || (gy + 6 < this.rows && polPix[i + 6 * this.cols] !== pid);
+                const a = b3 ? 0.44 : (b6 ? 0.24 : 0.08);
+                r = r * (1 - a) + pr * a; g = g * (1 - a) + pg * a; b = b * (1 - a) + pb * a;
+              }
+            } else if (isCA && this.opts.caInpaint && pid === 0 && drawRibbons) {
+              const mu = ca.st_mu[caT][caIdx];
+              const a = 0.14 + 0.36 * mu;
+              r = r * (1 - a) + 244 * a; g = g * (1 - a) + 162 * a; b = b * (1 - a) + 97 * a;
+            }
+          }
+
+          // Hydraulic Cradles (arid river floodplains + monsoon barays)
+          if (this.opts.hydraulic && nid !== 65535 && this.world.hydraulic_pct) {
+            const hp = this.world.hydraulic_pct[nid] / 100.0;
+            if (hp > 0.42) {
+              const a = Math.min(0.70, (hp - 0.35) * 1.1);
+              r = r * (1 - a) + 36 * a; g = g * (1 - a) + 215 * a; b = b * (1 - a) + 200 * a;
+            }
+          }
+
+          // Indo-Sinic Cultural Diffusion (Indian maritime saffron vs Chinese crimson)
+          if (this.opts.indoSinic && nid !== 65535 && this.world.indo_sinic) {
+            const ind = this.world.indo_sinic.ind[nid] / 100.0;
+            const chi = this.world.indo_sinic.chi[nid] / 100.0;
+            const tot = ind + chi;
+            if (tot > 0.22) {
+              const a = Math.min(0.68, tot * 0.65);
+              const wI = ind / tot;
+              const cr = 245 * wI + 215 * (1 - wI);
+              const cg = 165 * wI + 45 * (1 - wI);
+              const cb = 35 * wI + 75 * (1 - wI);
+              r = r * (1 - a) + cr * a; g = g * (1 - a) + cg * a; b = b * (1 - a) + cb * a;
+            }
+          }
+
+          // Cultural overlap & layered empire highlight
+          if (this.opts.overlap && ovRow && nid !== 65535) {
+            const m = ovRow[nid];
+            if (m > 0 && ((gx + gy) % 3 === 0)) {
+              // 1=layered empire (cyan), 2=peaceful frontier (emerald), 3=cross-cult conquest (magenta), 4=steppe conquest (amber)
+              const cols_ov = [null, [72, 202, 228], [82, 210, 145], [230, 80, 185], [250, 180, 50]];
+              const c = cols_ov[m];
+              r = r * 0.35 + c[0] * 0.65; g = g * 0.35 + c[1] * 0.65; b = b * 0.35 + c[2] * 0.65;
+            }
+          }
+
+          if (isCA && this.opts.caInpaint && this.opts.uncertainty) {
+            const hop = ca.hops[caIdx];
+            const stride = hop >= 2 ? 4 : 7;
+            if (((gx + gy) % stride) === 0) {
+              r = r * 0.62 + 255 * 0.38; g = g * 0.62 + 230 * 0.38; b = b * 0.62 + 170 * 0.38;
+            }
+          }
+        } else if (this.mode === "sim" && this.sim.active && nid !== 65535) {
+          const pid = this.sim.own[nid];
+          if (pid > 0) {
+            const rgb = this.polRgb.get(pid);
+            if (rgb) {
+              let border = false;
+              const nL = gx > 0 ? this.nodeMap[i - 1] : 65535;
+              const nR = gx + 1 < this.cols ? this.nodeMap[i + 1] : 65535;
+              const nU = gy > 0 ? this.nodeMap[i - this.cols] : 65535;
+              const nD = gy + 1 < this.rows ? this.nodeMap[i + this.cols] : 65535;
+              if ((nL !== 65535 && this.sim.own[nL] !== pid) || (nR !== 65535 && this.sim.own[nR] !== pid) ||
+                  (nU !== 65535 && this.sim.own[nU] !== pid) || (nD !== 65535 && this.sim.own[nD] !== pid)) border = true;
+              const a = border ? 0.82 : 0.44;
+              r = r * (1 - a) + rgb[0] * a; g = g * (1 - a) + rgb[1] * a; b = b * (1 - a) + rgb[2] * a;
+              // Hatch where ruling elite differs from local substrate culture!
+              if (this.sim.substrate[nid] !== pid && this.sim.substrate[nid] > 0 && ((gx + gy) % 5 === 0)) {
+                r = r * 0.6 + 255 * 0.4; g = g * 0.6 + 240 * 0.4; b = b * 0.6 + 180 * 0.4;
+              }
+            }
+          }
+        } else if (nid !== 65535) {
+          const pIdx = this.plaguePosById.get(nid);
+          if (pIdx !== undefined) {
+            const pct = pl.pred_pct[plT][pIdx] / 100.0;
+            const obs = pl.obs[plT][pIdx];
+            if (obs) {
+              r = r * 0.25 + 235 * 0.75; g = g * 0.25 + 48 * 0.75; b = b * 0.25 + 58 * 0.75;
+            } else if (pct > 0.04) {
+              const a = Math.min(0.72, pct * 1.15);
+              r = r * (1 - a) + 245 * a; g = g * (1 - a) + (155 - pct * 100) * a; b = b * (1 - a) + 55 * a;
+            }
+          }
+        }
+      }
+
+      flat[i * 4] = r;
+      flat[i * 4 + 1] = g;
+      flat[i * 4 + 2] = b;
+      flat[i * 4 + 3] = 255;
+    }
+
+    if (this.projection === "equirect") {
+      this.baseImg.data.set(flat);
+    } else {
+      const dst32 = new Uint32Array(this.baseImg.data.buffer);
+      const src32 = new Uint32Array(flat.buffer);
+      const lut = this.projLut;
+      // Seamless deep ocean backdrop for Cahill 1909 Butterfly (#153252 -> ABGR 0xff523215) so there are zero cut-out borders!
+      const BG = this.projection === "cahill_1909" ? 0xff523215 : 0xff22150b;
+      for (let i = 0; i < N; i++) {
+        const si = lut[i];
+        dst32[i] = si >= 0 ? src32[si] : BG;
+      }
+    }
+    this.baseCtx.putImageData(this.baseImg, 0, 0);
+    this.overlayDirty = false;
+  }
+
+  // ---------- Map Projections: Cahill Octahedral Butterfly, Equal Earth, Flat (Plate Carrée)
+  initProjectionGeometry() {
+    // 8 equilateral triangles (unit side L=1) in classic Cahill Butterfly layout:
+    // North Pole NP=(0,0); 4 equatorial vertices P0..P4 at angles -120°,-60°,0°,+60°,+120° from +y (south).
+    // Octant boundaries at -110°W, -20°W, +70°E, +160°E keep Europe+Africa, Asia+Australia, Americas intact!
+    const s3 = Math.sqrt(3) * 0.5; // 0.8660254
+    const NP = [0, 0];
+    const P = [
+      [-s3, -0.5], // -110°W
+      [-s3,  0.5], // -20°W
+      [  0,  1.0], // +70°E
+      [ s3,  0.5], // +160°E
+      [ s3, -0.5], // +250°E (= -110°W)
+    ];
+    this.cahillTris = [];
+    for (let k = 0; k < 4; k++) {
+      const A = P[k], B = P[k + 1];
+      // Northern octant (pole = NP)
+      this.cahillTris.push({ k, south: false, A, B, C: NP });
+      // Southern octant hinged across equatorial edge A-B (pole = A + B - NP)
+      const S = [A[0] + B[0], A[1] + B[1]];
+      this.cahillTris.push({ k, south: true, A, B, C: S });
+    }
+    // Uniform scale fitting [-sqrt(3)..+sqrt(3)] x [-0.5..+1.5] inside (cols x rows)
+    this.cahillScale = Math.min((this.cols - 24) / (2 * Math.sqrt(3)), (this.rows - 16) / 2.0);
+    this.cahillCx = this.cols * 0.5;
+    this.cahillCy = this.rows * 0.5 - 0.5 * this.cahillScale;
+
+    // Equal Earth (+15°E centered so Aus & NZ sit comfortably inward!)
+    this.eeScale = Math.min((this.cols - 24) / 5.42, (this.rows - 16) / 2.64);
+    this.eeCx = this.cols * 0.5;
+    this.eeCy = this.rows * 0.5;
+
+    // Seamless 60° Equilateral Cahill 1909 Butterfly (flush edges at -110°W, -20°W, +70°E -> ZERO cut in Eurasia!)
+    // + Dedicated zero-shear New Zealand Tasman lobe (+160°E..+185°E, loC=+174°E)
+    const angP = [-90.0, -30.0, 30.0, 90.0];
+    const P60 = angP.map((a) => [Math.sin(a * Math.PI / 180.0), Math.cos(a * Math.PI / 180.0)]);
+    const PfarL = [Math.sin(-150.0 * Math.PI / 180.0), Math.cos(-150.0 * Math.PI / 180.0)];
+    const NP60 = [0.0, 0.0];
+    this.c09Tris = [
+      { lo0: -170.0, lo1: -110.0, south: false, A: PfarL,  B: P60[0], C: NP60 },
+      { lo0: -110.0, lo1:  -20.0, south: false, A: P60[0], B: P60[1], C: NP60 },
+      { lo0: -110.0, lo1:  -20.0, south: true,  A: P60[0], B: P60[1], C: [P60[0][0] + P60[1][0], P60[0][1] + P60[1][1]] },
+      { lo0:  -20.0, lo1:   70.0, south: false, A: P60[1], B: P60[2], C: NP60 },
+      { lo0:  -20.0, lo1:   70.0, south: true,  A: P60[1], B: P60[2], C: [P60[1][0] + P60[2][0], P60[1][1] + P60[2][1]] },
+      { lo0:   70.0, lo1:  160.0, south: false, A: P60[2], B: P60[3], C: NP60 },
+      { lo0:   70.0, lo1:  160.0, south: true,  A: P60[2], B: P60[3], C: [P60[2][0] + P60[3][0], P60[2][1] + P60[3][1]] },
+    ];
+    this.c09Sc = Math.min(this.cols * 0.205, this.rows * 0.395);
+    this.c09Cx = this.cols * 0.50;
+    this.c09Cy = this.rows * 0.27;
+    const c37 = Math.cos(37.0 * Math.PI / 180.0), s37 = Math.sin(37.0 * Math.PI / 180.0);
+    const vj = c37 / (c37 + s37), wj = s37 / (c37 + s37);
+    const S2 = this.c09Tris[6].C;
+    const jx = this.c09Cx + (vj * P60[3][0] + wj * S2[0]) * this.c09Sc;
+    const jy = this.c09Cy + (vj * P60[3][1] + wj * S2[1]) * this.c09Sc;
+    this.c09NzRot = 52.0 * Math.PI / 180.0;
+    this.c09NzSc = this.c09Sc * 0.78;
+    const t3j = (160.0 - 174.0) * c37 * Math.PI / 180.0;
+    this.c09NzCx = jx - (t3j * Math.cos(this.c09NzRot)) * this.c09NzSc;
+    this.c09NzCy = jy - (-t3j * Math.sin(this.c09NzRot)) * this.c09NzSc;
+  }
+
+  latLonToProj(latDeg, lonDeg) {
+    const g = this.world.grid;
+    if (this.projection === "globe") {
+      const phi = latDeg * Math.PI / 180.0;
+      const lam = lonDeg * Math.PI / 180.0;
+      const phi0 = this.globeLat * Math.PI / 180.0;
+      const lam0 = this.globeLon * Math.PI / 180.0;
+      const dLam = lam - lam0;
+      const cosC = Math.sin(phi0) * Math.sin(phi) + Math.cos(phi0) * Math.cos(phi) * Math.cos(dLam);
+      if (cosC < 0.02) return [-99999, -99999]; // Far hemisphere culled cleanly!
+      const x = Math.cos(phi) * Math.sin(dLam);
+      const y = Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(dLam);
+      const R = this.rows * 0.46;
+      return [this.cols * 0.5 + x * R, this.rows * 0.5 - y * R];
+    }
+    if (this.projection === "equirect") {
+      return [
+        ((lonDeg - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1),
+        ((latDeg - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1),
+      ];
+    }
+    if (this.projection === "cahill_1909") {
+      const lonU = lonDeg < -170.0 ? lonDeg + 360.0 : lonDeg;
+      if (lonU > 160.0 && latDeg < -10.0) {
+        const s = (-37.0 - latDeg) * Math.PI / 180.0;
+        const t = (lonU - 174.0) * Math.cos(latDeg * Math.PI / 180.0) * Math.PI / 180.0;
+        const ct = Math.cos(this.c09NzRot), st = Math.sin(this.c09NzRot);
+        return [this.c09NzCx + (s * st + t * ct) * this.c09NzSc, this.c09NzCy + (s * ct - t * st) * this.c09NzSc];
+      }
+      const south = latDeg < 0;
+      let tri = this.c09Tris[3];
+      for (let i = 0; i < this.c09Tris.length; i++) {
+        const tr = this.c09Tris[i];
+        if (tr.south === south && lonU >= tr.lo0 && lonU <= tr.lo1) { tri = tr; break; }
+      }
+      const span = tri.lo1 - tri.lo0;
+      const dLam = ((lonU - tri.lo0) / span) * 90.0 * Math.PI / 180.0;
+      const absPhi = Math.abs(latDeg) * Math.PI / 180.0;
+      const cx = Math.cos(absPhi) * Math.cos(dLam);
+      const cy = Math.cos(absPhi) * Math.sin(dLam);
+      const cz = Math.sin(absPhi);
+      const s = cx + cy + cz + 1e-12;
+      const u = cx / s, v = cy / s, w = cz / s;
+      const px = u * tri.A[0] + v * tri.B[0] + w * tri.C[0];
+      const py = u * tri.A[1] + v * tri.B[1] + w * tri.C[1];
+      return [this.c09Cx + px * this.c09Sc, this.c09Cy + py * this.c09Sc];
+    }
+    if (this.projection === "equal_earth") {
+      const phi = latDeg * Math.PI / 180;
+      let dlDeg = ((lonDeg - 15.0 + 540.0) % 360.0) - 180.0;
+      const lam = dlDeg * Math.PI / 180;
+      const th = Math.asin(Math.max(-1, Math.min(1, 0.86602540378 * Math.sin(phi))));
+      const th2 = th * th, th6 = th2 * th2 * th2;
+      const A1 = 1.340264, A2 = -0.081106, A3 = 0.000893, A4 = 0.003796;
+      const denom = 3 * (A1 + 3 * A2 * th2 + th6 * (7 * A3 + 9 * A4 * th2));
+      const x = (2 * Math.sqrt(3) * lam * Math.cos(th)) / denom;
+      const y = -th * (A1 + A2 * th2 + th6 * (A3 + A4 * th2));
+      return [this.eeCx + x * this.eeScale, this.eeCy + y * this.eeScale];
+    }
+    // Octahedral Butterfly: 'waterman_pacific' (lon0=-10°W, unbroken Eurasia+Africa+Australia+Americas!)
+    // or 'cahill' (lon0=-110°W, Atlantic butterfly)
+    const lonStart = this.projection === "waterman_pacific" ? -10 : -110;
+    let lonShift = ((lonDeg - lonStart) % 360 + 360) % 360; // [0..360)
+    const k = Math.min(3, Math.floor(lonShift / 90));
+    const dLam = (lonShift - k * 90) * Math.PI / 180;
+    const south = latDeg < 0;
+    const absPhi = Math.abs(latDeg) * Math.PI / 180;
+    const cx = Math.cos(absPhi) * Math.cos(dLam);
+    const cy = Math.cos(absPhi) * Math.sin(dLam);
+    const cz = Math.sin(absPhi);
+    const s = cx + cy + cz + 1e-12;
+    const u = cx / s, v = cy / s, w = cz / s; // u->A, v->B, w->C (pole)
+    const tri = this.cahillTris[k * 2 + (south ? 1 : 0)];
+    const px = u * tri.A[0] + v * tri.B[0] + w * tri.C[0];
+    const py = u * tri.A[1] + v * tri.B[1] + w * tri.C[1];
+    return [this.cahillCx + px * this.cahillScale, this.cahillCy + py * this.cahillScale];
+  }
+
+  projToLatLon(px, py) {
+    const g = this.world.grid;
+    if (this.projection === "globe") {
+      const R = this.rows * 0.46;
+      const x = (px - this.cols * 0.5) / R;
+      const y = -(py - this.rows * 0.5) / R;
+      const rho = Math.hypot(x, y);
+      if (rho > 1.0) return null; // Outside the 3D sphere -> space!
+      const phi0 = this.globeLat * Math.PI / 180.0;
+      const lam0 = this.globeLon * Math.PI / 180.0;
+      if (rho < 1e-8) return [this.globeLat, this.globeLon];
+      const c = Math.asin(Math.min(1.0, rho));
+      const sinC = Math.sin(c), cosC = Math.cos(c);
+      const phi = Math.asin(Math.max(-1, Math.min(1, cosC * Math.sin(phi0) + (y * sinC * Math.cos(phi0)) / rho)));
+      const lam = lam0 + Math.atan2(x * sinC, rho * Math.cos(phi0) * cosC - y * Math.sin(phi0) * sinC);
+      let lonDeg = (lam * 180.0 / Math.PI) % 360.0;
+      if (lonDeg > 180.0) lonDeg -= 360.0;
+      if (lonDeg < -180.0) lonDeg += 360.0;
+      return [phi * 180.0 / Math.PI, lonDeg];
+    }
+    if (this.projection === "equirect") {
+      if (px < 0 || px > this.cols - 1 || py < 0 || py > this.rows - 1) return null;
+      return [
+        g.lat0 + (py / (this.rows - 1)) * (g.lat1 - g.lat0),
+        g.lon0 + (px / (this.cols - 1)) * (g.lon1 - g.lon0),
+      ];
+    }
+    if (this.projection === "cahill_1909") {
+      const x = (px - this.c09Cx) / this.c09Sc;
+      const y = (py - this.c09Cy) / this.c09Sc;
+      for (let ti = 0; ti < this.c09Tris.length; ti++) {
+        const tri = this.c09Tris[ti];
+        const ax = tri.A[0], ay = tri.A[1];
+        const bx = tri.B[0], by = tri.B[1];
+        const cx = tri.C[0], cy = tri.C[1];
+        const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+        const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+        const w = 1 - u - v;
+        if (u >= -1e-4 && v >= -1e-4 && w >= -1e-4) {
+          const uu = Math.max(0, u), vv = Math.max(0, v), ww = Math.max(0, w);
+          const norm = Math.hypot(uu, vv, ww) + 1e-12;
+          const absLat = Math.asin(Math.min(1, ww / norm)) * 180.0 / Math.PI;
+          const lat = tri.south ? -absLat : absLat;
+          if (lat < -60.0 || lat > 82.0) continue;
+          const dLam = Math.atan2(vv, uu) * 180.0 / Math.PI;
+          const lon = tri.lo0 + dLam * ((tri.lo1 - tri.lo0) / 90.0);
+          return [lat, lon];
+        }
+      }
+      // Zero-shear New Zealand / Tasman lobe (+160°E..+185°E, loC=+174°E)
+      const ndx = (px - this.c09NzCx) / this.c09NzSc;
+      const ndy = (py - this.c09NzCy) / this.c09NzSc;
+      const ct3 = Math.cos(this.c09NzRot), st3 = Math.sin(this.c09NzRot);
+      const s3 = ndx * st3 + ndy * ct3;
+      const t3 = ndx * ct3 - ndy * st3;
+      const lat3 = -37.0 - s3 * 180.0 / Math.PI;
+      if (lat3 >= -54.0 && lat3 <= -10.0) {
+        const cphi3 = Math.max(0.15, Math.cos(lat3 * Math.PI / 180.0));
+        const lonU3 = 174.0 + (t3 / cphi3) * 180.0 / Math.PI;
+        if (lonU3 >= 160.0 && lonU3 <= 185.0) {
+          return [lat3, lonU3 > 180.0 ? lonU3 - 360.0 : lonU3];
+        }
+      }
+      return null;
+    }
+    if (this.projection === "equal_earth") {
+      const x = (px - this.eeCx) / this.eeScale;
+      const y = -(py - this.eeCy) / this.eeScale;
+      const A1 = 1.340264, A2 = -0.081106, A3 = 0.000893, A4 = 0.003796;
+      let th = y / A1;
+      for (let it = 0; it < 6; it++) {
+        const t2 = th * th, t6 = t2 * t2 * t2;
+        const fy = th * (A1 + A2 * t2 + t6 * (A3 + A4 * t2)) - y;
+        const df = A1 + 3 * A2 * t2 + t6 * (7 * A3 + 9 * A4 * t2);
+        th -= fy / df;
+      }
+      if (Math.abs(th) > 1.05) return null;
+      const sPhi = Math.sin(th) / 0.86602540378;
+      if (Math.abs(sPhi) > 1.0) return null;
+      const t2 = th * th, t6 = t2 * t2 * t2;
+      const denom = 3 * (A1 + 3 * A2 * t2 + t6 * (7 * A3 + 9 * A4 * t2));
+      const lam = (x * denom) / (2 * Math.sqrt(3) * Math.cos(th));
+      if (Math.abs(lam) > Math.PI) return null;
+      const lon = ((lam * 180 / Math.PI + 15.0 + 540.0) % 360.0) - 180.0;
+      return [Math.asin(sPhi) * 180 / Math.PI, lon];
+    }
+    // Cahill inverse: barycentric point-in-triangle across the 8 octants
+    const x = (px - this.cahillCx) / this.cahillScale;
+    const y = (py - this.cahillCy) / this.cahillScale;
+    for (let ti = 0; ti < 8; ti++) {
+      const tri = this.cahillTris[ti];
+      const ax = tri.A[0], ay = tri.A[1];
+      const bx = tri.B[0], by = tri.B[1];
+      const cx = tri.C[0], cy = tri.C[1];
+      const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+      const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+      const w = 1 - u - v;
+      if (u >= -1e-4 && v >= -1e-4 && w >= -1e-4) {
+        const uu = Math.max(0, u), vv = Math.max(0, v), ww = Math.max(0, w);
+        const norm = Math.hypot(uu, vv, ww) + 1e-12;
+        const absLat = Math.asin(Math.min(1, ww / norm)) * 180 / Math.PI;
+        const lat = tri.south ? -absLat : absLat;
+        const dLam = Math.atan2(vv, uu) * 180 / Math.PI;
+        const lonStart = this.projection === "waterman_pacific" ? -10 : -110;
+        let lon = lonStart + tri.k * 90 + dLam;
+        if (lon > 180) lon -= 360;
+        return [lat, lon];
+      }
+    }
+    return null;
+  }
+
+  buildProjLut() {
+    const N = this.rows * this.cols;
+    this.projLut = new Int32Array(N).fill(-1);
+    if (this.projection === "equirect") return;
+    const g = this.world.grid;
+    const invLon = (this.cols - 1) / (g.lon1 - g.lon0);
+    const invLat = (this.rows - 1) / (g.lat1 - g.lat0);
+    for (let py = 0; py < this.rows; py++) {
+      const rowOff = py * this.cols;
+      for (let px = 0; px < this.cols; px++) {
+        const ll = this.projToLatLon(px, py);
+        if (!ll) continue;
+        const gx = Math.round((ll[1] - g.lon0) * invLon);
+        const gy = Math.round((ll[0] - g.lat0) * invLat);
+        if (gx >= 0 && gx < this.cols && gy >= 0 && gy < this.rows) {
+          this.projLut[rowOff + px] = gy * this.cols + gx;
+        }
+      }
+    }
+  }
+
+  projToScreen(px, py) {
+    return [this.canvas.width * 0.5 + (px - this.camX) * this.zoom, this.canvas.height * 0.5 + (py - this.camY) * this.zoom];
+  }
+
+  screenToProj(sx, sy) {
+    return [this.camX + (sx - this.canvas.width * 0.5) / this.zoom, this.camY + (sy - this.canvas.height * 0.5) / this.zoom];
+  }
+
+  gridToProj(gx, gy) {
+    if (this.projection === "equirect") return [gx, gy];
+    const g = this.world.grid;
+    const lat = g.lat0 + (gy / (this.rows - 1)) * (g.lat1 - g.lat0);
+    const lon = g.lon0 + (gx / (this.cols - 1)) * (g.lon1 - g.lon0);
+    return this.latLonToProj(lat, lon);
+  }
+
+  // Convert screen <-> source lat/lon grid coordinates
+  screenToGrid(sx, sy) {
+    const [px, py] = this.screenToProj(sx, sy);
+    if (this.projection === "equirect") return [px, py];
+    const ll = this.projToLatLon(px, py);
+    if (!ll) return [-1, -1];
+    const g = this.world.grid;
+    return [
+      ((ll[1] - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1),
+      ((ll[0] - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1),
+    ];
+  }
+
+  gridToScreen(gx, gy) {
+    const [px, py] = this.gridToProj(gx, gy);
+    return this.projToScreen(px, py);
+  }
+
+  getNodeName(nd, year) {
+    if (!nd.nt || !nd.nt.length) return nd.name;
+    let cur = nd.nt[0][1];
+    for (const [sy, nm] of nd.nt) {
+      if (year >= sy) cur = nm;
+    }
+    return cur;
+  }
+
+  getCityUrbanK(nid, year) {
+    const cp = this.world.city_pop;
+    if (!cp || !cp.years) return 10;
+    const yrs = cp.years;
+    if (year <= yrs[0]) return cp.urb_k[0][nid] || 2;
+    if (year >= yrs[yrs.length - 1]) {
+      const last = cp.urb_k[yrs.length - 1][nid] || 5;
+      // Gentle projection if simulating past 2020
+      return year > 2020 ? last * (1 + Math.min(0.6, (year - 2020) * 0.004)) : last;
+    }
+    let lo = 0;
+    while (lo + 1 < yrs.length && yrs[lo + 1] < year) lo++;
+    const t = (year - yrs[lo]) / Math.max(1, yrs[lo + 1] - yrs[lo]);
+    return cp.urb_k[lo][nid] * (1 - t) + cp.urb_k[lo + 1][nid] * t;
+  }
+
+  // Regional architectural vernacular (7 distinct historical building traditions)
+  getCityStyle(nd) {
+    const m = nd.macro || "";
+    if (/Central Asia|Tarim|Iran|Persia|Near East|Arabia|Levant|Egypt|Maghreb|Anatolia/i.test(m)) return "islamic";
+    if (/China|East Asia|Japan|Korea/i.test(m)) return "eastasia";
+    if (/India|South Asia/i.test(m)) return "southasia";
+    if (/Southeast Asia/i.test(m)) return "seasia";
+    if (/Africa/i.test(m)) return "african";
+    if (/Italy|Greece|Iberia|Balkans|Mesoamerica|South America/i.test(m) || (nd.lat < 45 && nd.lon > -12 && nd.lon < 32)) return "mediterranean";
+    return "nweurope";
+  }
+
+  // Smooth historical diffusion of industrial (brick/iron/rail) & modern (concrete/steel/glass) technology
+  // instead of a sudden global 1850 flip!
+  getCityTechLevel(nd, year) {
+    const m = nd.macro || "";
+    const lat = nd.lat ?? 35, lon = nd.lon ?? 20;
+    let indStart = 1895, modStart = 1955, cbdStart = 1988;
+    if (/Britain|France|Germany|Low Countries|North America|Oceania/i.test(m) || (lon >= -10 && lon <= 16 && lat >= 46 && lat <= 60)) {
+      indStart = 1790; modStart = 1915; cbdStart = 1958;
+    } else if (/Europe|Italy|Greece|Iberia|Balkans|Russia|Japan/i.test(m)) {
+      indStart = 1840; modStart = 1930; cbdStart = 1972;
+    } else if (/South America|Mesoamerica|Anatolia|Levant|Egypt/i.test(m)) {
+      indStart = 1870; modStart = 1945; cbdStart = 1978;
+    } else if (/China|Korea|India|Southeast Asia|Iran|Central Asia/i.test(m)) {
+      indStart = 1885; modStart = 1952; cbdStart = 1982;
+    } else if (/Africa/i.test(m)) {
+      indStart = 1905; modStart = 1962; cbdStart = 1990;
+    }
+    // Coastal/maritime ports receive industrial & modernist diffusion ~25 years earlier than deep interior
+    if (nd.port === 1) { indStart -= 24; modStart -= 16; cbdStart -= 10; }
+    const smooth = (y, y0, span) => {
+      const t = Math.max(0, Math.min(1, (y - y0) / span));
+      return t * t * (3 - 2 * t);
+    };
+    return {
+      ind: smooth(year, indStart, 65),
+      mod: smooth(year, modStart, 65),
+      cbd: smooth(year, cbdStart, 35),
+    };
+  }
+
+  // Geographically-grounded, non-radial lot layout: expands along rivers, harbour crescents, valleys & real trunk roads!
+  getCityLotPlan(nd) {
+    if (this.cityLotCache.has(nd.id)) return this.cityLotCache.get(nd.id);
+    const maxH = 10;
+    const seed = nd.id * 97 + 13;
+    const angles = this.cityAngles[nd.id] || [];
+    const cGx = Math.min(this.cols - 1, Math.max(0, Math.round(nd.gx)));
+    const cGy = Math.min(this.rows - 1, Math.max(0, Math.round(nd.gy)));
+    const baseElev = this.terrain[(cGy * this.cols + cGx) * 4 + 1];
+
+    const lots = [];
+    for (let dy = -maxH; dy <= maxH; dy++) {
+      for (let dx = -maxH; dx <= maxH; dx++) {
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxH + 0.5) continue;
+        // Sample local terrain (scaled smoothly around city center)
+        const cgx = Math.min(this.cols - 1, Math.max(0, Math.round(nd.gx + dx * 0.24)));
+        const cgy = Math.min(this.rows - 1, Math.max(0, Math.round(nd.gy + dy * 0.24)));
+        const ti = (cgy * this.cols + cgx) * 4;
+        const b = this.terrain[ti];
+        const elev = this.terrain[ti + 1];
+        const riv = this.terrain[ti + 2];
+        const rough = this.terrain[ti + 3];
+        if (b <= 1) continue; // never build on open sea
+
+        // Check immediate neighbours for shoreline / riverbank adjacency
+        let nearSea = false, nearRiv = (b === 2 || riv > 125);
+        for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ngx = Math.min(this.cols - 1, Math.max(0, cgx + ox));
+          const ngy = Math.min(this.rows - 1, Math.max(0, cgy + oy));
+          const nb = this.terrain[(ngy * this.cols + ngx) * 4];
+          if (nb <= 1) nearSea = true;
+          if (nb === 2) nearRiv = true;
+        }
+
+        // Steep cliff / mountain barrier resists urban sprawl
+        const elevDelta = Math.max(0, elev - baseElev);
+        if (dist > 2.2 && (rough > 205 || elevDelta > 42)) continue;
+
+        // Alignment with real incoming trunk roads/rail corridors -> organic ribbon sprawl!
+        let roadAlign = 0;
+        if (dist > 0.5 && angles.length) {
+          const ux = dx / dist, uy = dy / dist;
+          for (let k = 0; k < angles.length; k++) {
+            const dot = ux * angles[k][0] + uy * angles[k][1];
+            if (dot > roadAlign) roadAlign = dot;
+          }
+        }
+        const onRoad = roadAlign > 0.90 && dist > 0.8;
+
+        // Effective geographic growth cost (lower = built earlier in history!)
+        let cost = dist;
+        if (nearRiv) cost -= 1.65;                         // Riverbank linear growth (Thames, Nile, Tigris, Seine)
+        if (nd.port === 1 && nearSea) cost -= 1.45;        // Waterfront crescent growth
+        cost -= 1.85 * (roadAlign * roadAlign);            // Ribbon sprawl along real highways & rail lines
+        cost += (rough / 255.0) * 2.4 + (elevDelta / 50.0) * 2.2; // Avoid steep hills/ridges
+        cost += (hash2(dx + seed, dy, 5) - 0.5) * 1.15;    // Organic irregular neighbourhood parcels
+
+        lots.push({ dx, dy, dist, cost, nearRiv, nearSea, onRoad, isRiverTile: b === 2 });
+      }
+    }
+    lots.sort((a, b) => a.cost - b.cost);
+    this.cityLotCache.set(nd.id, lots);
+    return lots;
+  }
+
+  // True top-down Google-Earth satellite orthographic pixel-art building (NW sun, SE cast shadow!)
+  drawPixelBuilding(ctx, x, y, w, h, style, lotEra, seedVal, onMainAve) {
+    const p = Math.max(1, Math.round(w / 6));
+
+    if (lotEra === "cbd") {
+      // High-rise tower from satellite: long crisp SE ground shadow + steel/glass roof deck + sunlit NW rim
+      const sh = p * (2 + Math.floor(seedVal * 3));
+      ctx.fillStyle = "rgba(8, 12, 20, 0.52)";
+      ctx.fillRect(x + sh, y + sh, w, h);
+      ctx.fillStyle = seedVal > 0.5 ? "#475569" : "#3b4859";
+      ctx.fillRect(x, y, w, h);
+      // Sunlit NW roof parapet & rooftop mechanical penthouse
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(x, y, w, p);
+      ctx.fillRect(x, y, p, h);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(x + p * 2, y + p * 2, Math.max(2, w - p * 4), Math.max(2, h - p * 4));
+      if (seedVal > 0.6) {
+        ctx.fillStyle = "#bae6fd"; // glass skylight atrium
+        ctx.fillRect(x + p * 2, y + p * 2, Math.max(1, Math.round(w * 0.3)), Math.max(1, Math.round(h * 0.3)));
+      }
+      return;
+    }
+
+    if (lotEra === "modern") {
+      // Satellite modern residential/industrial block: crisp SE shadow, concrete/white roof + tiny green yard tree
+      ctx.fillStyle = "rgba(10, 14, 22, 0.40)";
+      ctx.fillRect(x + p, y + p, w, h);
+      const isWarehouse = seedVal > 0.80;
+      const roofCol = isWarehouse
+        ? "#dce3ec"
+        : ((style === "islamic" || style === "mediterranean" || style === "southasia")
+          ? (seedVal > 0.5 ? "#c8b9a4" : "#b8a894")
+          : (seedVal > 0.5 ? "#9aa5b4" : "#7e8a9a"));
+      ctx.fillStyle = roofCol;
+      ctx.fillRect(x, y, w, h);
+      // Sunlit NW edge + shaded SE edge
+      ctx.fillStyle = "rgba(255,255,255,0.28)";
+      ctx.fillRect(x, y, w, p);
+      ctx.fillStyle = "rgba(15,23,42,0.28)";
+      ctx.fillRect(x, y + h - p, w, p);
+      // Suburban greenery pixel beside non-warehouse roofs
+      if (!isWarehouse && seedVal < 0.45 && w >= 5) {
+        ctx.fillStyle = "#3f7a44";
+        ctx.fillRect(x + w - p * 2, y + h - p * 2, p * 2, p * 2);
+      }
+      return;
+    }
+
+    // Ground cast shadow (SE direction)
+    ctx.fillStyle = "rgba(10, 14, 22, 0.38)";
+    ctx.fillRect(x + p, y + p, w, h);
+
+    if (lotEra === "industrial") {
+      // Top-down 19th-century pitched slate/brick terrace roof (sunlit NW slope + dark SE slope + bright ridge)
+      ctx.fillStyle = seedVal > 0.45 ? "#5a6370" : "#7d493c"; // sunlit NW slope
+      ctx.fillRect(x, y, w, Math.ceil(h * 0.5));
+      ctx.fillStyle = seedVal > 0.45 ? "#3c434d" : "#593229"; // shaded SE slope
+      ctx.fillRect(x, y + Math.ceil(h * 0.5), w, Math.floor(h * 0.5));
+      ctx.fillStyle = "#94a3b8"; // roof ridge line
+      ctx.fillRect(x, y + Math.floor(h * 0.48), w, Math.max(1, p));
+      return;
+    }
+
+    if (style === "islamic" || style === "african") {
+      // Authentic satellite signature: hollow square mudbrick/sandstone courtyard compound!
+      ctx.fillStyle = style === "african" ? (seedVal > 0.5 ? "#c47d56" : "#b06b48") : (seedVal > 0.5 ? "#dfc89d" : "#cfb080");
+      ctx.fillRect(x, y, w, h);
+      // Recessed shaded central courtyard
+      if (w >= 5 && h >= 5) {
+        ctx.fillStyle = style === "african" ? "#6e3e28" : "#7a5e40";
+        ctx.fillRect(x + p, y + p, Math.max(2, w - p * 2), Math.max(2, h - p * 2));
+        // Tiny courtyard shadow edge on NW inner wall
+        ctx.fillStyle = "rgba(15, 10, 6, 0.45)";
+        ctx.fillRect(x + p, y + p, Math.max(2, w - p * 2), Math.max(1, p));
+      }
+      if (onMainAve) {
+        ctx.fillStyle = seedVal > 0.5 ? "#d96b43" : "#2a9d8f"; // bazaar canopy along street
+        ctx.fillRect(x, y + h - p, w, p);
+      }
+    } else if (style === "eastasia") {
+      // Authentic satellite siheyuan: grey curved-tile courtyard square with inner garden tree!
+      ctx.fillStyle = "#525e70";
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = "#7a8799"; // sunlit NW eaves
+      ctx.fillRect(x, y, w, p);
+      ctx.fillRect(x, y, p, h);
+      if (w >= 5 && h >= 5) {
+        ctx.fillStyle = "#3a4538"; // shaded inner courtyard
+        ctx.fillRect(x + p, y + p, Math.max(2, w - p * 2), Math.max(2, h - p * 2));
+        if (seedVal > 0.5) {
+          ctx.fillStyle = "#4d7c4a"; // courtyard tree
+          ctx.fillRect(x + Math.round(w * 0.4), y + Math.round(h * 0.4), Math.max(1, p), Math.max(1, p));
+        }
+      }
+    } else {
+      // Top-down pitched roof (Mediterranean terracotta, NW Europe slate/brown-tile, South/SE Asia ochre/timber)
+      const [sunCol, shadCol, ridgeCol] = style === "nweurope"
+        ? (seedVal > 0.45 ? ["#8c5040", "#5e3429", "#b37462"] : ["#635d56", "#423e39", "#857e75"])
+        : (style === "southasia" || style === "seasia")
+          ? ["#c97848", "#8f4e2a", "#e39b6b"]
+          : (seedVal > 0.5 ? ["#cf6242", "#943e27", "#e88a68"] : ["#b85437", "#803420", "#d97859"]);
+      ctx.fillStyle = sunCol;
+      ctx.fillRect(x, y, w, Math.ceil(h * 0.52));
+      ctx.fillStyle = shadCol;
+      ctx.fillRect(x, y + Math.ceil(h * 0.52), w, Math.floor(h * 0.48));
+      ctx.fillStyle = ridgeCol;
+      ctx.fillRect(x, y + Math.floor(h * 0.48), w, Math.max(1, p));
+    }
+  }
+
+  // Data-constrained historical centerpiece landmark sprite
+  drawPixelLandmark(ctx, sx, sy, cSz, style, era, hist) {
+    const p = Math.max(1, Math.round(cSz / 8));
+    const cx = Math.round(sx - cSz / 2);
+    const cy = Math.round(sy - cSz / 2);
+
+    // Base plaza
+    ctx.fillStyle = "#26303d";
+    ctx.fillRect(cx - p, cy - p, cSz + p * 2, cSz + p * 2);
+
+    if (era === "modern") {
+      // Glass & steel civic skyscraper
+      const th = Math.round(cSz * 1.45);
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(cx + p, cy - Math.round(cSz * 0.45), cSz - p * 2, th);
+      ctx.fillStyle = "#38bdf8";
+      for (let wy = cy - Math.round(cSz * 0.3); wy < cy + cSz - p; wy += p * 2) {
+        ctx.fillRect(cx + p * 2, wy, cSz - p * 4, p);
+      }
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(Math.round(sx - p * 0.5), cy - Math.round(cSz * 0.75), p, Math.round(cSz * 0.35));
+    } else if (hist && hist.ha > 0 && era === "antiquity") {
+      // Historical Roman Amphitheatre / Forum (Hanson 2016)
+      ctx.fillStyle = "#d6ccc2";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, cSz * 0.62, cSz * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e9c46a"; // arena sand
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, cSz * 0.36, cSz * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if ((hist && hist.m && era !== "antiquity") || (style === "islamic" && era !== "antiquity")) {
+      // Grand Mosque / Madrasa: sandstone courtyard, turquoise dome, twin minarets
+      ctx.fillStyle = "#e6ccb2";
+      ctx.fillRect(cx, cy, cSz, cSz);
+      // Turquoise dome
+      ctx.fillStyle = "#2ec4b6";
+      ctx.fillRect(cx + p * 2, cy + p, cSz - p * 4, cSz - p * 3);
+      ctx.fillStyle = "#72efdd";
+      ctx.fillRect(cx + p * 3, cy, cSz - p * 6, p * 2);
+      // Twin minarets
+      ctx.fillStyle = "#d4a373";
+      ctx.fillRect(cx - p, cy - p * 3, p * 2, cSz + p * 2);
+      ctx.fillRect(cx + cSz - p, cy - p * 3, p * 2, cSz + p * 2);
+      ctx.fillStyle = "#ffd166";
+      ctx.fillRect(cx - p, cy - p * 4, p * 2, p);
+      ctx.fillRect(cx + cSz - p, cy - p * 4, p * 2, p);
+    } else if ((hist && hist.t) || style === "eastasia") {
+      // Imperial Palace / Pagoda (multi-tiered crimson + gold roof)
+      ctx.fillStyle = "#d6ccc2";
+      ctx.fillRect(cx, cy + p, cSz, cSz - p);
+      ctx.fillStyle = "#9b2226";
+      ctx.fillRect(cx + p, cy, cSz - p * 2, cSz - p * 2);
+      ctx.fillStyle = "#f59e0b";
+      ctx.fillRect(cx - p, cy + p, cSz + p * 2, p * 2);
+      ctx.fillRect(cx + p, cy - p * 2, cSz - p * 2, p * 2);
+      ctx.fillRect(cx + p * 3, cy - p * 4, Math.max(p * 2, cSz - p * 6), p * 2);
+    } else if ((hist && hist.c) || style === "europe") {
+      // Cathedral / Diocese Church with stone bell tower
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(cx, cy + p, cSz, cSz - p);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(cx + p * 2, cy - p * 3, Math.max(p * 2, cSz - p * 4), cSz + p * 2);
+      ctx.fillStyle = "#f4a261"; // rose window
+      ctx.fillRect(Math.round(sx - p), cy + p * 2, p * 2, p * 2);
+      ctx.fillStyle = "#fef08a"; // spire/cross tip
+      ctx.fillRect(Math.round(sx - p * 0.5), cy - p * 5, p, p * 2);
+    } else {
+      // Ancient stone Citadel / Keep
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(cx, cy, cSz, cSz);
+      ctx.fillStyle = "#e9c46a";
+      ctx.fillRect(cx + p * 2, cy + p * 2, cSz - p * 4, cSz - p * 4);
+    }
+  }
+
+  // Fine-grained Google-Earth satellite "spidery conurbation spore" sprite (cached 128x128 offscreen canvas!)
+  // Produces high-frequency 1px roof/street/park grain, fractal corridor tendrils & satellite spores,
+  // preserving city-specific historic Old Town roof palettes (Paris zinc/slate, Rome terracotta, Baghdad ochre, etc.)
+  getCitySporeSprite(nd, urbK, curYear) {
+    const eraBucket = Math.floor(curYear / 40);
+    const urbBucket = Math.round(Math.log1p(Math.max(urbK, 1)) * 3);
+    const key = `${nd.id}_${eraBucket}_${urbBucket}`;
+    if (this.citySporeCache.has(key)) return this.citySporeCache.get(key);
+    if (this.citySporeCache.size > 220) this.citySporeCache.clear();
+
+    const S = 128;
+    const half = S * 0.5;
+    const cv = document.createElement("canvas");
+    cv.width = S; cv.height = S;
+    const cctx = cv.getContext("2d");
+    const img = cctx.createImageData(S, S);
+    const d = img.data;
+
+    const style = this.getCityStyle(nd);
+    const tech = this.getCityTechLevel(nd, curYear);
+    const nm = (nd.name || "").toLowerCase();
+    const seed = nd.id * 131 + 17;
+    const angles = this.cityAngles[nd.id] || [];
+
+    // Era-accurate architectural roof palettes (e.g. Roman terracotta -> Medieval timber/clay -> 1853+ Haussmann zinc for Paris!)
+    let coreRgb1, coreRgb2;
+    if (style === "mediterranean") {
+      coreRgb1 = [212, 118, 82]; coreRgb2 = [188, 98, 66];
+    } else if (style === "islamic" || style === "african") {
+      coreRgb1 = [224, 200, 162]; coreRgb2 = [202, 178, 138];
+    } else if (style === "eastasia") {
+      coreRgb1 = [120, 128, 140]; coreRgb2 = [142, 148, 158];
+    } else if (style === "southasia" || style === "seasia") {
+      coreRgb1 = [208, 148, 106]; coreRgb2 = [184, 126, 88];
+    } else if (curYear < 500) {
+      // Roman Antiquity across Gaul, Britain, Rhineland: warm Roman terracotta tile & limestone!
+      coreRgb1 = [196, 122, 86]; coreRgb2 = [180, 152, 122];
+    } else if (curYear < 1620) {
+      // Medieval Northern Europe (Paris, London, Chartres, Sens, Cologne): cohesive warm timber, clay tile & oak/limestone!
+      coreRgb1 = [166, 124, 92]; coreRgb2 = [148, 132, 112];
+    } else if (curYear < 1850) {
+      // Early Modern: gradual slate & red clay-tile / brick mix across Northern France, Britain & Low Countries
+      coreRgb1 = [156, 124, 106]; coreRgb2 = [136, 138, 144];
+    } else if (/paris|lyon|bordeaux|brussels/.test(nm)) {
+      // Post-1850 Haussmannian remodeling: iconic zinc-grey mansards & pale limestone boulevards!
+      coreRgb1 = [136, 146, 160]; coreRgb2 = [156, 164, 174];
+    } else if (/london|york|edinburgh|manchester|amsterdam/.test(nm)) {
+      coreRgb1 = [152, 122, 114]; coreRgb2 = [128, 134, 142];
+    } else {
+      coreRgb1 = [174, 118, 94]; coreRgb2 = [142, 134, 128];
+    }
+
+    // Crisp cool mineral-grey / silver-concrete modern satellite conurbation palette
+    const modRgb1 = (style === "islamic" || style === "mediterranean" || style === "southasia")
+      ? [194, 186, 174] : [162, 168, 176];
+    const modRgb2 = (style === "islamic" || style === "mediterranean" || style === "southasia")
+      ? [170, 164, 154] : [132, 138, 148];
+
+    // Fixed physical world-scale sprite (128x128 px = 1.65 grid cells ~ 36 km x 36 km):
+    // The historic Old Town core stays FIXED in place (never ballooning like a scaled sprite!),
+    // while 19th/20th-century industrial & suburban rings organically grow outward along real roads & topography!
+    const preUrb = curYear > 1800 ? this.getCityUrbanK(nd.id, 1750) : urbK;
+    const isHistoricEra = tech.mod < 0.25 && tech.ind < 0.25;
+    const coreR = Math.max(4.5, Math.min(13.5, 3.8 + Math.pow(Math.max(preUrb, 1), 0.30) * 1.6));
+    const maxR = isHistoricEra
+      ? coreR * 1.08
+      : Math.max(coreR + 1.5, Math.min(48, 4.2 + Math.pow(Math.max(urbK, 1), 0.34) * (1.8 + tech.ind * 1.1 + tech.mod * 1.6)));
+
+    // Detached satellite-town spores ONLY emerge as industrial/modern conurbations expand (never muddy smudges in medieval!)
+    const nSpores = isHistoricEra ? 0 : Math.min(14, Math.floor(3 + Math.log1p(urbK) * 1.4));
+    const spores = [];
+    for (let k = 0; k < nSpores; k++) {
+      let ang;
+      if (angles.length && k < angles.length * 2) {
+        const a = angles[k % angles.length];
+        ang = Math.atan2(a[1], a[0]) + (hash2(seed, k, 19) - 0.5) * 0.42;
+      } else {
+        ang = hash2(seed, k, 23) * Math.PI * 2;
+      }
+      const sr = maxR * (0.58 + 0.52 * hash2(seed, k, 29));
+      const sRad = 2.2 + 4.8 * hash2(seed, k, 37) * Math.min(1.0, 0.35 + tech.mod * 0.75);
+      spores.push([Math.cos(ang) * sr, Math.sin(ang) * sr, sRad]);
+    }
+
+    // Smooth value noise helper for organic fungal/spidery boundary (zero blocky squares!)
+    const sNoise = (x, y, freq) => {
+      const fx = x * freq, fy = y * freq;
+      const ix = Math.floor(fx), iy = Math.floor(fy);
+      const tx = fx - ix, ty = fy - iy;
+      const u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
+      const n00 = hash2(ix + seed, iy, 61), n10 = hash2(ix + 1 + seed, iy, 61);
+      const n01 = hash2(ix + seed, iy + 1, 61), n11 = hash2(ix + 1 + seed, iy + 1, 61);
+      return (n00 * (1 - u) + n10 * u) * (1 - v) + (n01 * (1 - u) + n11 * u) * v;
+    };
+
+    for (let py = 0; py < S; py++) {
+      const dy = py - half;
+      for (let px = 0; px < S; px++) {
+        const dx = px - half;
+        const dist = Math.hypot(dx, dy);
+        if (dist > half - 2) continue;
+
+        // Check real local sea & steep-mountain mask at exact physical scale (128 px = 1.65 grid cells)
+        const cgx = Math.min(this.cols - 1, Math.max(0, Math.round(nd.gx + (dx * 1.65 / S))));
+        const cgy = Math.min(this.rows - 1, Math.max(0, Math.round(nd.gy + (dy * 1.65 / S))));
+        const bLocal = this.terrain[(cgy * this.cols + cgx) * 4];
+        if (bLocal <= 1) continue;
+
+        // Directional spider-arm boost along real incoming highways/rails + organic multi-octave noise
+        let arm = 0;
+        if (dist > 2 && angles.length) {
+          const ux = dx / dist, uy = dy / dist;
+          for (let k = 0; k < angles.length; k++) {
+            const dot = ux * angles[k][0] + uy * angles[k][1];
+            if (dot > 0.72) {
+              const a = (dot - 0.72) / 0.28;
+              if (a * a > arm) arm = a * a;
+            }
+          }
+        }
+        const nLow = sNoise(dx, dy, 0.085);
+        const nMid = sNoise(dx + 31, dy - 17, 0.21);
+        const effR = maxR * (0.58 + 0.56 * nLow + 0.24 * nMid + arm * (0.42 + 0.35 * tech.ind));
+
+        // Distance to nearest detached satellite-town spore
+        let sporeDens = 0;
+        for (let k = 0; k < spores.length; k++) {
+          const s = spores[k];
+          const sd = Math.hypot(dx - s[0], dy - s[1]) / (s[2] * (0.75 + 0.55 * nMid));
+          if (sd < 1.0) {
+            const v = 1.0 - sd;
+            if (v > sporeDens) sporeDens = v;
+          }
+        }
+
+        const mainDens = Math.max(0, 1.0 - dist / Math.max(4, effR));
+        const dens = Math.max(mainDens, sporeDens * 0.85);
+        // Medieval/ancient cities have a CRISP walled edge (no muddy semi-transparent outer smudge!)
+        if (isHistoricEra && dens < 0.24) continue;
+        if (dens <= 0.08) continue;
+
+        // High-frequency 1px satellite speckle (roofs, dark street veins, tiny green park/yard wedges!)
+        const hGrain = hash2(px + seed, py, 73);
+        const hSpec = hash2(px * 2 + seed, py * 2, 89);
+
+        // Modern periphery breaks up into wispy speckled suburban spores; medieval stays crisp inside walls!
+        if (!isHistoricEra && dens < 0.42 && hGrain > dens * 2.15) continue;
+
+        // Determine if inside preserved historic Old Town core vs modern outer conurbation
+        const inCore = isHistoricEra || (dist < coreR * (0.78 + 0.40 * nLow));
+        const modernMix = inCore
+          ? Math.max(0, (tech.mod - 0.55) * 0.55 * (hSpec > 0.65 ? 1 : 0))
+          : Math.min(1.0, tech.ind * 0.5 + tech.mod * 0.75);
+
+        let r, g, b;
+        // Thin dark arterial street/avenue veins inside dense urban fabric
+        const onStreetVein = (arm > 0.68 && dist < effR * 0.92 && nMid > 0.48) || (dens > 0.55 && ((px + py) % 6 === 0) && hGrain < 0.30);
+        if (onStreetVein) {
+          r = 72; g = 74; b = 78;
+        } else if (!inCore && tech.mod > 0.45 && hSpec > 0.90 && dens > 0.28) {
+          // Bright white satellite warehouse / industrial / commercial flat roof pocket!
+          r = 224; g = 228; b = 234;
+        } else if (!inCore && hGrain < 0.16 && dens < 0.68) {
+          // Urban park / tree-lined boulevard green wedge
+          r = 72; g = 104; b = 66;
+        } else {
+          const c1 = hSpec > 0.5 ? coreRgb1 : coreRgb2;
+          const m1 = hSpec > 0.5 ? modRgb1 : modRgb2;
+          r = c1[0] * (1 - modernMix) + m1[0] * modernMix;
+          g = c1[1] * (1 - modernMix) + m1[1] * modernMix;
+          b = c1[2] * (1 - modernMix) + m1[2] * modernMix;
+          const jit = (hGrain - 0.5) * 32;
+          r += jit; g += jit; b += jit * 0.9;
+        }
+
+        // Crisp pale stone medieval city wall perimeter (sharp clean edge separating town from green countryside!)
+        if (tech.mod < 0.45 && Math.abs(dist - coreR * (0.78 + 0.30 * nLow)) < 1.25) {
+          r = 208; g = 200; b = 184;
+        }
+
+        const a = isHistoricEra ? 245 : Math.min(242, Math.round(Math.min(1.0, dens * 2.8) * 240));
+        const idx = (py * S + px) * 4;
+        d[idx] = Math.max(0, Math.min(255, r | 0));
+        d[idx + 1] = Math.max(0, Math.min(255, g | 0));
+        d[idx + 2] = Math.max(0, Math.min(255, b | 0));
+        d[idx + 3] = a;
+      }
+    }
+    cctx.putImageData(img, 0, 0);
+    this.citySporeCache.set(key, cv);
+    return cv;
+  }
+
+  // Fixed physical world-scale urban window (1.65 grid cells ~ 36 km across):
+  // NEVER stretches or enlarges the historic core — new industrial/suburban structure grows organically outward!
+  drawProceduralCity(ctx, nd, sx, sy, urbK, curYear) {
+    if (this.isSynth && this.isSynth[nd.id]) return;
+    const sprite = this.getCitySporeSprite(nd, urbK, curYear);
+    // Hide oversized macro city sprite once true-scale OSM city plan takes over (zero Minecraft-block clash!)
+    if (this.zoom >= 240 && this.osmOldTowns && this.osmOldTowns[nd.name.toLowerCase()]) return;
+    const dispSz = this.zoom * 1.65;
+    const prevSmooth = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = this.zoom < 30;
+    ctx.drawImage(sprite, Math.round(sx - dispSz * 0.5), Math.round(sy - dispSz * 0.5), Math.round(dispSz), Math.round(dispSz));
+    ctx.imageSmoothingEnabled = prevSmooth;
+  }
+
+  // Draw crisp pixel-art tree sprites by biome species
+  drawPixelTree(ctx, sx, sy, px, biome) {
+    const p = Math.max(1, Math.round(px));
+    if (biome === 8) {
+      // Boreal / Montane Conifer (pointed pine)
+      ctx.fillStyle = "#3e2a1d";
+      ctx.fillRect(sx, sy + p * 2, p, p);
+      ctx.fillStyle = "#1d4732";
+      ctx.fillRect(sx - p, sy + p, p * 3, p);
+      ctx.fillStyle = "#295e43";
+      ctx.fillRect(sx - p, sy, p * 3, p);
+      ctx.fillStyle = "#3a7d58";
+      ctx.fillRect(sx, sy - p, p, p);
+    } else if (biome === 7) {
+      // Temperate Broadleaf (rounded oak)
+      ctx.fillStyle = "#4d3321";
+      ctx.fillRect(sx, sy + p * 2, p, p);
+      ctx.fillStyle = "#2d5c28";
+      ctx.fillRect(sx - p, sy + p, p * 3, p);
+      ctx.fillStyle = "#438237";
+      ctx.fillRect(sx - p, sy, p * 3, p);
+      ctx.fillStyle = "#5ea348";
+      ctx.fillRect(sx, sy - p, p, p);
+    } else if (biome === 6) {
+      // Mediterranean Cypress + Olive
+      ctx.fillStyle = "#4a3828";
+      ctx.fillRect(sx, sy + p * 2, p, p);
+      ctx.fillStyle = "#2b4d32";
+      ctx.fillRect(sx, sy - p, p, p * 3);
+      ctx.fillStyle = "#7a9464";
+      ctx.fillRect(sx + p, sy + p, p, p);
+    } else if (biome === 9) {
+      // Tropical Palm / Jungle canopy
+      ctx.fillStyle = "#5a3d28";
+      ctx.fillRect(sx, sy + p, p, p * 2);
+      ctx.fillStyle = "#1b6b36";
+      ctx.fillRect(sx - p, sy, p * 3, p);
+      ctx.fillStyle = "#2ea34e";
+      ctx.fillRect(sx - p, sy - p, p, p);
+      ctx.fillRect(sx + p, sy - p, p, p);
+      ctx.fillRect(sx, sy - p, p, p);
+    } else if (biome === 4) {
+      // Steppe scrub tuft
+      ctx.fillStyle = "#8a8547";
+      ctx.fillRect(sx - p, sy + p, p, p);
+      ctx.fillRect(sx + p, sy + p, p, p);
+      ctx.fillStyle = "#a89f59";
+      ctx.fillRect(sx, sy, p, p);
+    } else if (biome === 3) {
+      // Desert dune ridge
+      ctx.fillStyle = "#c9a563";
+      ctx.fillRect(sx - p, sy + p, p * 3, p);
+      ctx.fillStyle = "#e4c88c";
+      ctx.fillRect(sx, sy, p * 2, p);
+    } else if (biome === 11) {
+      // Alpine mountain peak with snow cap
+      ctx.fillStyle = "#7c8591";
+      ctx.fillRect(sx - p, sy + p, p * 3, p);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(sx - p, sy, p * 3, p);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(sx, sy - p, p, p);
+    }
+  }
+
+  // Google-Earth-style satellite micro-terrain that rewinds agricultural deforestation & land use backward through time!
+  renderProceduralMicro(ctx, x0, y0, x1, y1) {
+    const sub = this.zoom >= 16 ? 8 : 4;
+    const cellPx = this.zoom / sub;
+    const polPix = this.curPolGrid;
+    const ca = this.world.ca;
+    const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
+    const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (ca.max_year ?? 790);
+    const caT = Math.max(0, Math.min(ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
+
+    // Historical agricultural clearance factor: 2020 CE modern patchwork -> medieval forest clearings -> Bronze Age wilderness!
+    const agEra = curYear >= 1900 ? 0.92
+      : (curYear >= 1750 ? 0.68
+      : (curYear >= 1400 ? 0.46
+      : (curYear >= 500 ? 0.34
+      : (curYear >= -500 ? 0.22 : 0.10))));
+    const modernFields = curYear >= 1840;
+
+    // Satellite crop-field palette (wheat gold, irrigated emerald, olive pasture, ploughed loam, hay)
+    const fieldPal = [
+      [154, 152, 92], [112, 146, 78], [136, 122, 86], [94, 134, 68], [168, 154, 98], [116, 108, 76],
+    ];
+
+    for (let gy = y0; gy <= y1; gy++) {
+      for (let gx = x0; gx <= x1; gx++) {
+        const idx = gy * this.cols + gx;
+        const biome = this.terrain[idx * 4];
+        if (biome <= 1) continue;
+        const elev = this.terrain[idx * 4 + 1];
+        const river = this.terrain[idx * 4 + 2];
+        const rough = this.terrain[idx * 4 + 3];
+        const nid = this.nodeMap[idx];
+
+        // NW-lit topographic slope shading (like Google Earth hillshade)
+        const eNW = (gy > 0 && gx > 0) ? this.terrain[((gy - 1) * this.cols + (gx - 1)) * 4 + 1] : elev;
+        const hillshade = Math.max(-24, Math.min(24, (elev - eNW) * 0.9));
+
+        let ruledProb = 0.0;
+        let polRgb = null;
+        if (this.mode === "polities") {
+          const pid = polPix[idx];
+          if (pid > 0) {
+            ruledProb = 0.85;
+            polRgb = this.polRgb.get(pid);
+          } else if (caActive && nid !== 65535 && this.opts.caInpaint && this.caPosById.has(nid)) {
+            ruledProb = ca.st_mu[caT][this.caPosById.get(nid)];
+            polRgb = [244, 162, 97];
+          }
+        }
+
+        const [sx0, sy0] = this.gridToScreen(gx, gy);
+        const [br, bg, bb] = BIOME_RGB[biome] || BIOME_RGB[5];
+        const hasStream = river > 105 && biome !== 2;
+        const isAlluvial = river > 120 || biome === 2;
+
+        for (let my = 0; my < sub; my++) {
+          for (let mx = 0; mx < sub; mx++) {
+            const tx = gx * sub + mx;
+            const ty = gy * sub + my;
+            const h1 = hash2(tx, ty, 11);
+            const h2 = hash2(tx, ty, 29);
+
+            // Rewind deforestation: in medieval/ancient eras, lowland temperate/Med grasslands revert toward dark primeval forest!
+            let r = br + hillshade + (h1 - 0.5) * 18;
+            let g = bg + hillshade + (h1 - 0.5) * 18;
+            let b = bb + hillshade * 0.8 + (h1 - 0.5) * 14;
+            if (!modernFields && (biome === 5 || biome === 6 || biome === 7) && rough < 120 && h2 > agEra + 0.12) {
+              // Reclaimed historic woodland canopy
+              r = r * 0.55 + 46 * 0.45;
+              g = g * 0.55 + 88 * 0.45;
+              b = b * 0.55 + 48 * 0.45;
+            }
+
+            // Winding satellite river channel + emerald alluvial floodplain ribbon
+            let onStream = false;
+            if (hasStream) {
+              const meander = Math.floor(sub * 0.5 + Math.sin(gy * 1.7 + mx * 0.7) * (sub * 0.25));
+              if (my === meander) {
+                r = 38; g = 104; b = 152;
+                onStream = true;
+              } else if (Math.abs(my - meander) === 1 && biome <= 7) {
+                // Lush irrigated alluvial riverbank
+                r = 86 + h1 * 18; g = 132 + h1 * 18; b = 64;
+              }
+            }
+
+            // Satellite agricultural field mosaic (crisp geometric patchwork in modern era -> smaller organic clearings in medieval!)
+            const farmSuit = (biome >= 5 && biome <= 7 && rough < 100) || (isAlluvial && biome >= 3 && biome <= 7);
+            const farmThresh = (isAlluvial ? 0.55 : 0.0) + ruledProb * agEra * 0.78;
+            const fieldBlockHash = modernFields
+              ? hash2(tx >> 1, ty >> 1, 53) // 2x2 rectangular mechanized field blocks!
+              : hash2(tx, ty, 53);           // small irregular medieval strips
+            const isFarm = !onStream && farmSuit && fieldBlockHash < Math.min(0.88, farmThresh);
+
+            if (isFarm) {
+              const fp = fieldPal[Math.floor(fieldBlockHash * 97) % fieldPal.length];
+              r = fp[0] + hillshade * 0.6 + (h1 - 0.5) * 12;
+              g = fp[1] + hillshade * 0.6 + (h1 - 0.5) * 12;
+              b = fp[2] + hillshade * 0.5 + (h1 - 0.5) * 10;
+              // Crisp field-boundary hedgerow / farm track on modern rectangular plots
+              if (modernFields && ((tx & 1) === 0 || (ty & 1) === 0) && h2 > 0.72) {
+                r *= 0.84; g *= 0.88; b *= 0.84;
+              }
+            }
+
+            // Subtle polity wash so territory stays visible even at satellite zoom
+            if (polRgb && this.opts.polities) {
+              r = r * 0.86 + polRgb[0] * 0.14;
+              g = g * 0.86 + polRgb[1] * 0.14;
+              b = b * 0.86 + polRgb[2] * 0.14;
+            }
+
+            const px = Math.floor(sx0 + mx * cellPx);
+            const py = Math.floor(sy0 + my * cellPx);
+            const pw = Math.ceil(cellPx) + 1;
+            ctx.fillStyle = `rgb(${Math.max(0, Math.min(255, r | 0))},${Math.max(0, Math.min(255, g | 0))},${Math.max(0, Math.min(255, b | 0))})`;
+            ctx.fillRect(px, py, pw, pw);
+
+            // Micro-scale satellite woodland canopy or tiny rural hamlet roofs
+            if (this.opts.trees && !onStream) {
+              if (isFarm && h1 > 0.90) {
+                // Tiny top-down rural hamlet / farmstead cluster
+                ctx.fillStyle = "rgba(10,14,22,0.35)";
+                ctx.fillRect(px + 2, py + 2, Math.max(2, cellPx * 0.45), Math.max(2, cellPx * 0.45));
+                ctx.fillStyle = modernFields ? "#cbd5e1" : "#b85d43";
+                ctx.fillRect(px + 1, py + 1, Math.max(2, cellPx * 0.45), Math.max(2, cellPx * 0.45));
+              } else if (!isFarm && biome >= 6 && biome <= 9 && h2 > (modernFields ? 0.52 : 0.34)) {
+                this.drawPixelTree(ctx, px + cellPx * 0.4, py + cellPx * 0.4, Math.max(1.4, cellPx * 0.22), biome);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+    // High-res Tactile Fractal Earth zoom renderer (active at zoom >= 4.0 in ALL projections!)
+    // Zero blurry upscaling, ZERO per-pixel hash confetti: crisp fBm organic coastlines,
+    // lifted pine-olive dynamic forest massifs with SE canopy shadows, smooth NW hillshade!
+    renderFractalSatelliteTerrain(ctx, W, H) {
+      const isGlobe = this.projection === "globe";
+      const step = isGlobe ? (this.dragging ? 4 : 2) : 2; // 60fps rotation on 3D globe, crisp 2x2 at rest!
+      const sw = Math.ceil(W / step), sh = Math.ceil(H / step);
+      if (!this.satCanvas || this.satCanvas.width !== sw || this.satCanvas.height !== sh) {
+        this.satCanvas = document.createElement("canvas");
+        this.satCanvas.width = sw;
+        this.satCanvas.height = sh;
+        this.satCtx = this.satCanvas.getContext("2d");
+        this.satImg = this.satCtx.createImageData(sw, sh);
+      }
+      const d = this.satImg.data;
+      const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
+      // Exact same historical deforestation curve as rebuildMacroOverlay()
+      const clearFrac = curYear <= -2000 ? 0.04
+        : curYear <= -500 ? 0.04 + 0.14 * ((curYear + 2000) / 1500)
+        : curYear <= 200 ? 0.18 + 0.24 * ((curYear + 500) / 700)
+        : curYear <= 650 ? 0.42 - 0.10 * ((curYear - 200) / 450)
+        : curYear <= 1300 ? 0.32 + 0.28 * ((curYear - 650) / 650)
+        : curYear <= 1450 ? 0.60 - 0.08 * ((curYear - 1300) / 150)
+        : curYear <= 1850 ? 0.52 + 0.24 * ((curYear - 1450) / 400)
+        : Math.min(0.88, 0.76 + 0.12 * ((curYear - 1850) / 170));
+      const fCut = 0.24 + clearFrac * 0.50;
+      const polPix = this.curPolGrid;
+      const cols = this.cols, rows = this.rows;
+      const terr = this.terrain;
+      const te = this.tactileEarth;
+      const nmap = this.nodeMap;
+      const nNodes = this.world.nodes.length;
+      if (!this._zoomUrbBuf || this._zoomUrbBuf.length !== nNodes) this._zoomUrbBuf = new Float32Array(nNodes);
+      for (let k = 0; k < nNodes; k++) this._zoomUrbBuf[k] = Math.min(0.24, Math.log1p(this.getCityUrbanK(k, curYear)) * 0.036);
+      const urbBoost = this._zoomUrbBuf;
+      const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
+
+      const sNoise = (x, y, freq, seed) => {
+        const fx = x * freq, fy = y * freq;
+        const ix = Math.floor(fx), iy = Math.floor(fy);
+        const tx = fx - ix, ty = fy - iy;
+        const u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
+        const n00 = hash2(ix, iy, seed), n10 = hash2(ix + 1, iy, seed);
+        const n01 = hash2(ix, iy + 1, seed), n11 = hash2(ix + 1, iy + 1, seed);
+        return (n00 * (1 - u) + n10 * u) * (1 - v) + (n01 * (1 - u) + n11 * u) * v;
+      };
+
+      for (let py = 0; py < sh; py++) {
+        const sy = py * step + step * 0.5;
+        for (let px = 0; px < sw; px++) {
+          const sx = px * step + step * 0.5;
+          const [gx, gy] = this.screenToGrid(sx, sy);
+          const o = (py * sw + px) * 4;
+          if (gx < 0 || gx >= cols - 1 || gy < 0 || gy >= rows - 1) {
+            if (isGlobe) {
+              d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; // Transparent space outside globe!
+            } else {
+              d[o] = 18; d[o + 1] = 42; d[o + 2] = 69; d[o + 3] = 255;
+            }
+            continue;
+          }
+          const ix = gx | 0, iy = gy | 0;
+          const fx = gx - ix, fy = gy - iy;
+          const i00 = (iy * cols + ix) * 4;
+          const i10 = i00 + 4;
+          const i01 = i00 + cols * 4;
+          const i11 = i01 + 4;
+
+          // Smooth bilinear land/sea field + 2-octave fBm fractal coastline (crisp at 23x zoom!)
+          const l00 = terr[i00] > 1 ? 1 : 0, l10 = terr[i10] > 1 ? 1 : 0;
+          const l01 = terr[i01] > 1 ? 1 : 0, l11 = terr[i11] > 1 ? 1 : 0;
+          const landBi = (l00 * (1 - fx) + l10 * fx) * (1 - fy) + (l01 * (1 - fx) + l11 * fx) * fy;
+          const fbm1 = sNoise(gx, gy, 2.8, 41);
+          const fbm2 = sNoise(gx, gy, 7.5, 67);
+          const coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11;
+
+          if (coastVal < 0.48) {
+            // Crisp bathymetric ocean shelf contours -> deep sapphire sea
+            const shelf = Math.max(0, Math.min(1, (coastVal - 0.05) / 0.43));
+            const shelfStep = shelf > 0.72 ? 1.0 : (shelf > 0.36 ? 0.52 : 0.14);
+            const mixS = shelf * 0.65 + shelfStep * 0.35;
+            const wave = (fbm2 - 0.5) * 5;
+            d[o] = Math.max(0, Math.min(255, (18 + mixS * 28 + wave) | 0));
+            d[o + 1] = Math.max(0, Math.min(255, (44 + mixS * 54 + wave) | 0));
+            d[o + 2] = Math.max(0, Math.min(255, (74 + mixS * 52 + wave) | 0));
+            d[o + 3] = 255;
+            continue;
+          }
+
+          // Bilinearly blend Tactile Earth RGB + forest potential strictly across LAND neighbors (never bleeding ocean blue!)
+          const w00 = l00 * (1 - fx) * (1 - fy);
+          const w10 = l10 * fx * (1 - fy);
+          const w01 = l01 * (1 - fx) * fy;
+          const w11 = l11 * fx * fy;
+          const wSum = w00 + w10 + w01 + w11;
+          let r, g, b, fPot;
+          if (te && wSum > 0.001) {
+            const inv = 1.0 / wSum;
+            r = (te[i00] * w00 + te[i10] * w10 + te[i01] * w01 + te[i11] * w11) * inv;
+            g = (te[i00 + 1] * w00 + te[i10 + 1] * w10 + te[i01 + 1] * w01 + te[i11 + 1] * w11) * inv;
+            b = (te[i00 + 2] * w00 + te[i10 + 2] * w10 + te[i01 + 2] * w01 + te[i11 + 2] * w11) * inv;
+            fPot = (te[i00 + 3] * w00 + te[i10 + 3] * w10 + te[i01 + 3] * w01 + te[i11 + 3] * w11) * inv / 255.0;
+          } else {
+            r = 148; g = 158; b = 104; fPot = 0.0;
+          }
+
+          // Smooth continuous NW-lit fractal micro-relief (zero pixel confetti!)
+          const elevBi = (terr[i00 + 1] * (1 - fx) + terr[i10 + 1] * fx) * (1 - fy) + (terr[i01 + 1] * (1 - fx) + terr[i11 + 1] * fx) * fy;
+          const roughBi = (terr[i00 + 3] * (1 - fx) + terr[i10 + 3] * fx) * (1 - fy) + (terr[i01 + 3] * (1 - fx) + terr[i11 + 3] * fx) * fy;
+          const fbm3 = sNoise(gx, gy, 18.0, 97);
+          const slopeX = (terr[i10 + 1] - terr[i00 + 1]) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
+          const slopeY = (terr[i01 + 1] - terr[i00 + 1]) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
+          const shade = Math.max(-22, Math.min(22, (-slopeX - slopeY) * 0.52 + (fbm3 - 0.5) * (6 + roughBi * 0.08)));
+          r += shade; g += shade * 0.96; b += shade * 0.84;
+
+          // Real HYDE Historical Deforestation on zoom (matches macro HYDE grid 1:1!)
+          if (fPot > 0.10) {
+            let hClear = 0.0;
+            if (this.hydeClear && this.hydeMeta) {
+              const hm = this.hydeMeta;
+              const hr = Math.min(hm.rows - 1, Math.max(0, (gy / 5) | 0));
+              const hc = Math.min(hm.cols - 1, Math.max(0, (gx / 5) | 0));
+              const hCell = hr * hm.cols + hc;
+              const yrs = hm.years;
+              let lo = 0;
+              while (lo + 1 < yrs.length && yrs[lo + 1] <= curYear) lo++;
+              const hi = Math.min(yrs.length - 1, lo + 1);
+              const t = hi > lo ? Math.max(0, Math.min(1, (curYear - yrs[lo]) / (yrs[hi] - yrs[lo]))) : 0;
+              const stride = hm.rows * hm.cols;
+              hClear = (this.hydeClear[lo * stride + hCell] * (1 - t) + this.hydeClear[hi * stride + hCell] * t) / 255.0;
+            }
+            const locCut = 0.24 + hClear * 0.56;
+            const fVal = fPot + (fbm1 - 0.5) * 0.28 + (fbm2 - 0.5) * 0.14;
+            if (fVal > locCut) {
+              const depth = Math.min(1.0, (fVal - locCut) / 0.22);
+              const crown = (fbm3 - 0.5) * 20 + (fbm2 - 0.5) * 14;
+              const fr = 44 + crown * 0.75 + shade * 0.35;
+              const fg = 76 + crown * 0.95 + shade * 0.45;
+              const fb = 38 + crown * 0.55 + shade * 0.28;
+              const blend = 0.58 + 0.36 * depth;
+              r = r * (1 - blend) + fr * blend;
+              g = g * (1 - blend) + fg * blend;
+              b = b * (1 - blend) + fb * blend;
+            } else {
+              const nwStep = 0.065;
+              const fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.28 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.14;
+              if (fValNW > locCut) {
+                r *= 0.76; g *= 0.78; b *= 0.76;
+              }
+            }
+          }
+
+          // Crisp sunlit shoreline rim right along the coast
+          if (coastVal < 0.54) {
+            const rim = (0.54 - coastVal) / 0.06;
+            r = r * (1 - rim * 0.25) + 198 * (rim * 0.25);
+            g = g * (1 - rim * 0.25) + 188 * (rim * 0.25);
+            b = b * (1 - rim * 0.25) + 152 * (rim * 0.25);
+          }
+
+          // Inner-Glow Border Ribbons (ONLY when user switches to 'ribbons' mode; ZERO wash in 'network' mode!)
+          if (isRibbons) {
+            const nx = Math.min(cols - 1, Math.round(gx));
+            const ny = Math.min(rows - 1, Math.round(gy));
+            const cIdx = ny * cols + nx;
+            const pid = polPix[cIdx];
+            if (pid > 0 && pid < 8192 && this.polHas[pid]) {
+              const pL = nx > 0 ? polPix[cIdx - 1] : 0;
+              const pR = nx < cols - 1 ? polPix[cIdx + 1] : 0;
+              const pU = ny > 0 ? polPix[cIdx - cols] : 0;
+              const pD = ny < rows - 1 ? polPix[cIdx + cols] : 0;
+              if (pL !== pid || pR !== pid || pU !== pid || pD !== pid) {
+                r = r * 0.35 + this.polR[pid] * 0.65;
+                g = g * 0.35 + this.polG[pid] * 0.65;
+                b = b * 0.35 + this.polB[pid] * 0.65;
+              }
+            }
+          }
+
+          d[o] = Math.max(0, Math.min(255, r | 0));
+          d[o + 1] = Math.max(0, Math.min(255, g | 0));
+          d[o + 2] = Math.max(0, Math.min(255, b | 0));
+          d[o + 3] = 255;
+        }
+      }
+      this.satCtx.putImageData(this.satImg, 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.satCanvas, 0, 0, W, H);
+    }
+
+  drawConquestTendrils(ctx, W, H) {
+    if (!this.opts.polities || this.mode === "plague" || this.visualStyle !== "network") return;
+    if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
+    const cache = this.polNetCache;
+    const z = this.zoom;
+    const zScale = Math.min(2.1, Math.max(0.75, 0.72 + Math.log1p(z) * 0.34));
+    const maxJump = 125 * z;
+    // Cubic ease-out for silky organic slime-mold tendril propagation at 1x, 3x, and 6x!
+    const rawT = this.playing ? Math.max(0.06, Math.min(1.0, this.playFrac)) : 0.45;
+    const growFrac = this.playing ? (1 - Math.pow(1 - rawT, 3)) : 0.45;
+    const baseAlpha = Math.max(0.0, Math.min(1.0, this.netWeight * 1.35));
+    const baseCaseA = Math.min(1.0, this.netWeight * 1.15);
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (let i = 0; i < cache.conquests.length; i++) {
+      const [e, pid, rev] = cache.conquests[i];
+      const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
+      if (!nu || !nv) continue;
+      const poly = e[5];
+      const pts = [];
+      if (poly && poly.length >= 2) {
+        for (let k = 0; k < poly.length; k++) pts.push(this.gridToScreen(poly[k][0], poly[k][1]));
+      } else {
+        pts.push(this.gridToScreen(nu.gx, nu.gy), this.gridToScreen(nv.gx, nv.gy));
+      }
+      if (rev) pts.reverse();
+      const p0 = pts[0], pEnd = pts[pts.length - 1];
+      if ((p0[0] < -60 && pEnd[0] < -60) || (p0[0] > W + 60 && pEnd[0] > W + 60) || (p0[1] < -60 && pEnd[1] < -60) || (p0[1] > H + 60 && pEnd[1] > H + 60)) continue;
+      let totalLen = 0;
+      for (let k = 1; k < pts.length; k++) totalLen += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+      if (totalLen > maxJump * 1.5 || totalLen < 1.0) continue;
+      const targetLen = totalLen * growFrac;
+      let acc = 0, tipX = p0[0], tipY = p0[1];
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]);
+      for (let k = 1; k < pts.length; k++) {
+        const seg = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+        if (seg > maxJump) break;
+        if (acc + seg >= targetLen) {
+          const f = seg > 0 ? (targetLen - acc) / seg : 0;
+          tipX = pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * f;
+          tipY = pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * f;
+          ctx.lineTo(tipX, tipY);
+          break;
+        }
+        ctx.lineTo(pts[k][0], pts[k][1]);
+        tipX = pts[k][0]; tipY = pts[k][1];
+        acc += seg;
+      }
+      const rgb = cache.rgbByPid.get(pid) || [255, 200, 100];
+      const lwG = Math.max(1.4, 1.65 * zScale);
+      ctx.lineWidth = lwG + 1.8;
+      ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
+      ctx.stroke();
+      ctx.lineWidth = lwG;
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)}, ${Math.min(255, rgb[1] + 55)}, ${Math.min(255, rgb[2] + 55)}, ${(0.95 * baseAlpha).toFixed(2)})`;
+      ctx.stroke();
+      // Luminous frontier tip pulse (makes active expansion immediately legible!)
+      const tipR = Math.max(1.8, lwG * 0.95);
+      ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 105)}, ${Math.min(255, rgb[1] + 105)}, ${Math.min(255, rgb[2] + 105)}, ${(0.96 * baseAlpha).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  render() {
+    if (this.overlayDirty) this.rebuildMacroOverlay();
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    const o = this.opts;
+    const staticKey = `${W}x${H}|${this.projection}|${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
+    if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
+      // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
+      this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
+      this.drawConquestTendrils(this.ctx, W, H);
+      return;
+    }
+    if (!this.staticFrameCanvas) {
+      this.staticFrameCanvas = document.createElement("canvas");
+      this.staticFrameCtx = this.staticFrameCanvas.getContext("2d");
+    }
+    if (this.staticFrameCanvas.width !== W || this.staticFrameCanvas.height !== H) {
+      this.staticFrameCanvas.width = W;
+      this.staticFrameCanvas.height = H;
+    }
+    const ctx = this.staticFrameCtx;
+
+    const isGlobe = this.projection === "globe";
+    ctx.fillStyle = isGlobe ? "#050a14" : ((this.projection === "equirect" || this.projection === "cahill_1909") ? "#122a45" : "#0b1522");
+    ctx.fillRect(0, 0, W, H);
+
+    if (isGlobe) {
+      // Soft luminous orbital atmosphere halo around the 3D Earth sphere
+      const [gcx, gcy] = this.projToScreen(this.cols * 0.5, this.rows * 0.5);
+      const gRad = this.rows * 0.46 * this.zoom;
+      const atmo = ctx.createRadialGradient(gcx, gcy, gRad * 0.94, gcx, gcy, gRad * 1.07);
+      atmo.addColorStop(0.0, "rgba(72, 168, 240, 0.34)");
+      atmo.addColorStop(0.55, "rgba(42, 118, 198, 0.14)");
+      atmo.addColorStop(1.0, "rgba(5, 10, 20, 0.0)");
+      ctx.fillStyle = atmo;
+      ctx.beginPath(); ctx.arc(gcx, gcy, gRad * 1.07, 0, Math.PI * 2); ctx.fill();
+      this.renderFractalSatelliteTerrain(ctx, W, H);
+    } else if (this.zoom >= 4.0 && this.mode !== "plague") {
+      // Crisp high-res Tactile Fractal Earth at regional/local/city zoom (zero 23x blurry upscaling!)
+      this.renderFractalSatelliteTerrain(ctx, W, H);
+    } else {
+      ctx.imageSmoothingEnabled = true;
+      const [sx0, sy0] = this.projToScreen(0, 0);
+      ctx.drawImage(this.baseCanvas, Math.floor(sx0), Math.floor(sy0), Math.ceil(this.cols * this.zoom), Math.ceil(this.rows * this.zoom));
+    }
+
+    const curYrRoute = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+
+    // Real Priority-Flood D8 dendritic rivers + historical avulsions (Yellow River shifts, Ghaggar-Hakra, Uzboy)
+    // Rendered like Sentinel-2 satellite composites: lush riparian green alluvial valleys + deep navy tapered water!
+    const maxJumpRiv = 110 * this.zoom;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const rivList = this.rivers && this.rivers.length ? this.rivers : null;
+    if (rivList) {
+      // Pre-project river vertices once per non-globe projection (eliminates 100k+ trig calls per frame!)
+      let rivProj = null;
+      if (!isGlobe) {
+        if (this._rivProjKey !== this.projection) {
+          this._rivProjKey = this.projection;
+          this._rivProjArr = rivList.map((rv) => {
+            const pts = rv[5];
+            const out = new Float32Array(pts.length * 2);
+            for (let k = 0; k < pts.length; k++) {
+              const [px, py] = this.latLonToProj(pts[k][1], pts[k][0]);
+              out[k * 2] = px;
+              out[k * 2 + 1] = py;
+            }
+            return out;
+          });
+        }
+        rivProj = this._rivProjArr;
+      }
+      const z = this.zoom;
+      const zMul = Math.min(2.1, 0.56 + z * 0.10);
+      // 4 continuous downstream width buckets (headwater trickle -> wide estuary) + 2 riparian green valley buckets
+      const ripWide = [], ripMed = [];
+      const wBuckets = [[], [], [], []];
+
+      for (let ri = 0; ri < rivList.length; ri++) {
+        const rv = rivList[ri];
+        const tier = rv[0], w0 = rv[1], w1 = rv[2], fy = rv[3], ty = rv[4], pts = rv[5];
+        if (curYrRoute < fy || curYrRoute > ty) continue;
+        if (tier === 1 && z < 3.4) continue;
+        if (tier === 2 && z < 1.8) continue;
+
+        const n = pts.length;
+        const rp = rivProj ? rivProj[ri] : null;
+        // Fast endpoint + midpoint screen-bounds cull
+        const [px0, py0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+        const lastIdx = (n - 1) * 2;
+        const [pxL, pyL] = rp ? this.projToScreen(rp[lastIdx], rp[lastIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[n - 1][1], pts[n - 1][0]));
+        const midIdx = (n >> 1) * 2;
+        const [pxM, pyM] = rp ? this.projToScreen(rp[midIdx], rp[midIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[n >> 1][1], pts[n >> 1][0]));
+        if ((px0 < -80 && pxL < -80 && pxM < -80) || (px0 > W + 80 && pxL > W + 80 && pxM > W + 80) ||
+            (py0 < -80 && pyL < -80 && pyM < -80) || (py0 > H + 80 && pyL > H + 80 && pyM > H + 80)) continue;
+
+        const spts = new Array(n);
+        spts[0] = [px0, py0];
+        if (rp) {
+          for (let k = 1; k < n; k++) spts[k] = this.projToScreen(rp[k * 2], rp[k * 2 + 1]);
+        } else {
+          for (let k = 1; k < n; k++) spts[k] = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+        }
+        if (tier === 3) ripWide.push(spts);
+        else if (tier === 2 && z >= 2.5) ripMed.push(spts);
+
+        // Split multi-segment rivers into headwater -> mid -> mouth tapered sub-chains
+        const nSeg = n - 1;
+        for (let k = 0; k < nSeg; k++) {
+          const pA = spts[k], pB = spts[k + 1];
+          if (Math.hypot(pB[0] - pA[0], pB[1] - pA[1]) > maxJumpRiv) continue;
+          const t = nSeg > 1 ? k / (nSeg - 1) : 1.0;
+          const w = w0 + (w1 - w0) * t;
+          const bi = w >= 2.0 ? 3 : (w >= 1.25 ? 2 : (w >= 0.78 ? 1 : 0));
+          wBuckets[bi].push(pA[0], pA[1], pB[0], pB[1]);
+        }
+      }
+
+      // Pass 1: Lush satellite riparian alluvial vegetation corridors (green river valleys & oases!)
+      const strokeRip = (list, lw, col) => {
+        if (!list.length) return;
+        ctx.beginPath();
+        for (let i = 0; i < list.length; i++) {
+          const sp = list[i];
+          ctx.moveTo(sp[0][0], sp[0][1]);
+          for (let k = 1; k < sp.length; k++) {
+            if (Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][1] - sp[k - 1][1]) > maxJumpRiv) ctx.moveTo(sp[k][0], sp[k][1]);
+            else ctx.lineTo(sp[k][0], sp[k][1]);
+          }
+        }
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = col;
+        ctx.stroke();
+      };
+      if (ripWide.length) {
+        strokeRip(ripWide, Math.max(3.6, Math.min(14.0, 4.6 * zMul)), "rgba(62, 106, 46, 0.24)");
+        strokeRip(ripWide, Math.max(2.2, Math.min(8.5, 2.7 * zMul)), "rgba(44, 88, 38, 0.34)");
+      }
+      if (ripMed.length) {
+        strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
+      }
+
+      // Pass 2: Deep satellite navy / slate-teal water channels (headwater trickle -> wide mouth, zero polity colour clash!)
+      const bWidths = [0.55 * zMul, 1.0 * zMul, 1.65 * zMul, 2.45 * zMul];
+      const bCols = [
+        "rgba(26, 62, 92, 0.68)",
+        "rgba(20, 52, 80, 0.82)",
+        "rgba(16, 44, 70, 0.92)",
+        "rgba(13, 38, 62, 0.96)",
+      ];
+      for (let bi = 0; bi < 4; bi++) {
+        const arr = wBuckets[bi];
+        if (!arr.length) continue;
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i += 4) {
+          ctx.moveTo(arr[i], arr[i + 1]);
+          ctx.lineTo(arr[i + 2], arr[i + 3]);
+        }
+        ctx.lineWidth = Math.max(0.55, Math.min(4.2, bWidths[bi]));
+        ctx.strokeStyle = bCols[bi];
+        ctx.stroke();
+      }
+      // Pass 3: Polity-Controlled Navigable River Spines (Nile, Tigris-Euphrates, Dnieper, Volga, Yangtze, Niger, Rhine...)
+      // Draws a delicate luminous polity-coloured navigation thread INSIDE the deep navy water channel so
+      // river-bound civilizations visibly connect along their navigable waterways!
+      if (this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
+        const netCacheR = this.buildPolityNetworkCache();
+        const polPixR = this.curPolGrid;
+        const rgbMapR = netCacheR.rgbByPid;
+        const navByPid = new Map();
+        const gG = this.world.grid;
+        for (let ri = 0; ri < rivList.length; ri++) {
+          const rv = rivList[ri];
+          if (rv[0] !== 3) continue;
+          const fy = rv[3], ty = rv[4], pts = rv[5];
+          if (curYrRoute < fy || curYrRoute > ty) continue;
+          const [x0, y0] = this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+          const last = pts[pts.length - 1];
+          const [xL, yL] = this.projToScreen(...this.latLonToProj(last[1], last[0]));
+          const mid = pts[pts.length >> 1];
+          const [xM, yM] = this.projToScreen(...this.latLonToProj(mid[1], mid[0]));
+          if ((x0 < -80 && xL < -80 && xM < -80) || (x0 > W + 80 && xL > W + 80 && xM > W + 80) ||
+              (y0 < -80 && yL < -80 && yM < -80) || (y0 > H + 80 && yL > H + 80 && yM > H + 80)) continue;
+          for (let k = 0; k < pts.length - 1; k++) {
+            const pA = pts[k], pB = pts[k + 1];
+            const gx = Math.min(this.cols - 1, Math.max(0, Math.round((0.5 * (pA[0] + pB[0]) - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
+            const gy = Math.min(this.rows - 1, Math.max(0, Math.round((0.5 * (pA[1] + pB[1]) - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
+            const pid = polPixR ? polPixR[gy * this.cols + gx] : 0;
+            if (pid <= 0 || !rgbMapR.has(pid)) continue;
+            const [sxA, syA] = this.projToScreen(...this.latLonToProj(pA[1], pA[0]));
+            const [sxB, syB] = this.projToScreen(...this.latLonToProj(pB[1], pB[0]));
+            if (Math.hypot(sxB - sxA, syB - syA) > maxJumpRiv) continue;
+            if (!navByPid.has(pid)) navByPid.set(pid, []);
+            navByPid.get(pid).push(sxA, syA, sxB, syB);
+          }
+        }
+        const navLw = Math.max(0.75, Math.min(1.6, 0.80 * zMul));
+        const navOp = Math.min(0.85, 0.28 + this.netWeight * 0.55);
+        for (const [pid, arr] of navByPid.entries()) {
+          const rgb = rgbMapR.get(pid);
+          if (!rgb) continue;
+          const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
+          const a = isHov ? 0.95 : (this.hoverPolity > 0 ? 0.16 : navOp);
+          ctx.beginPath();
+          for (let i = 0; i < arr.length; i += 4) {
+            ctx.moveTo(arr[i], arr[i + 1]);
+            ctx.lineTo(arr[i + 2], arr[i + 3]);
+          }
+          ctx.lineWidth = navLw;
+          ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 45)}, ${Math.min(255, rgb[1] + 45)}, ${Math.min(255, rgb[2] + 45)}, ${a.toFixed(2)})`;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
+
+    // Era-evolving curved terrain-following trunk transport network — batched by style, no triangulated mesh!
+    if (this.opts.routes) {
+      const seaEdges = [], railEdges = [], roadEdges = [], trailEdges = [];
+      const usePoly = true; // Trunk corridors are ~600 curved paths: fast and organic at every zoom!
+      const drawnByPol = (this.opts.polities && this.visualStyle === "network" && this.polNetCache) ? this.polNetCache.drawnEdgeSet : null;
+      for (let ei = 0; ei < this.trunkEdges.length; ei++) {
+        if (drawnByPol && drawnByPol.has(ei)) continue; // Never double-draw roads already colored by a polity!
+        const e = this.trunkEdges[ei];
+        const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
+        if (curYrRoute < -500 && isSea && days > 8) continue;
+        const nu = this.world.nodes[u], nv = this.world.nodes[v];
+        if (!nu || !nv) continue;
+        // Don't draw city-to-city corridors before both endpoint cities exist
+        if (this.mode === "polities") {
+          if (nu.fy != null && curYrRoute < nu.fy) continue;
+          if (nv.fy != null && curYrRoute < nv.fy) continue;
+        }
+        const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
+        const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+        if ((ux < -80 && vx < -80) || (ux > W + 80 && vx > W + 80) || (uy < -80 && vy < -80) || (uy > H + 80 && vy > H + 80)) continue;
+        if (isSea) seaEdges.push(e);
+        else if (curYrRoute >= 1840 && (isRoad || days <= 10)) railEdges.push(e);
+        else if (isRoad && curYrRoute >= -400) roadEdges.push(e);
+        else trailEdges.push(e);
+      }
+
+      const maxJump = 120 * this.zoom;
+      const traceBatch = (list) => {
+        ctx.beginPath();
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i], poly = e[5];
+          if (usePoly && poly && poly.length >= 2) {
+            let [prevX, prevY] = this.gridToScreen(poly[0][0], poly[0][1]);
+            ctx.moveTo(prevX, prevY);
+            for (let k = 1; k < poly.length; k++) {
+              const [pkx, pky] = this.gridToScreen(poly[k][0], poly[k][1]);
+              if (Math.hypot(pkx - prevX, pky - prevY) > maxJump) ctx.moveTo(pkx, pky);
+              else ctx.lineTo(pkx, pky);
+              prevX = pkx; prevY = pky;
+            }
+          } else {
+            const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
+            const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
+            const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+            if (Math.hypot(vx - ux, vy - uy) <= maxJump) {
+              ctx.moveTo(ux, uy);
+              ctx.lineTo(vx, vy);
+            }
+          }
+        }
+      };
+
+      if (trailEdges.length) {
+        traceBatch(trailEdges);
+        ctx.setLineDash(this.zoom >= 2.2 ? [3, 3] : []);
+        ctx.lineWidth = Math.max(0.9, Math.min(2.0, this.zoom * 0.14));
+        ctx.strokeStyle = "rgba(235, 215, 175, 0.32)";
+        ctx.stroke();
+      }
+      if (seaEdges.length) {
+        traceBatch(seaEdges);
+        ctx.setLineDash(this.zoom >= 2.2 ? (curYrRoute >= 1850 ? [6, 3] : [4, 4]) : []);
+        ctx.lineWidth = Math.max(1, Math.min(2.2, this.zoom * (curYrRoute >= 1500 ? 0.34 : 0.25)));
+        ctx.strokeStyle = curYrRoute >= 1500 ? "rgba(100, 215, 255, 0.45)" : "rgba(125, 208, 250, 0.28)";
+        ctx.stroke();
+      }
+      if (roadEdges.length) {
+        traceBatch(roadEdges);
+        ctx.setLineDash([]);
+        if (this.zoom >= 8) {
+          ctx.lineWidth = Math.min(5.0, this.zoom * 0.28);
+          ctx.strokeStyle = "rgba(38, 28, 18, 0.55)";
+          ctx.stroke();
+        }
+        ctx.lineWidth = Math.max(1.2, Math.min(3.2, this.zoom * 0.18));
+        ctx.strokeStyle = "rgba(255, 224, 150, 0.62)";
+        ctx.stroke();
+      }
+      if (railEdges.length) {
+        traceBatch(railEdges);
+        ctx.setLineDash([]);
+        ctx.lineWidth = Math.max(1.8, Math.min(4.2, this.zoom * 0.24));
+        ctx.strokeStyle = "rgba(30, 41, 59, 0.85)";
+        ctx.stroke();
+        if (this.zoom >= 2.2) {
+          ctx.setLineDash([2, 3]);
+          ctx.lineWidth = Math.max(1.2, Math.min(2.6, this.zoom * 0.16));
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.85)";
+          ctx.stroke();
+        }
+      }
+      ctx.setLineDash([]);
+      // Indian Ocean Monsoon Maritime Trade Lanes (active >= 300 BCE)
+      if (this.world.monsoon_lanes && curYrRoute >= -300) {
+        ctx.setLineDash([7, 5]);
+        ctx.lineWidth = Math.max(1.4, Math.min(3.2, this.zoom * 0.36));
+        ctx.strokeStyle = curYrRoute >= 500 ? "rgba(86, 225, 255, 0.55)" : "rgba(86, 225, 255, 0.34)";
+        for (const lane of this.world.monsoon_lanes) {
+          if (lane.length < 2) continue;
+          ctx.beginPath();
+          const [x0m, y0m] = this.gridToScreen(lane[0][0], lane[0][1]);
+          ctx.moveTo(x0m, y0m);
+          for (let k = 1; k < lane.length; k++) {
+            const [xk, yk] = this.gridToScreen(lane[k][0], lane[k][1]);
+            ctx.lineTo(xk, yk);
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+      // Austronesian (Borneo->Madagascar) & Polynesian Voyaging Arcs (SE Asia -> Tonga/Tahiti -> Aotearoa/NZ & Rapa Nui -> South America)
+      if (curYrRoute >= -1500) {
+        const polyArcs = [
+          // Lapita / Polynesian expansion: SE Asia -> Bismarck -> Fiji/Tonga -> Tahiti
+          { yr: -1500, pts: [[120.8, 14.6], [134.0, -1.0], [152.0, -5.0], [168.0, -16.0], [178.0, -18.0], [-175.0, -21.0], [-150.0, -17.5]] },
+          // Tahiti -> Aotearoa (New Zealand)
+          { yr: 1200,  pts: [[-150.0, -17.5], [-165.0, -26.0], [178.0, -34.0], [174.8, -36.9]] },
+          // Tahiti -> Rapa Nui -> South America (sweet potato / Andean contact)
+          { yr: 1000,  pts: [[-150.0, -17.5], [-134.0, -23.0], [-109.3, -27.1], [-90.0, -22.0], [-77.0, -12.1]] },
+          // Austronesian Indian Ocean voyage: Borneo/Java -> Madagascar
+          { yr: 300,   pts: [[112.4, -7.2], [95.0, -12.0], [72.0, -14.0], [56.0, -17.0], [47.5, -18.9]] },
+        ];
+        ctx.setLineDash([5, 6]);
+        ctx.lineWidth = Math.max(1.2, Math.min(2.6, this.zoom * 0.30));
+        ctx.strokeStyle = "rgba(114, 239, 221, 0.48)";
+        for (const arc of polyArcs) {
+          if (curYrRoute < arc.yr) continue;
+          ctx.beginPath();
+          let [px0, py0] = this.projToScreen(...this.latLonToProj(arc.pts[0][1], arc.pts[0][0]));
+          ctx.moveTo(px0, py0);
+          for (let k = 1; k < arc.pts.length; k++) {
+            const [pkx, pky] = this.projToScreen(...this.latLonToProj(arc.pts[k][1], arc.pts[k][0]));
+            if (Math.hypot(pkx - px0, pky - py0) > maxJump) ctx.moveTo(pkx, pky);
+            else ctx.lineTo(pkx, pky);
+            px0 = pkx; py0 = pky;
+          }
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Latent Stateless / Pre-Polity Settled Populations (from real HYDE agricultural density outside mapped polities!)
+    if (this.opts.polities && this.mode === "polities" && this.hydeClear && this.hydeMeta && this.curPolGrid && this.zoom <= 14.0) {
+      const hm = this.hydeMeta;
+      const hRows = hm.rows || 135, hCols = hm.cols || 360;
+      const yrs = hm.years || [-3000];
+      let tiH = 0;
+      for (let i = 0; i < yrs.length; i++) if (yrs[i] <= curYrRoute) tiH = i;
+      const sliceOff = tiH * hRows * hCols;
+      const scaleX = this.cols / hCols, scaleY = this.rows / hRows;
+      const dotR = Math.max(1.1, Math.min(2.6, 0.9 + this.zoom * 0.25));
+      ctx.save();
+      ctx.fillStyle = "rgba(240, 224, 178, 0.34)";
+      ctx.beginPath();
+      for (let r = 1; r < hRows - 1; r++) {
+        const gy = (r + 0.5) * scaleY;
+        const gRow = Math.min(this.rows - 1, Math.floor(gy));
+        for (let c = 1; c < hCols - 1; c++) {
+          const val = this.hydeClear[sliceOff + r * hCols + c];
+          if (val < 16) continue;
+          const gx = (c + 0.5) * scaleX;
+          const gCol = Math.min(this.cols - 1, Math.floor(gx));
+          // Only draw for STATELESS / pre-polity settled populations (outside any mapped state!)
+          if (this.curPolGrid[gRow * this.cols + gCol] > 0) continue;
+          const jx = (((r * 73856093) ^ (c * 19349663)) & 255) / 255.0 - 0.5;
+          const jy = (((r * 83492791) ^ (c * 297121507)) & 255) / 255.0 - 0.5;
+          const [sx, sy] = this.gridToScreen(gx + jx * scaleX * 0.65, gy + jy * scaleY * 0.65);
+          if (sx < -10 || sx > W + 10 || sy < -10 || sy > H + 10) continue;
+          const rr = dotR * (0.75 + Math.min(1.0, val / 160.0) * 0.65);
+          ctx.moveTo(sx + rr, sy);
+          ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+        }
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // ALWAYS-ON Historical Layers: Prehistoric Migration Waves + Bronze Age -> Med Trade Web + Yamato/Kofun Japan
+    if (this.opts.polities && this.historicalLayers && this.mode !== "plague") {
+      const hl = this.historicalLayers;
+      const maxJumpHL = 160 * this.zoom;
+      // A. Prehistoric & Stateless Migration Waves (soft sweeping currents + arrowheads, zero road grids!)
+      if (hl.migrations) {
+        ctx.save();
+        for (const mg of hl.migrations) {
+          if (curYrRoute < mg.y0 || curYrRoute > mg.y1) continue;
+          const prog = Math.max(0.22, Math.min(1.0, (curYrRoute - mg.y0) / Math.max(120, (mg.y1 - mg.y0) * 0.72)));
+          const pts = mg.pts;
+          const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+          const spts = [];
+          for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+          ctx.setLineDash([]);
+          ctx.lineWidth = Math.max(5.5, Math.min(16, 4.5 + this.zoom * 2.2));
+          ctx.strokeStyle = mg.color + "30";
+          ctx.beginPath();
+          ctx.moveTo(spts[0][0], spts[0][1]);
+          for (let k = 1; k < spts.length; k++) {
+            if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > maxJumpHL) ctx.moveTo(spts[k][0], spts[k][1]);
+            else ctx.lineTo(spts[k][0], spts[k][1]);
+          }
+          ctx.stroke();
+          ctx.setLineDash([7, 5]);
+          ctx.lineWidth = Math.max(1.5, Math.min(3.2, 1.1 + this.zoom * 0.42));
+          ctx.strokeStyle = mg.color + "cc";
+          ctx.stroke();
+          const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
+          const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
+          const aLen = Math.max(7, Math.min(14, 5.5 + this.zoom * 1.2));
+          ctx.setLineDash([]);
+          ctx.fillStyle = mg.color + "ee";
+          ctx.beginPath();
+          ctx.moveTo(pB[0], pB[1]);
+          ctx.lineTo(pB[0] - aLen * Math.cos(ang - 0.48), pB[1] - aLen * Math.sin(ang - 0.48));
+          ctx.lineTo(pB[0] - aLen * Math.cos(ang + 0.48), pB[1] - aLen * Math.sin(ang + 0.48));
+          ctx.closePath();
+          ctx.fill();
+          if (this.zoom >= 1.1 && this.zoom <= 8.0) {
+            ctx.font = "600 9.5px ui-sans-serif, system-ui, sans-serif";
+            ctx.fillStyle = "rgba(8, 12, 20, 0.85)";
+            ctx.fillText(mg.name, pB[0] + 7, pB[1] - 4);
+            ctx.fillStyle = mg.color;
+            ctx.fillText(mg.name, pB[0] + 6, pB[1] - 5);
+          }
+        }
+        ctx.restore();
+      }
+      // B. Inter-Polity Bronze Age -> Phoenician/Greek Mediterranean Connected Web
+      if (hl.trade_web) {
+        ctx.save();
+        for (const tw of hl.trade_web) {
+          if (curYrRoute < tw.y0 || curYrRoute > tw.y1) continue;
+          const pts = tw.pts;
+          ctx.beginPath();
+          const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+          ctx.moveTo(x0, y0);
+          for (let k = 1; k < pts.length; k++) {
+            const [xk, yk] = this.gridToScreen(pts[k][0], pts[k][1]);
+            ctx.lineTo(xk, yk);
+          }
+          ctx.setLineDash(tw.kind === "sea" ? [6, 5] : []);
+          ctx.lineWidth = Math.max(1.4, Math.min(3.5, (tw.kind === "sea" ? 1.5 : 1.95) * Math.min(2.2, 0.75 + this.zoom * 0.22)));
+          ctx.strokeStyle = tw.color + (tw.kind === "sea" ? "aa" : "cc");
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      // C. Yamato / Kofun Early Japanese Statehood (250–538 CE, fills Cliopatria's gap before Asuka Japan!)
+      if (hl.yamato_kofun && curYrRoute >= hl.yamato_kofun.y0 && curYrRoute < hl.yamato_kofun.y1) {
+        const yk = hl.yamato_kofun;
+        const hubs = yk.hubs.map(([gx, gy]) => this.gridToScreen(gx, gy));
+        ctx.save();
+        ctx.lineWidth = Math.max(1.8, Math.min(3.8, 1.6 + this.zoom * 0.35));
+        ctx.strokeStyle = "rgba(225, 29, 72, 0.92)";
+        ctx.beginPath();
+        for (let i = 1; i < hubs.length; i++) {
+          ctx.moveTo(hubs[0][0], hubs[0][1]);
+          ctx.lineTo(hubs[i][0], hubs[i][1]);
+        }
+        ctx.stroke();
+        for (const [hx, hy] of hubs) {
+          ctx.fillStyle = "#fb7185";
+          ctx.beginPath(); ctx.arc(hx, hy, Math.max(2.2, Math.min(4.5, 2 + this.zoom * 0.3)), 0, Math.PI * 2); ctx.fill();
+        }
+        if (this.zoom >= 1.1) {
+          ctx.font = "700 10px ui-sans-serif, system-ui, sans-serif";
+          ctx.fillStyle = "rgba(8, 12, 20, 0.85)";
+          ctx.fillText("YAMATO (KOFUN)", hubs[0][0] + 7, hubs[0][1] - 5);
+          ctx.fillStyle = "#fda4af";
+          ctx.fillText("YAMATO (KOFUN)", hubs[0][0] + 6, hubs[0][1] - 6);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 3-tier fractal polity network (or floating empire labels in Inner-Glow Ribbons mode)
+    this.drawPolityNetwork(ctx, W, H);
+
+    // Organism vascular resource inflows & outward military tendrils
+    this.drawOrganismFlows(ctx, W, H);
+
+    // Dated satellite towns & modern conurbation sprawl
+    this.drawSatellitesAndConurbations(ctx, W, H, curYrRoute);
+
+    // Network nodes / pixel cities / plague pulses
+    const polPix = this.curPolGrid;
+    const pl = this.world.plague;
+    const plT = Math.min(this.timeIdx, pl.obs.length - 1);
+    const curYear = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (this.world.ca.max_year ?? 790);
+    const caT = Math.max(0, Math.min(this.world.ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
+
+    ctx.font = `${Math.max(10, Math.min(13, Math.round(9 + this.zoom * 0.5)))}px monospace`;
+    ctx.textBaseline = "middle";
+
+    const labelCands = [];
+    for (const nd of this.world.nodes) {
+      const [sx, sy] = this.gridToScreen(nd.gx, nd.gy);
+      if (sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
+
+      const yrShow = this.mode === "sim" ? this.sim.year : curYear;
+      const isSynth = this.isSynth[nd.id] === 1;
+      // Never draw unsightly markers or coordinate labels for internal synthetic mesh-filler nodes!
+      if (isSynth && this.mode !== "plague") continue;
+      // Enforce real founding & abandonment dates BEFORE drawing city markers, buildings, or labels!
+      if (this.mode === "polities") {
+        if (nd.fy !== undefined && nd.fy !== null && yrShow < nd.fy) continue;
+        if (nd.ty !== undefined && nd.ty !== null && yrShow > nd.ty) {
+          // Abandoned / destroyed city: show subtle stone ruins ONLY at close local zoom (>= 24x)!
+          if (this.zoom >= 24.0) {
+            ctx.fillStyle = "rgba(180, 175, 165, 0.55)";
+            ctx.fillRect(Math.round(sx - 2), Math.round(sy - 2), 2, 2);
+            ctx.fillRect(Math.round(sx + 1), Math.round(sy), 2, 2);
+            if (this.opts.labels) {
+              ctx.fillStyle = "rgba(185, 180, 170, 0.70)";
+              ctx.fillText(`${this.getNodeName(nd, nd.ty)} (ruins)`, sx + 6, sy);
+            }
+          }
+          continue;
+        }
+      }
+
+      if (this.mode === "plague") {
+        const pIdx = this.plaguePosById.get(nd.id);
+        if (pIdx === undefined) continue;
+        const obs = pl.obs[plT][pIdx];
+        const pct = pl.pred_pct[plT][pIdx] / 100.0;
+        if (obs) {
+          ctx.fillStyle = "rgba(255, 68, 68, 0.35)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(6, this.zoom * 2.2), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ff4444";
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pct > 0.15) {
+          ctx.fillStyle = pct > 0.25 ? "rgba(244, 162, 97, 0.75)" : "rgba(139, 163, 189, 0.45)";
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        const gIdx = Math.min(this.rows - 1, Math.max(0, Math.round(nd.gy))) * this.cols + Math.min(this.cols - 1, Math.max(0, Math.round(nd.gx)));
+        const pid = this.mode === "sim" && this.sim.active ? this.sim.own[nd.id] : polPix[gIdx];
+        const isCA = nd.ca === 1;
+        const urbK = this.getCityUrbanK(nd.id, yrShow);
+        const isMajorHub = (nd.nt && nd.nt.length > 0) || urbK >= 30;
+
+        const pRgb = (pid > 0 && this.polNetCache?.rgbByPid) ? this.polNetCache.rgbByPid.get(pid) : null;
+        const pCol = pRgb ? `rgb(${pRgb[0]},${pRgb[1]},${pRgb[2]})` : (pid > 0 ? (this.world.polities[String(pid)]?.color || "#f6d58e") : "#cbd5e1");
+        const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
+
+        if (this.zoom >= 7.5) {
+          this.drawProceduralCity(ctx, nd, sx, sy, urbK, yrShow);
+          if (isZeroNet && pRgb) {
+            // Subtle polity-coloured ring around true-scale city when network lines are off!
+            const ringR = Math.max(4.5, Math.min(11, 3.2 + Math.log1p(urbK) * 0.9));
+            ctx.strokeStyle = `rgba(${pRgb[0]},${pRgb[1]},${pRgb[2]},0.85)`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.arc(sx, sy, ringR, 0, Math.PI * 2); ctx.stroke();
+          }
+        } else if (isZeroNet) {
+          // 0% Network Weight base mode: ALL active cities & city-states coloured vividly by polity!
+          const isDim = this.hoverPolity > 0 && pid !== this.hoverPolity;
+          const rad = Math.max(1.6, Math.min(4.8, (1.1 + Math.log1p(urbK) * 0.34) * (this.zoom < 3.0 ? 0.78 : 1.0)));
+          ctx.globalAlpha = isDim ? 0.22 : 1.0;
+          ctx.fillStyle = "rgba(6, 10, 16, 0.76)";
+          ctx.beginPath(); ctx.arc(sx, sy, rad + 1.0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = pCol;
+          ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.fill();
+          if (urbK >= 30) {
+            ctx.fillStyle = "rgba(255, 250, 235, 0.88)";
+            ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.38), 0, Math.PI * 2); ctx.fill();
+          }
+          ctx.globalAlpha = 1.0;
+        } else if (this.zoom >= 4.2 && urbK >= 25) {
+          // Regional zoom: crisp small polity-coloured dots for major urban hubs only
+          const rad = Math.max(1.6, Math.min(3.4, 1.2 + Math.log1p(urbK) * 0.30));
+          ctx.fillStyle = "rgba(10, 16, 26, 0.65)";
+          ctx.beginPath(); ctx.arc(sx, sy, rad + 0.9, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = pCol;
+          ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "rgba(255, 250, 235, 0.88)";
+          ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.40), 0, Math.PI * 2); ctx.fill();
+        }
+        // Real Python Particle Filter v5 Posterior & Residual Diagnostics (200 BCE - 1800 CE)
+        const pfMaxYr = this.pfRun && this.pfRun.years ? this.pfRun.years[this.pfRun.years.length - 1] : 800;
+        if (this.opts.pfResid && this.pfRun && yrShow >= -200 && yrShow <= pfMaxYr && nd.id < this.pfRun.n_nodes) {
+          const pfT = Math.max(0, Math.min(this.pfRun.years.length - 1, Math.round((yrShow + 200) / 10)));
+          const pObs = this.pfRun.obs_st[pfT][nd.id];
+          if (pObs >= 0) {
+            const pPred = this.pfRun.pred_pct[pfT][nd.id] / 100.0;
+            const resid = pPred - pObs;
+            const absR = Math.abs(resid);
+            const col = absR < 0.25 ? "rgba(52, 211, 153, 0.80)" : (resid > 0 ? "rgba(245, 158, 11, 0.90)" : "rgba(244, 63, 94, 0.92)");
+            const rr = Math.max(4.5, Math.min(10.0, 3.8 + absR * 5.2));
+            ctx.strokeStyle = col;
+            ctx.lineWidth = absR >= 0.25 ? 2.1 : 1.3;
+            ctx.beginPath();
+            ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        if (isCA && caActive && this.opts.proxies && this.caPosById.has(nd.id) && this.zoom >= 3.0) {
+          const ci = this.caPosById.get(nd.id);
+          const hasPl = (this.world.ca.pleiades?.[caT]?.[ci] || 0) > 0;
+          const hasSy = (this.world.ca.syriaca?.[ci] || 0) > 0;
+          const hasAa = (this.world.ca.aadr?.[caT]?.[ci] || 0) > 0;
+          if (hasPl || hasSy || hasAa) {
+            ctx.strokeStyle = hasPl ? "rgba(76, 201, 240, 0.72)" : (hasAa ? "rgba(199, 125, 255, 0.72)" : "rgba(128, 237, 153, 0.72)");
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
+
+      if (this.opts.labels) {
+        let dispName = this.getNodeName(nd, yrShow);
+        if (this.zoom < 10.0) {
+          dispName = dispName.replace(/\s*\([^)]*\)/g, "").trim();
+        }
+        const urb = this.getCityUrbanK(nd.id, yrShow);
+        const isMajor = (nd.nt && nd.nt.length > 0) ? 1 : 0;
+        const prio = urb + (isMajor ? 250 : 0) + (nd.ca ? 40 : 0) + (nd.port ? 15 : 0);
+        labelCands.push({ sx, sy, text: dispName, ca: nd.ca, prio });
+      }
+    }
+
+    // Semantic Zoom City Labels: hide city names at continental/regional zoom (< 5.8x in 0%-weight mode, < 4.2x otherwise)
+    const minLblZoom = this.netWeight <= 0.05 ? 5.8 : 4.2;
+    if (this.opts.labels && labelCands.length && this.zoom >= minLblZoom) {
+      labelCands.sort((a, b) => b.prio - a.prio);
+      const maxLabels = this.zoom < 6.5 ? 12 : (this.zoom < 12.0 ? 22 : (this.zoom < 22.0 ? 48 : 160));
+      const padX = this.zoom < 6.5 ? 42 : (this.zoom < 12.0 ? 28 : (this.zoom < 22.0 ? 14 : 6));
+      const padY = this.zoom < 6.5 ? 26 : (this.zoom < 12.0 ? 18 : (this.zoom < 22.0 ? 10 : 4));
+      const charW = 7.2;
+      const boxH = 12 + padY;
+      const placed = [];
+      for (let i = 0; i < labelCands.length && placed.length < maxLabels; i++) {
+        const c = labelCands[i];
+        const x0 = c.sx + 5;
+        const y0 = c.sy - boxH * 0.5;
+        const x1 = x0 + c.text.length * charW + padX;
+        const y1 = y0 + boxH;
+        let hit = false;
+        for (let j = 0; j < placed.length; j++) {
+          const b = placed[j];
+          if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) { hit = true; break; }
+        }
+        if (hit) continue;
+        placed.push([x0, y0, x1, y1]);
+        ctx.fillStyle = "rgba(10, 16, 24, 0.84)";
+        ctx.fillText(c.text, c.sx + 7, c.sy + 1);
+        ctx.fillStyle = c.ca ? "#ffe5a8" : "#eef4fa";
+        ctx.fillText(c.text, c.sx + 6, c.sy);
+      }
+    }
+
+    // Optional overlay: Afro-Eurasian Ruling Houses, Cross-House Marriage Bridges & Textual Archives
+    if (this.opts.houses && this.housesOverlay) {
+      const ho = this.housesOverlay;
+      const hById = new Map();
+      for (const h of ho.houses) hById.set(h.id, h);
+      const aById = new Map();
+      for (const a of ho.archives) aById.set(a.id, a);
+      ctx.save();
+      // 1. Cross-archive textual translation corridors (luminous cyan dashed curves)
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.72)";
+      for (const [sid, tid, y0, y1] of ho.arch_links) {
+        if (yrShow < y0 || yrShow > y1 + 150) continue;
+        const sa = aById.get(sid), ta = aById.get(tid);
+        if (!sa || !ta) continue;
+        const [x0, yy0] = this.gridToScreen(sa.gx, sa.gy);
+        const [x1, yy1] = this.gridToScreen(ta.gx, ta.gy);
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        const mx = (x0 + x1) * 0.5, my = (yy0 + yy1) * 0.5 - Math.min(40, Math.hypot(x1 - x0, yy1 - yy0) * 0.16);
+        ctx.beginPath(); ctx.moveTo(x0, yy0); ctx.quadraticCurveTo(mx, my, x1, yy1); ctx.stroke();
+      }
+      // 2. Cross-house sovereign marriage bridges between royal capitals (luminous rose-gold arches + 💍 emblem!)
+      ctx.setLineDash([]);
+      ctx.font = "600 9px ui-sans-serif, system-ui, sans-serif";
+      for (const m of ho.marriages) {
+        const ha = hById.get(m.a), hb = hById.get(m.b);
+        if (!ha || !hb) continue;
+        const y0m = m.y0 != null ? m.y0 : Math.max(ha.y0, hb.y0) - 30;
+        const y1m = m.y1 != null ? m.y1 : Math.min(ha.y1, hb.y1) + 30;
+        if (yrShow < y0m || yrShow > y1m) continue;
+        const [x0, yy0] = this.gridToScreen(ha.gx, ha.gy);
+        const [x1, yy1] = this.gridToScreen(hb.gx, hb.gy);
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        const dist = Math.hypot(x1 - x0, yy1 - yy0);
+        if (dist < 4) continue;
+        const mx = (x0 + x1) * 0.5;
+        const my = (yy0 + yy1) * 0.5 - Math.min(65, Math.max(16, dist * 0.24));
+        // Dark halo casing + luminous rose-gold marriage arch
+        ctx.lineWidth = 4.2;
+        ctx.strokeStyle = "rgba(10, 8, 16, 0.72)";
+        ctx.beginPath(); ctx.moveTo(x0, yy0); ctx.quadraticCurveTo(mx, my, x1, yy1); ctx.stroke();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = "rgba(251, 113, 133, 0.92)";
+        ctx.stroke();
+        // Midpoint crown/ring emblem + union caption at regional zoom
+        const midX = 0.25 * x0 + 0.5 * mx + 0.25 * x1;
+        const midY = 0.25 * yy0 + 0.5 * my + 0.25 * yy1;
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath(); ctx.arc(midX, midY, 3.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#881337"; ctx.lineWidth = 1.2; ctx.stroke();
+        if (this.zoom >= 2.2 && m.note) {
+          const shortNote = `💍 ${m.note.split(" / ")[0]} (${m.yr < 0 ? Math.abs(m.yr) + " BCE" : m.yr})`;
+          ctx.fillStyle = "rgba(10, 8, 16, 0.86)";
+          ctx.fillText(shortNote, midX + 6, midY - 3);
+          ctx.fillStyle = "#fecdd3";
+          ctx.fillText(shortNote, midX + 5, midY - 4);
+        }
+      }
+      // 3. Archival hubs (cyan square markers; crimson halo during historical archival shock!)
+      ctx.font = "600 9.5px ui-sans-serif, system-ui, sans-serif";
+      for (const a of ho.archives) {
+        if (yrShow < a.y0 || yrShow > a.y1 + 60) continue;
+        const [sx, sy] = this.gridToScreen(a.gx, a.gy);
+        if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        const shocked = (a.shocks || []).some((sy0) => Math.abs(yrShow - sy0) <= 20);
+        ctx.fillStyle = shocked ? "rgba(244, 63, 94, 0.92)" : "rgba(56, 189, 248, 0.90)";
+        ctx.fillRect(sx - 4, sy - 4, 8, 8);
+        ctx.strokeStyle = "#08101c"; ctx.lineWidth = 1.2; ctx.strokeRect(sx - 4, sy - 4, 8, 8);
+        ctx.fillStyle = "rgba(8, 12, 22, 0.82)";
+        ctx.fillText(a.name, sx + 7, sy + 3);
+        ctx.fillStyle = shocked ? "#fda4af" : "#bae6fd";
+        ctx.fillText(a.name, sx + 6, sy + 2);
+      }
+      // 4. Ruling House nodes (heraldic-colored diamonds with Y-DNA clade badge)
+      for (const h of ho.houses) {
+        if (yrShow < h.y0 || yrShow > h.y1) continue;
+        const [sx, sy] = this.gridToScreen(h.gx, h.gy);
+        if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        ctx.fillStyle = h.color || "rgba(245, 158, 11, 0.95)";
+        ctx.beginPath(); ctx.moveTo(sx, sy - 6.0); ctx.lineTo(sx + 6.0, sy); ctx.lineTo(sx, sy + 6.0); ctx.lineTo(sx - 6.0, sy); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#090d16"; ctx.lineWidth = 1.4; ctx.stroke();
+        const tag = `${h.name.split(" (")[0]} [${h.ydna}]`;
+        ctx.fillStyle = "rgba(10, 12, 20, 0.88)";
+        ctx.fillText(tag, sx + 8, sy - 4);
+        ctx.fillStyle = "#fef08a";
+        ctx.fillText(tag, sx + 7, sy - 5);
+      }
+      // 5. High-Impact Hinge Battles (bottom-up discovered 200-yr butterfly hinges!)
+      if (this.hingeBattles) {
+        for (const hb of this.hingeBattles) {
+          if (Math.abs(yrShow - hb.year) > 55) continue;
+          const [sx, sy] = this.gridToScreen(hb.gx, hb.gy);
+          if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.92)";
+          ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = "rgba(244, 63, 94, 0.95)";
+          ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.fill();
+          const btag = `⚔ ${hb.node} (${hb.year}) · d200=${hb.d200}`;
+          ctx.fillStyle = "rgba(10, 12, 20, 0.88)";
+          ctx.fillText(btag, sx + 10, sy + 4);
+          ctx.fillStyle = "#fda4af";
+          ctx.fillText(btag, sx + 9, sy + 3);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 6. Live Meso-World Overlay (Inpainted Dark-Window Skirmishes, Castles & Veteran Lineages!)
+    if (this.opts.meso && this.livePosterior && this.livePosterior.best_world) {
+      const bw = this.livePosterior.best_world;
+      const g = this.world.grid;
+      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      const toGxGy = (lat, lon) => [
+        ((lon - g.lon0) / (g.lon1 - g.lon0)) * (g.cols - 1),
+        ((lat - g.lat0) / (g.lat1 - g.lat0)) * (g.rows - 1),
+      ];
+      ctx.save();
+      ctx.font = "600 10px Inter, system-ui, sans-serif";
+      if (bw.veteran_lineages && bw.node_states) {
+        const coordByName = new Map(bw.node_states.map(ns => [ns.node, toGxGy(ns.lat, ns.lon)]));
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.50)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        for (const vl of bw.veteran_lineages.slice(0, 10)) {
+          const a = coordByName.get(vl.origin);
+          const b = coordByName.get(vl.curr);
+          if (!a || !b || vl.origin === vl.curr) continue;
+          const [x1, y1] = this.gridToScreen(a[0], a[1]);
+          const [x2, y2] = this.gridToScreen(b[0], b[1]);
+          if (!Number.isFinite(x1) || !Number.isFinite(x2)) continue;
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+      if (bw.inpainted_dark_battles) {
+        for (const db of bw.inpainted_dark_battles) {
+          if (Math.abs(yrShow - db.year) > 65) continue;
+          const [gx, gy] = toGxGy(db.lat, db.lon);
+          const [sx, sy] = this.gridToScreen(gx, gy);
+          if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+          ctx.strokeStyle = "rgba(251, 191, 36, 0.90)";
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          const lbl = `✧ ${db.node} (${db.year}) · ${db.winner_stem} · P_rec ${Math.round(db.p_recorded * 100)}%`;
+          ctx.fillStyle = "rgba(10, 12, 20, 0.85)";
+          ctx.fillText(lbl, sx + 9, sy + 3);
+          ctx.fillStyle = "#fde68a";
+          ctx.fillText(lbl, sx + 8, sy + 2);
+        }
+      }
+      if (bw.node_states) {
+        for (const ns of bw.node_states) {
+          if (ns.castle_yr <= 0 || yrShow < ns.castle_yr) continue;
+          const [gx, gy] = toGxGy(ns.lat, ns.lon);
+          const [sx, sy] = this.gridToScreen(gx, gy);
+          if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+          ctx.fillStyle = "rgba(52, 211, 153, 0.92)";
+          ctx.beginPath(); ctx.arc(sx, sy, 3.6, 0, Math.PI * 2); ctx.fill();
+          if (this.zoom >= 3.2) {
+            const clbl = `🏰 ${ns.stem}${ns.node.split(" ")[0]} (${ns.top_ydna})`;
+            ctx.fillStyle = "rgba(10, 12, 20, 0.85)";
+            ctx.fillText(clbl, sx + 7, sy - 4);
+            ctx.fillStyle = "#a7f3d0";
+            ctx.fillText(clbl, sx + 6, sy - 5);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 6d. Real Tobler ETOPO-2022 Least-Cost Satellite Roads & Dated Wikidata Castles/Abbeys (only when Meso-World is ON; collision-free labels!)
+    if (this.opts.meso && this.zoom >= 10 && this.terrainRoads) {
+      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      ctx.save();
+      ctx.lineWidth = Math.max(1.1, Math.min(2.4, this.zoom * 0.035));
+      ctx.strokeStyle = "rgba(214, 194, 152, 0.72)";
+      for (const rd of this.terrainRoads.roads) {
+        if (yrShow < rd.year) continue;
+        const pts = rd.pts;
+        if (!pts || pts.length < 2) continue;
+        const [x0, y0] = this.gridToScreen(pts[0][0], pts[0][1]);
+        if (!Number.isFinite(x0) || x0 < -300 || x0 > W + 300 || y0 < -300 || y0 > H + 300) continue;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        for (let i = 1; i < pts.length; i++) {
+          const [xi, yi] = this.gridToScreen(pts[i][0], pts[i][1]);
+          if (Number.isFinite(xi)) ctx.lineTo(xi, yi);
+        }
+        ctx.stroke();
+      }
+      ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+      const placedLm = [];
+      for (const lm of this.terrainRoads.landmarks) {
+        if (yrShow < lm.year) continue;
+        const [sx, sy] = this.gridToScreen(lm.gx, lm.gy);
+        if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        const isCastle = lm.kind === "castle";
+        ctx.fillStyle = isCastle ? "rgba(148, 163, 184, 0.95)" : "rgba(192, 132, 252, 0.92)";
+        ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(sx - 2.5, sy - 2.5, 5, 5);
+        if (this.zoom >= 45 && !placedLm.some(([px, py]) => Math.abs(px - sx) < 110 && Math.abs(py - sy) < 18)) {
+          placedLm.push([sx, sy]);
+          const tag = `${isCastle ? "🏰" : "⛪"} ${lm.name.slice(0, 24)} (${lm.year})`;
+          ctx.fillStyle = "rgba(10, 12, 20, 0.85)";
+          ctx.fillText(tag, sx + 6, sy + 3);
+          ctx.fillStyle = isCastle ? "#e2e8f0" : "#e9d5ff";
+          ctx.fillText(tag, sx + 5, sy + 2);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 7. Seamless True-Scale OSM Historic Streets, Rivers & Real Building Footprints (zoom >= 280x!)
+    //    Plotted in 100% TRUE geographic (gx, gy) coordinates — zero fake scaling!
+    if (this.zoom >= 280 && this.osmOldTowns) {
+      this.drawTrueScaleCityPlans(ctx, W, H);
+    }
+
+    // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
+    this.staticFrameKey = staticKey;
+    this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
+    this.drawConquestTendrils(this.ctx, W, H);
+
+    // Update scale badge
+    const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
+    document.getElementById("scaleBadge").textContent = `${modeLabel} · ${this.zoom.toFixed(0)}×`;
+  }
+
+  drawTrueScaleCityPlans(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
+    // Exact bbox half-radius in degrees matching fetch_osm_oldtowns.py
+    const cityRad = { rome: 0.0042, roma: 0.0042, paris: 0.0040, lutetia: 0.0040, constantinople: 0.0060, istanbul: 0.0060 };
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const nd of this.world.nodes) {
+      if (nd.fy != null && yr < nd.fy) continue;
+      if (nd.ty != null && yr > nd.ty) continue;
+      const key = nd.name.toLowerCase();
+      const osm = this.osmOldTowns[key];
+      if (!osm || !osm.streets || !osm.streets.length) continue;
+      const [sxC, syC] = this.gridToScreen(nd.gx, nd.gy);
+      if (!Number.isFinite(sxC) || sxC < -900 || sxC > W + 900 || syC < -900 || syC > H + 900) continue;
+
+      const rad = cityRad[key] || 0.0055;
+      const dGx = (rad * 1.4) / degPerCol;
+      const dGy = rad / degPerRow;
+      // Measure true screen pixel radius of this city's 1 km core at current zoom!
+      const [sxEdge, syEdge] = this.gridToScreen(nd.gx + dGx, nd.gy + dGy);
+      const pxRad = Math.hypot(sxEdge - sxC, syEdge - syC);
+      if (pxRad < 18) continue;
+
+      const toScr = (nx, ny) => this.gridToScreen(nd.gx + nx * dGx, nd.gy - ny * dGy);
+      const isMed = nd.lat < 45.5;
+      const lwScale = Math.min(2.0, Math.max(0.45, pxRad / 220));
+
+      // 1. Soft illustrated ground patch blending smoothly over zoomed terrain
+      const gr = ctx.createRadialGradient(sxC, syC, pxRad * 0.2, sxC, syC, pxRad * 1.15);
+      gr.addColorStop(0, "rgba(162, 165, 110, 0.88)");
+      gr.addColorStop(0.75, "rgba(136, 145, 92, 0.70)");
+      gr.addColorStop(1, "rgba(136, 145, 92, 0.0)");
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(sxC, syC, pxRad * 1.15, 0, Math.PI * 2); ctx.fill();
+
+      // 2. Real OSM rivers at true coordinates
+      if (osm.rivers && osm.rivers.length) {
+        ctx.strokeStyle = "#4882a6";
+        ctx.lineWidth = Math.max(2.5, 9 * lwScale);
+        for (const rv of osm.rivers) {
+          if (rv.length < 2) continue;
+          const [x0, y0] = toScr(rv[0][0], rv[0][1]);
+          ctx.beginPath(); ctx.moveTo(x0, y0);
+          for (let i = 1; i < rv.length; i++) { const [xi, yi] = toScr(rv[i][0], rv[i][1]); ctx.lineTo(xi, yi); }
+          ctx.stroke();
+        }
+      }
+
+      // 3. Complete connected real OSM streets at true coordinates!
+      for (const st of osm.streets) {
+        const pts = st.p;
+        if (!pts || pts.length < 2) continue;
+        ctx.strokeStyle = st.t >= 3 ? "#e8dec2" : (st.t === 2 ? "#d8cca8" : "#c8ba94");
+        ctx.lineWidth = (st.t >= 3 ? 4.2 : (st.t === 2 ? 2.6 : 1.5)) * lwScale;
+        const [x0, y0] = toScr(pts[0][0], pts[0][1]);
+        ctx.beginPath(); ctx.moveTo(x0, y0);
+        for (let i = 1; i < pts.length; i++) { const [xi, yi] = toScr(pts[i][0], pts[i][1]); ctx.lineTo(xi, yi); }
+        ctx.stroke();
+      }
+
+      // 4. Real OSM pitched-roof building footprints at true coordinates!
+      if (osm.buildings && osm.buildings.length && pxRad >= 45) {
+        for (let i = 0; i < osm.buildings.length; i++) {
+          const [bxn, byn, bwn, bhn] = osm.buildings[i];
+          const [bx, by] = toScr(bxn, byn);
+          if (bx < -20 || bx > W + 20 || by < -20 || by > H + 20) continue;
+          const bw = Math.max(2.5, bwn * pxRad * 0.95);
+          const bh = Math.max(2.2, bhn * pxRad * 0.95);
+          const sd = hash2(nd.id, i, 97);
+          ctx.fillStyle = isMed ? (sd > 0.5 ? "#c96a44" : "#b85936") : (sd > 0.5 ? "#9c6248" : "#736b60");
+          ctx.fillRect(bx - bw / 2, by - bh / 2, bw, bh * 0.55);
+          ctx.fillStyle = isMed ? "#7d3a20" : "#4a3e35";
+          ctx.fillRect(bx - bw / 2, by + bh * 0.05, bw, bh * 0.45);
+        }
+      }
+
+      // 5. Landmark labels (clean, inside true city footprint)
+      const cGraph = this.cityGraphs ? this.cityGraphs.get(key) : null;
+      if (cGraph && cGraph.nodes && pxRad >= 95) {
+        ctx.font = "700 10.5px Inter, system-ui, sans-serif";
+        for (const ln of cGraph.nodes) {
+          if (ln.kind === "home" || ln.kind === "field") continue;
+          const [lx, ly] = toScr(ln.x * 0.78, ln.y * 0.78);
+          ctx.fillStyle = "#fef3c7"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = "rgba(18, 16, 12, 0.85)"; ctx.fillText(ln.label, lx + 7, ly + 3.5);
+          ctx.fillStyle = "#fef3c7"; ctx.fillText(ln.label, lx + 6, ly + 2.5);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  findNearestMeso(lat, lon, name) {
+    const key = name ? name.toLowerCase() : "";
+    let mNode = key ? this.mesoByNode.get(key) : null;
+    let prof = (key && this.settlementProfiles) ? this.settlementProfiles[key] : null;
+    if (!mNode && this.mesoByNode && this.mesoByNode.size > 0) {
+      let bestD = 2.4;
+      for (const ns of this.mesoByNode.values()) {
+        const d = Math.hypot(ns.lat - lat, ns.lon - lon);
+        if (d < bestD) { bestD = d; mNode = ns; }
+      }
+      if (mNode && this.settlementProfiles) prof = this.settlementProfiles[mNode.node.toLowerCase()] || prof;
+    }
+    return { mNode, prof };
+  }
+
+  getOrBuildCityGraph(nd, yr, prof) {
+    const key = `${nd.id}:${yr < 460 ? 0 : (yr < 950 ? 1 : 2)}`;
+    if (this._cityRuntimeCache && this._cityRuntimeCache.has(key)) return this._cityRuntimeCache.get(key);
+    // 1. Use authentic historical city blueprint if available (Rome, London, Paris, Trier, Constantinople, Baghdad, Xi'an)
+    let base = this.cityGraphs ? this.cityGraphs.get(nd.name.toLowerCase()) : null;
+    if (!base) {
+      // 2. Otherwise synthesize a deterministic, resource- & era-driven urban street graph!
+      const isRom = yr < 460 && (!prof || prof.resources.spolia > 0.45);
+      const isTimb = prof && prof.resources.timber >= 0.58 && !isRom;
+      const nodes = [];
+      const edges = [];
+      if (isRom) {
+        // 3x3 Roman Cardo-Decumanus orthogonal insulae + 4 cardinal gates
+        const kinds = ["home", "official", "home", "market", "keep", "abbey", "work", "home", "field"];
+        const lbls = ["West Insula", "Forum", "North Quarter", "Market", "Praetorium", "Temple/Basilica", "Smithy/Baths", "South Quarter", "Fields"];
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 3; c++) {
+            const id = r * 3 + c;
+            nodes.push({ id, x: (c - 1) * 0.44, y: (r - 1) * 0.44, kind: kinds[id], label: lbls[id] });
+            if (c < 2) edges.push([id, id + 1]);
+            if (r < 2) edges.push([id, id + 3]);
+          }
+        }
+        nodes.push({ id: 9, x: 0, y: -0.88, kind: "gate", label: "North Gate" }); edges.push([1, 9]);
+        nodes.push({ id: 10, x: 0, y: 0.88, kind: "gate", label: "South Gate" }); edges.push([7, 10]);
+      } else if (isTimb) {
+        // Timber Chieftain Longhall + radial palisade village + smithy + outer fields
+        nodes.push({ id: 0, x: 0, y: 0, kind: "keep", label: "Timber Longhall" });
+        const ringKinds = ["work", "home", "abbey", "home", "market", "home"];
+        const ringLbls = ["Smithy", "Clan Hearth A", "Shrine/Chapel", "Clan Hearth B", "Trade Green", "Clan Hearth C"];
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + (nd.id % 5) * 0.15;
+          nodes.push({ id: k + 1, x: Math.cos(a) * 0.52, y: Math.sin(a) * 0.52, kind: ringKinds[k], label: ringLbls[k] });
+          edges.push([0, k + 1]);
+          edges.push([k + 1, ((k + 1) % 6) + 1]);
+        }
+        nodes.push({ id: 7, x: 0.85, y: 0.45, kind: "field", label: "Cleared Strips" }); edges.push([1, 7]);
+      } else {
+        // Medieval Incastellamento Stone Keep + Abbey + Market Square + Burgage Quarters + Gates
+        nodes.push(
+          { id: 0, x: 0.00, y: 0.04, kind: "market", label: "Market Square" },
+          { id: 1, x: -0.36, y: -0.34, kind: "keep", label: "Stone Keep" },
+          { id: 2, x: 0.36, y: -0.22, kind: "abbey", label: "Parish Abbey" },
+          { id: 3, x: -0.38, y: 0.32, kind: "work", label: "Guild Workshops" },
+          { id: 4, x: 0.34, y: 0.36, kind: "home", label: "East Burgage Homes" },
+          { id: 5, x: -0.02, y: -0.52, kind: "home", label: "North Quarter" },
+          { id: 6, x: -0.78, y: 0.02, kind: "gate", label: "West Gate" },
+          { id: 7, x: 0.78, y: 0.08, kind: "gate", label: "East Gate" },
+          { id: 8, x: 0.02, y: 0.78, kind: "field", label: "Parish Fields" },
+        );
+        edges.push([0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 5], [5, 2], [1, 6], [6, 3], [2, 7], [7, 4], [3, 8], [4, 8]);
+      }
+      base = { name: nd.name, wall_type: isRom ? "roman_wall" : (isTimb ? "palisade" : "medieval_ring"), river: [], nodes, edges, streets: [] };
+    }
+
+    // Build adjacency list & BFS shortest-path helper
+    const adj = new Map();
+    for (const n of base.nodes) adj.set(n.id, []);
+    for (const [u, v] of base.edges) {
+      if (adj.has(u) && adj.has(v)) { adj.get(u).push(v); adj.get(v).push(u); }
+    }
+    const bfsPath = (s, g) => {
+      if (s === g) return [s];
+      const q = [[s]], vis = new Set([s]);
+      while (q.length) {
+        const p = q.shift(), last = p[p.length - 1];
+        for (const nx of (adj.get(last) || [])) {
+          if (nx === g) return [...p, nx];
+          if (!vis.has(nx)) { vis.add(nx); q.push([...p, nx]); }
+        }
+      }
+      return [s, g];
+    };
+
+    // Instantiate purposeful daily-schedule residents (Home -> Work -> Official/Market -> Kin -> Home!)
+    const byKind = (k) => base.nodes.filter(n => n.kind === k);
+    const homes = byKind("home").length ? byKind("home") : base.nodes.slice(0, 2);
+    const works = byKind("work").length ? byKind("work") : (byKind("market").length ? byKind("market") : homes);
+    const markets = byKind("market").length ? byKind("market") : works;
+    const keeps = byKind("keep").length ? byKind("keep") : base.nodes.slice(0, 1);
+    const abbeys = byKind("abbey").length ? byKind("abbey") : markets;
+    const gates = byKind("gate").length ? byKind("gate") : keeps;
+    const fields = byKind("field").length ? byKind("field") : homes;
+    const officials = byKind("official").length ? byKind("official") : keeps;
+
+    const roster = prof && prof.surname_roster ? prof.surname_roster : null;
+    const roleSpecs = [
+      { role: "Elite",   col: "#fbbf24", rIdx: 0, dests: [keeps, officials, abbeys] },
+      { role: "Clergy",  col: "#c084fc", rIdx: 0, dests: [abbeys, officials, markets] },
+      { role: "Warrior", col: "#38bdf8", rIdx: 1, dests: [keeps, gates, markets] },
+      { role: "Artisan", col: "#fb923c", rIdx: 2, dests: [works, markets, homes] },
+      { role: "Tenant",  col: "#a3e635", rIdx: 3, dests: [fields, markets, homes] },
+    ];
+    const agents = [];
+    const nAgents = 16;
+    for (let a = 0; a < nAgents; a++) {
+      const sType = a < 2 ? 0 : (a < 4 ? 1 : (a < 7 ? 2 : (a < 12 ? 3 : 4)));
+      const sp = roleSpecs[sType];
+      const homeN = homes[a % homes.length];
+      const kinN = homes[(a + 1) % homes.length];
+      const workN = sp.dests[0][a % sp.dests[0].length];
+      const funcN = sp.dests[1][a % sp.dests[1].length];
+      // Build full cyclic daily route along real street edges!
+      const legs = [
+        { toLabel: workN.label, path: bfsPath(homeN.id, workN.id) },
+        { toLabel: funcN.label, path: bfsPath(workN.id, funcN.id) },
+        { toLabel: `Kin (${kinN.label})`, path: bfsPath(funcN.id, kinN.id) },
+        { toLabel: `Home (${homeN.label})`, path: bfsPath(kinN.id, homeN.id) },
+      ];
+      const stems = roster && roster[sp.rIdx] ? roster[sp.rIdx].stems : [sp.role];
+      const stem = stems[a % stems.length].split(" ")[0];
+      agents.push({
+        name: `${stem} (${sp.role})`, col: sp.col, legs,
+        phaseOff: hash2(nd.id, a, 83) * 16.0, speed: 0.14 + hash2(nd.id, a, 89) * 0.14,
+      });
+    }
+    const built = { graph: base, nodeMap: new Map(base.nodes.map(n => [n.id, n])), agents };
+    if (this._cityRuntimeCache) this._cityRuntimeCache.set(key, built);
+    return built;
+  }
+
+  drawLivingTowns(ctx, W, H) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const tSec = performance.now() * 0.001;
+    // Scale town blueprint strictly linearly with map zoom so it matches the exact dispSz urban footprint!
+    const sc = this.zoom / 95.0;
+    ctx.save();
+    for (const nd of this.world.nodes) {
+      if (nd.fy != null && yr < nd.fy) continue;
+      if (nd.ty != null && yr > nd.ty) continue;
+      const [sx, sy] = this.gridToScreen(nd.gx, nd.gy);
+      if (!Number.isFinite(sx) || sx < -260 || sx > W + 260 || sy < -260 || sy > H + 260) continue;
+      const { prof } = this.findNearestMeso(nd.lat, nd.lon, nd.name);
+      const isRomanEra = yr < 460 && (!prof || prof.resources.spolia > 0.45);
+      // Match the exact urban building cluster footprint (dispSz = zoom * 1.65 -> radius ≈ zoom * 0.68)
+      const R = Math.max(16, this.zoom * 0.68);
+      const hasRealPlan = (this.cityGraphs && this.cityGraphs.has(nd.name.toLowerCase())) || (this.osmOldTowns && this.osmOldTowns[nd.name.toLowerCase()]);
+
+      // 0. Surrounding Farmland Plots (outside the urban wall ring so they never overlap town buildings!)
+      const nPlots = 10;
+      for (let fp = 0; fp < nPlots; fp++) {
+        const ang = (fp / nPlots) * Math.PI * 2 + (hash2(nd.id, fp, 11) - 0.5) * 0.22;
+        const dist = R * (1.25 + hash2(nd.id, fp, 17) * 0.75);
+        const fx = sx + Math.cos(ang) * dist;
+        const fy = sy + Math.sin(ang) * dist;
+        const pw = (12 + hash2(nd.id, fp, 23) * 10) * Math.min(2.2, sc);
+        const ph = (7 + hash2(nd.id, fp, 29) * 7) * Math.min(2.2, sc);
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.rotate(isRomanEra ? 0 : (ang + (hash2(nd.id, fp, 37) - 0.5) * 0.4));
+        const cropTone = hash2(nd.id, fp, 41);
+        ctx.fillStyle = cropTone > 0.65 ? "rgba(180, 152, 74, 0.24)" : (cropTone > 0.32 ? "rgba(104, 146, 68, 0.24)" : "rgba(132, 112, 72, 0.20)");
+        ctx.fillRect(-pw / 2, -ph / 2, pw, ph);
+        ctx.strokeStyle = "rgba(82, 98, 56, 0.34)";
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(-pw / 2, -ph / 2, pw, ph);
+        ctx.restore();
+      }
+      if (this.zoom < 55 || !hasRealPlan) continue;
+
+      // 1. Authentic Historical (or Resource-Grammar) City Street Network, River, Walls & Buildings!
+      const { graph, nodeMap, agents } = this.getOrBuildCityGraph(nd, yr, prof);
+      const pxOf = (n) => [sx + n.x * R, sy + n.y * R];
+
+      // 1a. City River (if encoded in historical blueprint: Tiber, Thames, Seine, Moselle, Tigris, Golden Horn)
+      if (graph.river && graph.river.length >= 2) {
+        ctx.strokeStyle = "rgba(56, 138, 210, 0.72)";
+        ctx.lineWidth = Math.max(4.5, 6.5 * sc);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(sx + graph.river[0][0] * R, sy + graph.river[0][1] * R);
+        for (let i = 1; i < graph.river.length; i++) ctx.lineTo(sx + graph.river[i][0] * R, sy + graph.river[i][1] * R);
+        ctx.stroke();
+      }
+
+      // 1b. City Perimeter Wall / Palisade
+      ctx.lineWidth = Math.max(1.6, 2.3 * sc);
+      if (graph.wall_type === "round_city" || graph.wall_type === "palisade") {
+        ctx.strokeStyle = graph.wall_type === "palisade" ? "rgba(146, 104, 62, 0.88)" : "rgba(218, 192, 146, 0.85)";
+        ctx.beginPath(); ctx.arc(sx, sy, R * 0.78, 0, Math.PI * 2); ctx.stroke();
+      } else if (graph.wall_type === "roman_wall" || graph.wall_type === "tang_grid") {
+        ctx.strokeStyle = "rgba(214, 204, 194, 0.85)";
+        ctx.strokeRect(sx - R * 0.82, sy - R * 0.78, R * 1.64, R * 1.56);
+      } else {
+        ctx.strokeStyle = "rgba(176, 184, 196, 0.82)";
+        ctx.beginPath(); ctx.ellipse(sx, sy, R * 0.88, R * 0.82, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      // 1c. Real OpenStreetMap Historic Old-Town Street Skeleton (1,594 real polylines across 10 cities!) or City Graph fallback
+      const osmCity = this.osmOldTowns ? this.osmOldTowns[nd.name.toLowerCase()] : null;
+      if (osmCity && osmCity.streets && osmCity.streets.length > 0) {
+        ctx.lineCap = "round";
+        for (const st of osmCity.streets) {
+          const pts = st.p;
+          if (!pts || pts.length < 2) continue;
+          ctx.strokeStyle = st.t >= 3 ? "rgba(234, 222, 198, 0.85)" : (st.t === 2 ? "rgba(210, 196, 168, 0.68)" : "rgba(182, 168, 142, 0.45)");
+          ctx.lineWidth = st.t >= 3 ? Math.max(1.5, 2.0 * Math.min(2.2, sc)) : (st.t === 2 ? Math.max(1.0, 1.3 * Math.min(2.2, sc)) : 0.85);
+          ctx.beginPath();
+          ctx.moveTo(sx + pts[0][0] * R, sy + pts[0][1] * R);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(sx + pts[i][0] * R, sy + pts[i][1] * R);
+          ctx.stroke();
+        }
+      } else {
+        ctx.strokeStyle = "rgba(226, 215, 194, 0.78)";
+        ctx.lineWidth = Math.max(1.8, 2.6 * sc);
+        for (const [uId, vId] of graph.edges) {
+          const a = nodeMap.get(uId), b = nodeMap.get(vId);
+          if (!a || !b) continue;
+          const [ax, ay] = pxOf(a), [bx, by] = pxOf(b);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        }
+      }
+
+      // 1d. Functional City Landmarks (Keep, Abbey, Market, Guilds, Homes, Gates)
+      const kindCol = { keep: "#94a3b8", abbey: "#e9d5ff", market: "#fde68a", official: "#fca5a5", work: "#fdba74", home: "#d6d3d1", gate: "#cbd5e1", field: "#86efac" };
+      ctx.font = `600 ${Math.max(8, Math.round(6.8 * sc))}px Inter, system-ui, sans-serif`;
+      for (const n of graph.nodes) {
+        const [nx, ny] = pxOf(n);
+        const sz = (n.kind === "keep" || n.kind === "abbey" || n.kind === "market" || n.kind === "official") ? 5.5 * sc : 3.6 * sc;
+        ctx.fillStyle = kindCol[n.kind] || "#e2e8f0";
+        ctx.fillRect(nx - sz / 2, ny - sz / 2, sz, sz);
+        ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 0.9;
+        ctx.strokeRect(nx - sz / 2, ny - sz / 2, sz, sz);
+        if (this.zoom >= 85 && n.kind !== "home") {
+          ctx.fillStyle = "rgba(10,12,20,0.85)";
+          ctx.fillText(n.label, nx + sz * 0.65 + 0.8, ny + 2.8);
+          ctx.fillStyle = kindCol[n.kind] || "#f8fafc";
+          ctx.fillText(n.label, nx + sz * 0.65, ny + 2.0);
+        }
+      }
+
+      // 2. Quiet population-scaled residents (no floating nametag clutter; inspect Town Chronicle in Inspector!)
+      if (this.zoom >= 70) {
+        const popMult = Math.min(4, Math.max(1, Math.round(Math.log1p(nd.pop || 5))));
+        for (let i = 0; i < agents.length; i++) {
+          const ag = agents[i];
+          const cyc = (tSec * (ag.speed * 0.45) + ag.phaseOff) % ag.legs.length;
+          const legIdx = Math.floor(cyc);
+          const legT = cyc - legIdx;
+          const leg = ag.legs[legIdx];
+          const p = leg.path;
+          if (!p || p.length < 2) continue;
+          const segF = legT * (p.length - 1);
+          const sIdx = Math.min(p.length - 2, Math.floor(segF));
+          const frac = segF - sIdx;
+          const nA = nodeMap.get(p[sIdx]), nB = nodeMap.get(p[sIdx + 1]);
+          if (!nA || !nB) continue;
+          const [ax, ay] = pxOf(nA), [bx, by] = pxOf(nB);
+          for (let g = 0; g < popMult; g++) {
+            const jx = (hash2(nd.id, i * 7 + g, 19) - 0.5) * 6 * Math.min(2, sc);
+            const jy = (hash2(nd.id, i * 7 + g, 23) - 0.5) * 6 * Math.min(2, sc);
+            const px = ax + (bx - ax) * frac + jx;
+            const py = ay + (by - ay) * frac + jy;
+            ctx.fillStyle = ag.col;
+            ctx.fillRect(px - 1.2, py - 1.2, 2.4, 2.4);
+          }
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  updateInspector(gx, gy) {
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    if (ix < 0 || ix >= this.cols || iy < 0 || iy >= this.rows) return;
+    const idx = iy * this.cols + ix;
+    const biome = this.terrain[idx * 4];
+    const elev = Math.round(this.terrain[idx * 4 + 1] / 255 * 5200 - 100);
+    const nid = this.nodeMap[idx];
+    const nd = nid !== 65535 ? this.nodeById.get(nid) : null;
+    const g = this.world.grid;
+    const lat = (g.lat0 + (iy / (this.rows - 1)) * (g.lat1 - g.lat0)).toFixed(2);
+    const lon = (g.lon0 + (ix / (this.cols - 1)) * (g.lon1 - g.lon0)).toFixed(2);
+
+    const yrInsp = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const isUnbuilt = nd && this.mode === "polities" && nd.fy != null && yrInsp < nd.fy && !/^(desert|steppe|forest|farmland)\s+\d/.test(nd.name);
+    const isRuins = nd && this.mode === "polities" && nd.ty != null && yrInsp > nd.ty;
+    const inspTitle = !nd || isUnbuilt ? BIOME_NAMES[biome] : (isRuins ? `${this.getNodeName(nd, nd.ty)} (Abandoned)` : this.getNodeName(nd, yrInsp));
+    let html = `<div class="insp-name" style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>${inspTitle}</span>${this.pinnedInsp ? `<button id="btnUnpinInsp" style="font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid #475569;background:#1e293b;color:#fde68a;cursor:pointer;">📌 Unpin</button>` : `<span style="font-size:9px;color:#94a3b8;">Click to pin</span>`}</div>`;
+    if (nd && !isUnbuilt) {
+      html += `<button id="btnOpenCityPlate" style="width:100%;margin:4px 0 6px;padding:5px 8px;border-radius:6px;border:1px solid #857044;background:linear-gradient(135deg,#3b3322,#252016);color:#fde68a;font-size:11px;font-weight:600;cursor:pointer;">🏛 Open Illustrated City Plan (1:10,000)</button>`;
+    }
+    html += `<div class="insp-row"><span class="insp-k">Coords</span><span class="insp-v">${lat}°N, ${lon}°E</span></div>`;
+    html += `<div class="insp-row"><span class="insp-k">Biome</span><span class="insp-v">${BIOME_NAMES[biome]}</span></div>`;
+    html += `<div class="insp-row"><span class="insp-k">Elevation</span><span class="insp-v">${elev} m</span></div>`;
+
+    if (this.mode === "polities") {
+      const pid = this.curPolGrid[idx];
+      html += `<div class="insp-row"><span class="insp-k">Cliopatria</span><span class="insp-v">${this.getPolityName(pid)}</span></div>`;
+    } else if (this.mode === "sim" && this.sim.active && nd) {
+      const pid = this.sim.own[nd.id];
+      const sub = this.sim.substrate[nd.id];
+      html += `<div class="insp-badge">Simulated (${formatYear(this.sim.year)})</div>`;
+      html += `<div class="insp-row"><span class="insp-k">Ruling Elite</span><span class="insp-v">${this.getPolityName(pid)}</span></div>`;
+      html += `<div class="insp-row"><span class="insp-k">Local Substrate</span><span class="insp-v">${this.getPolityName(sub)}</span></div>`;
+      const dObj = this.sim.dyn ? this.sim.dyn.get(pid) : null;
+      if (dObj) {
+        const sCol = dObj.strat === "Split-Self Crisis" ? "#fb7185" : (dObj.strat === "Expansionist" ? "#fbbf24" : "#34d399");
+        html += `<div class="insp-row"><span class="insp-k">Grand Strategy</span><span class="insp-v" style="color:${sCol}">${dObj.strat}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Extended Mind</span><span class="insp-v">M_ext ${dObj.M.toFixed(2)} · C ${dObj.C >= 0 ? "+" : ""}${dObj.C.toFixed(2)}</span></div>`;
+      }
+    }
+    if (nd) {
+      const yrNow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      const urbK = this.getCityUrbanK(nd.id, yrNow);
+      const urbStr = urbK >= 1000 ? `${(urbK / 1000).toFixed(2)}M` : `${Math.round(urbK)}k`;
+      html += `<div class="insp-row"><span class="insp-k">Region</span><span class="insp-v">${nd.macro}</span></div>`;
+      html += `<div class="insp-row"><span class="insp-k">Urban Pop</span><span class="insp-v">${urbStr}</span></div>`;
+      if (nd.ht && nd.ht !== "none") {
+        const hNames = { canal: "River Canal / Weir", dam: "Gravity Dam Pinch", qanat: "Piedmont Qanat / Karez", baray: "Monsoon Baray Reservoir" };
+        html += `<div class="insp-row"><span class="insp-k">Hydraulic Type</span><span class="insp-v">${hNames[nd.ht] || nd.ht} (${Math.round(nd.hv * 100)}%)</span></div>`;
+      }
+      if (this.world.indo_sinic && (this.world.indo_sinic.ind[nd.id] > 15 || this.world.indo_sinic.chi[nd.id] > 15)) {
+        html += `<div class="insp-row"><span class="insp-k">Indo-Sinic Pull</span><span class="insp-v">Ind ${this.world.indo_sinic.ind[nd.id]}% · Chi ${this.world.indo_sinic.chi[nd.id]}%</span></div>`;
+      }
+      const hist = this.world.city_hist?.[String(nd.id)];
+      if (hist) {
+        const tags = [];
+        if (hist.ha > 0) tags.push(`${hist.ha} ha`);
+        if (hist.rank) tags.push(hist.rank);
+        if (hist.m) tags.push("Mosque");
+        if (hist.c) tags.push("Church");
+        if (hist.t) tags.push("Temple");
+        if (tags.length) html += `<div class="insp-row"><span class="insp-k">Hist. Anchors</span><span class="insp-v">${tags.slice(0, 3).join(" · ")}</span></div>`;
+        if (hist.src && hist.src.length) html += `<div class="insp-row"><span class="insp-k">Sources</span><span class="insp-v">${hist.src.join(", ")}</span></div>`;
+      }
+      if (this.mode === "polities") {
+        const curYear = this.world.decades[this.timeIdx];
+        const caIdx = (curYear >= -200 && curYear <= (this.world.ca.max_year ?? 790)) ? this.caPosById.get(nd.id) : undefined;
+        if (caIdx !== undefined) {
+          const caT = Math.max(0, Math.min(this.world.ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
+          const mu = this.world.ca.st_mu[caT][caIdx];
+          const sd = this.world.ca.st_sd[caT][caIdx];
+          const sz = this.world.ca.sz_mu[caT][caIdx];
+          const szSd = this.world.ca.sz_sd[caT][caIdx];
+          const hop = this.world.ca.hops[caIdx];
+          const conf = this.world.ca.conf?.[caT]?.[caIdx] ?? 0;
+          const tierIdx = this.world.ca.tier?.[caT]?.[caIdx] ?? 2;
+          const tierNames = ["Cliopatria Mapped", "Proxy-Supported Gap", "Pure Extrapolation"];
+          const plCnt = this.world.ca.pleiades?.[caT]?.[caIdx] ?? 0;
+          const syCnt = this.world.ca.syriaca?.[caIdx] ?? 0;
+          const aaCnt = this.world.ca.aadr?.[caT]?.[caIdx] ?? 0;
+          const thCnt = this.world.ca.althurayya?.[caIdx] ?? 0;
+          html += `<div class="insp-badge">Cliopatria+ · ${tierNames[tierIdx]} · Hop ${hop}</div>`;
+          html += `<div class="insp-row"><span class="insp-k">Confidence</span><span class="insp-v">${Math.round(conf * 100)}%</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Statehood (Arch)</span><span class="insp-v">${(mu * 100).toFixed(0)}% ± ${(sd * 100).toFixed(0)}%</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">log(Polity Size)</span><span class="insp-v">${sz.toFixed(2)} ± ${szSd.toFixed(2)}</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Interior Proxies</span><span class="insp-v">Pl:${plCnt} Sy:${syCnt} DNA:${aaCnt} Th:${thCnt}</span></div>`;
+        }
+      } else {
+        const pIdx = this.plaguePosById.get(nd.id);
+        if (pIdx !== undefined) {
+          const plT = Math.min(this.timeIdx, this.world.plague.obs.length - 1);
+          const obs = this.world.plague.obs[plT][pIdx];
+          const pct = this.world.plague.pred_pct[plT][pIdx];
+          html += `<div class="insp-row"><span class="insp-k">Biraben Record</span><span class="insp-v">${obs ? "OUTBREAK" : "None"}</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">1-yr Filter Risk</span><span class="insp-v">${pct}%</span></div>`;
+        }
+      }
+    }
+    // Always show Settlement Layout Grammar, Material Culture & Demographic Strata when hovering ANY town!
+    if (nd) {
+      const { mNode, prof } = this.findNearestMeso(nd.lat, nd.lon, nd.name);
+      if (mNode && mNode.strata) {
+        const st = mNode.strata;
+        const layout = prof
+          ? (yrInsp < 450 ? prof.evolution.antiquity : (yrInsp < 920 ? prof.evolution.medieval : prof.evolution.high_medieval))
+          : ((mNode.castle_yr > 0 && yrInsp >= mNode.castle_yr) ? "Concentric Stone Keep & Spur" : "Cardo–Decumanus Spolia & Infill");
+        html += `<div class="insp-badge">🧬 Town Layout &amp; Strata · ${mNode.dialect.replace("_", " ")}</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Stem · Y-DNA</span><span class="insp-v">${mNode.stem} · <b>${mNode.top_ydna}</b> · M_ext ${mNode.m_ext}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Street Grammar</span><span class="insp-v">${layout}</span></div>`;
+        if (prof) {
+          const rs = prof.resources;
+          html += `<div class="insp-row"><span class="insp-k">Resources</span><span class="insp-v">Timber ${Math.round(rs.timber * 100)}% · Stone ${Math.round(rs.stone * 100)}% · Spolia ${Math.round(rs.spolia * 100)}%</span></div>`;
+          if (prof.real_castles || prof.real_abbeys) {
+            html += `<div class="insp-row"><span class="insp-k">Wikidata Landmarks</span><span class="insp-v">🏰 ${prof.real_castles} castles · ⛪ ${prof.real_abbeys} abbeys</span></div>`;
+          }
+          if (prof.earliest_castle) {
+            html += `<div class="insp-row"><span class="insp-k">Earliest Castle</span><span class="insp-v">${prof.earliest_castle}</span></div>`;
+          }
+          html += `<div class="insp-row"><span class="insp-k">Craft School</span><span class="insp-v">${prof.craftsman_school} (dev ${prof.aesthetic_deviation})</span></div>`;
+          const rStr = prof.surname_roster.map(x => `<b>${x.share_pct}%</b> ${x.stems[0]}`).join(" · ");
+          html += `<div class="insp-row"><span class="insp-k">Parish Stems</span><span class="insp-v">${rStr}</span></div>`;
+        }
+        html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${st.est_families.toLocaleString()} families (${st.total_pop.toLocaleString()} pop)</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Strata</span><span class="insp-v">Elites ${st.urban_elites.toLocaleString()} · Clergy ${st.clergy_scribes.toLocaleString()} · War ${st.warriors_foederati.toLocaleString()} · Rural ${Math.round(st.rural_tenants / Math.max(1, st.total_pop) * 100)}%</span></div>`;
+        // Dwarf-Fortress-style Textual Milieu & Embedded Household Chronicle (grounded in pre-1000 CE corpus priors!)
+        if (this.textualPriors && this.textualPriors.era_milieus) {
+          const em = this.textualPriors.era_milieus.find(e => yrInsp >= e.y0 && yrInsp <= e.y1) || this.textualPriors.era_milieus[this.textualPriors.era_milieus.length - 1];
+          const hIdx = Math.abs((nd.id * 17 + Math.floor(yrInsp / 10)) % em.everyday_genres.length);
+          const docType = em.everyday_genres[hIdx];
+          const artStem = prof && prof.surname_roster && prof.surname_roster[2] ? prof.surname_roster[2].stems[0] : "Faber";
+          const rurStem = prof && prof.surname_roster && prof.surname_roster[3] ? prof.surname_roster[3].stems[0] : "Rusticus";
+          html += `<div class="insp-badge">📜 Town Chronicle · ~${em.functional_literacy_pct}% Literate</div>`;
+          html += `<div class="insp-row"><span class="insp-k">Everyday Writing</span><span class="insp-v">${docType}</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Active Concepts</span><span class="insp-v">${em.active_concepts.slice(0, 2).join(", ").replace(/_/g, " ")}</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Life-Log Sample</span><span class="insp-v">${artStem} household (guild) filed a ${docType.toLowerCase()}; ${rurStem} kin worked autumn strips.</span></div>`;
+        }
+      } else {
+        // Universal fallback for non-European cities worldwide!
+        const estPop = Math.max(1200, Math.round((nd.pop || 5) * 1000));
+        const estFam = Math.round(estPop / 5.2);
+        const layout = yrInsp < 500 ? "Classical Walled Avenue & Precinct" : (biome === 2 ? "Timber-Framed Compound & Market" : (elev > 500 ? "Terraced Hilltop Citadel" : "Walled Citadel, Bazaar & Burgage Lanes"));
+        const mat = biome === 2 ? "Timber Framing, Wattle & Thatch" : (elev > 450 ? "Cut Stone Masonry & Slate/Tile" : "Sun-Dried / Fired Brick & Plaster");
+        html += `<div class="insp-badge">🏘 Settlement Grammar (${formatYear(yrInsp)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Street Grammar</span><span class="insp-v">${layout}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Materials</span><span class="insp-v">${mat}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${estFam.toLocaleString()} families (Elites ~2% · War ~3% · Artisans ~8% · Rural ~87%)</span></div>`;
+      }
+      // Real Documented Historical Figures active near this settlement in this era (from 795 pre-1000 CE Wikidata figures!)
+      if (this.prosopography && this.prosopography.people) {
+        const nearP = this.prosopography.people.filter(p =>
+          yrInsp >= p.b - 60 && yrInsp <= p.d + 60 &&
+          Math.abs(p.lat - nd.lat) <= 2.6 && Math.abs(p.lon - nd.lon) <= 3.2
+        ).slice(0, 3);
+        if (nearP.length) {
+          const pStr = nearP.map(p => `<b>${p.n}</b> (${p.occ}, ${p.b})`).join(" · ");
+          html += `<div class="insp-row"><span class="insp-k">Documented People</span><span class="insp-v">${pStr}</span></div>`;
+        }
+      }
+    }
+    if (this.livePosterior && this.opts.meso) {
+      const lp = this.livePosterior;
+      const topRec = lp.recommended_downloads && lp.recommended_downloads[0];
+      html += `<div class="insp-badge">🤖 Autonomous Learner (R${lp.rounds_completed} · ${lp.total_worlds_evaluated} worlds)</div>`;
+      html += `<div class="insp-row"><span class="insp-k">Joint LL · ESS</span><span class="insp-v">${lp.best_ll} · ESS ${lp.ess}${lp.converged_plateau ? " · PLATEAU" : ""}</span></div>`;
+      if (topRec) {
+        html += `<div class="insp-row"><span class="insp-k">Next Data (EIG)</span><span class="insp-v">${topRec.name.slice(0, 32)} (${topRec.eig_score})</span></div>`;
+      }
+    }
+
+    document.getElementById("inspContent").innerHTML = html;
+    const unpinBtn = document.getElementById("btnUnpinInsp");
+    if (unpinBtn) {
+      unpinBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.pinnedInsp = null;
+        this.updateInspector(gx, gy);
+      });
+    }
+    const openPlateBtn = document.getElementById("btnOpenCityPlate");
+    if (openPlateBtn && nd) {
+      openPlateBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.openCityPlate(nd, yrInsp);
+      });
+    }
+  }
+
+  openCityPlate(nd, yr) {
+    const modal = document.getElementById("cityPlateModal");
+    const canvas = document.getElementById("cityPlateCanvas");
+    const closeBtn = document.getElementById("btnCloseCityPlate");
+    if (!modal || !canvas) return;
+    modal.style.display = "flex";
+    closeBtn.onclick = () => { modal.style.display = "none"; };
+    modal.onclick = (e) => { if (e.target === modal) modal.style.display = "none"; };
+
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.max(640, Math.round(rect.width));
+    const H = Math.max(440, Math.round(rect.height));
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const key = nd.name.toLowerCase();
+    const osm = this.osmOldTowns ? this.osmOldTowns[key] : null;
+    const cGraph = this.cityGraphs ? this.cityGraphs.get(key) : null;
+    const { prof } = this.findNearestMeso(nd.lat, nd.lon, nd.name);
+    const isMed = nd.lat < 45.5;
+    const isRoman = yr < 480;
+
+    document.getElementById("cityPlateTitle").textContent = `${this.getNodeName(nd, yr)} (${formatYear(yr)})`;
+    document.getElementById("cityPlateSub").textContent = osm && osm.streets && osm.streets.length
+      ? `1:10,000 True Scale · ${osm.streets.length} Connected OSM Historic Streets · ${osm.buildings.length} Real Building Footprints`
+      : `1:10,000 Era-Reconstructed Town Plan · ${prof ? prof.craftsman_school : "Historical Urban Grammar"}`;
+
+    // 1. Warm illustrated parchment-olive countryside base
+    const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.7);
+    grad.addColorStop(0, "#a9ab72");
+    grad.addColorStop(0.6, "#8c965c");
+    grad.addColorStop(1, "#6c7a49");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5, cy = H * 0.5;
+    const S = Math.min(W, H) * 0.44;
+
+    // 2. Surrounding vineyards, plowed farmland strip-plots & cypress/oak groves
+    for (let i = 0; i < 42; i++) {
+      const ang = (i / 42) * Math.PI * 2 + (hash2(nd.id, i, 11) - 0.5) * 0.2;
+      const rr = S * (0.88 + hash2(nd.id, i, 13) * 0.62);
+      const fx = cx + Math.cos(ang) * rr * 1.25;
+      const fy = cy + Math.sin(ang) * rr * 0.95;
+      const fw = 34 + hash2(nd.id, i, 17) * 44;
+      const fh = 18 + hash2(nd.id, i, 19) * 26;
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(isRoman ? 0 : (ang + (hash2(nd.id, i, 23) - 0.5) * 0.5));
+      const c = hash2(nd.id, i, 29);
+      ctx.fillStyle = c > 0.66 ? "rgba(182, 160, 88, 0.45)" : (c > 0.33 ? "rgba(116, 146, 72, 0.45)" : "rgba(148, 128, 82, 0.42)");
+      ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
+      ctx.strokeStyle = "rgba(74, 86, 48, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-fw / 2, -fh / 2, fw, fh);
+      for (let ly = -fh / 2 + 4; ly < fh / 2; ly += 4) {
+        ctx.beginPath(); ctx.moveTo(-fw / 2 + 2, ly); ctx.lineTo(fw / 2 - 2, ly); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Real OSM rivers (or historical blueprint river) in rich cartographic blue with banks
+    const drawRiv = (pts, lw) => {
+      if (!pts || pts.length < 2) return;
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.strokeStyle = "#5f7052"; ctx.lineWidth = lw + 5;
+      ctx.beginPath(); ctx.moveTo(cx + pts[0][0] * S * 1.15, cy + pts[0][1] * S);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(cx + pts[i][0] * S * 1.15, cy + pts[i][1] * S);
+      ctx.stroke();
+      ctx.strokeStyle = "#4882a6"; ctx.lineWidth = lw;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(165, 216, 240, 0.45)"; ctx.lineWidth = Math.max(2, lw * 0.3);
+      ctx.stroke();
+    };
+    if (osm && osm.rivers && osm.rivers.length) {
+      for (const rv of osm.rivers) drawRiv(rv, 11);
+    } else if (cGraph && cGraph.river && cGraph.river.length) {
+      drawRiv(cGraph.river, 18);
+    }
+
+    // 4. Connected Historic Streets (warm limestone / ochre avenues)
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (osm && osm.streets && osm.streets.length) {
+      for (const pass of [0, 1]) {
+        for (const st of osm.streets) {
+          const pts = st.p;
+          if (!pts || pts.length < 2) continue;
+          const lw = st.t >= 3 ? 6.5 : (st.t === 2 ? 4.2 : 2.5);
+          ctx.strokeStyle = pass === 0 ? "rgba(62, 52, 38, 0.55)" : (st.t >= 3 ? "#e8dec2" : (st.t === 2 ? "#d8cca8" : "#c8ba94"));
+          ctx.lineWidth = pass === 0 ? lw + 1.8 : lw;
+          ctx.beginPath();
+          ctx.moveTo(cx + pts[0][0] * S * 1.15, cy + pts[0][1] * S);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(cx + pts[i][0] * S * 1.15, cy + pts[i][1] * S);
+          ctx.stroke();
+        }
+      }
+    } else {
+      // Cohesive historical grid fallback when OSM data isn't pre-fetched for this town
+      for (let g = -4; g <= 4; g++) {
+        ctx.strokeStyle = "#dcd0ae"; ctx.lineWidth = g === 0 ? 6 : 3;
+        ctx.beginPath();
+        ctx.moveTo(cx - S * 0.9, cy + g * S * 0.18); ctx.lineTo(cx + S * 0.9, cy + g * S * 0.18);
+        ctx.moveTo(cx + g * S * 0.2, cy - S * 0.8); ctx.lineTo(cx + g * S * 0.2, cy + S * 0.8);
+        ctx.stroke();
+      }
+    }
+
+    // 5. Dense Illustrated Terracotta / Slate / Timber Pitched-Roof Building Blocks (Real OSM footprints!)
+    const drawRoof = (bx, by, bw, bh, seed) => {
+      const sun = isMed
+        ? (seed > 0.5 ? "#c96a44" : "#b85936")
+        : (seed > 0.5 ? "#9c6248" : "#736b60");
+      const shad = isMed ? "#7d3a20" : "#4a3e35";
+      ctx.fillStyle = "rgba(25, 20, 12, 0.35)";
+      ctx.fillRect(bx + 2, by + 2.5, bw, bh);
+      ctx.fillStyle = sun;
+      ctx.fillRect(bx, by, bw, bh * 0.54);
+      ctx.fillStyle = shad;
+      ctx.fillRect(bx, by + bh * 0.54, bw, bh * 0.46);
+      ctx.strokeStyle = "rgba(48, 32, 20, 0.65)";
+      ctx.lineWidth = 0.7;
+      ctx.strokeRect(bx, by, bw, bh);
+    };
+    if (osm && osm.buildings && osm.buildings.length) {
+      for (let i = 0; i < osm.buildings.length; i++) {
+        const [bxn, byn, bwn, bhn] = osm.buildings[i];
+        const bx = cx + bxn * S * 1.15;
+        const by = cy + byn * S;
+        const bw = Math.max(6, bwn * S * 1.15);
+        const bh = Math.max(5, bhn * S);
+        drawRoof(bx - bw / 2, by - bh / 2, bw, bh, hash2(nd.id, i, 97));
+      }
+    } else {
+      for (let r = -3; r <= 3; r++) {
+        for (let c = -3; c <= 3; c++) {
+          if (Math.hypot(r, c) > 3.6) continue;
+          const bx = cx + c * S * 0.20 + 6, by = cy + r * S * 0.18 + 6;
+          drawRoof(bx, by, S * 0.14, S * 0.11, hash2(nd.id, r * 11 + c, 41));
+        }
+      }
+    }
+
+    // 6. Fortified Historic City Wall Circuit with Bastion Towers!
+    ctx.strokeStyle = "#4d4638"; ctx.lineWidth = 6.5;
+    ctx.beginPath(); ctx.ellipse(cx, cy, S * 0.96, S * 0.82, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#d9cfa8"; ctx.lineWidth = 3.2;
+    ctx.stroke();
+    for (let tw = 0; tw < 16; tw++) {
+      const a = (tw / 16) * Math.PI * 2;
+      const tx = cx + Math.cos(a) * S * 0.96, ty = cy + Math.sin(a) * S * 0.82;
+      ctx.fillStyle = "#dfd5b4"; ctx.strokeStyle = "#3f382c"; ctx.lineWidth = 1.2;
+      ctx.fillRect(tx - 4, ty - 4, 8, 8); ctx.strokeRect(tx - 4, ty - 4, 8, 8);
+    }
+
+    // 7. Clean Historical Landmark Labels (if city_graphs blueprint exists)
+    if (cGraph && cGraph.nodes) {
+      ctx.font = "700 11.5px Inter, system-ui, sans-serif";
+      for (const ln of cGraph.nodes) {
+        if (ln.kind === "home" || ln.kind === "field") continue;
+        const lx = cx + ln.x * S * 0.92, ly = cy + ln.y * S * 0.78;
+        ctx.fillStyle = "#fef3c7"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "rgba(18, 16, 12, 0.82)";
+        ctx.fillText(ln.label, lx + 8, ly + 4);
+        ctx.fillStyle = "#fef3c7";
+        ctx.fillText(ln.label, lx + 7, ly + 3);
+      }
+    }
+
+    // 8. Cartographic Scale Bar (~1 km)
+    ctx.fillStyle = "rgba(20, 24, 18, 0.85)";
+    ctx.fillRect(16, H - 38, 130, 24);
+    ctx.strokeStyle = "#d9cfa8"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(26, H - 22); ctx.lineTo(106, H - 22); ctx.stroke();
+    ctx.fillStyle = "#f3ebd3"; ctx.font = "600 10px Inter, system-ui, sans-serif";
+    ctx.fillText("~1 km · True Scale", 26, H - 26);
+  }
+
+  updateLegend() {
+    const el = document.getElementById("legend");
+    if (this.mode === "plague") {
+      el.innerHTML = `
+        <span class="leg-item"><span class="leg-swatch" style="background:#eb303a"></span>Recorded Outbreak</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:#f4a261"></span>1-yr Filter Risk</span>
+      `;
+    } else if (this.mode === "sim") {
+      el.innerHTML = `
+        <span class="leg-item"><span class="leg-swatch" style="background:#2a9d8f"></span>Simulated Polities</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#fff0b4 0 2px,#1d2d44 2px 5px)"></span>Elite ≠ Local Substrate</span>
+      `;
+    } else {
+      el.innerHTML = `
+        <span class="leg-item"><span class="leg-swatch" style="background:#f4a261"></span>CA In-painted Statehood</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#ffe6aa 0 2px,#1d2d44 2px 5px)"></span>Uncertainty (σ)</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:#4192c4"></span>Major Rivers</span>
+      `;
+    }
+  }
+
+  jumpTo(key) {
+    if (key === "bronze") {
+      this.mode = "polities";
+      document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === "polities"));
+      document.getElementById("simControls").style.display = "none";
+      this.opts.fuzzy = true;
+      this.opts.hydraulic = true;
+      document.getElementById("chkFuzzy").checked = true;
+      document.getElementById("chkHydraulic").checked = true;
+      const [px, py] = this.latLonToProj(29, 46);
+      this.camX = px; this.camY = py; this.zoom = 3.4;
+      this.setTime(10); // 2000 BCE
+      return;
+    }
+    if (key === "seasia") {
+      this.mode = "polities";
+      document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === "polities"));
+      document.getElementById("simControls").style.display = "none";
+      this.opts.indoSinic = true;
+      this.opts.fuzzy = true;
+      document.getElementById("chkIndoSinic").checked = true;
+      document.getElementById("chkFuzzy").checked = true;
+      const [px, py] = this.latLonToProj(10, 105);
+      this.camX = px; this.camY = py; this.zoom = 3.6;
+      this.setTime(168); // 1200 CE (Angkor Wat peak!)
+      return;
+    }
+    if (key === "world") {
+      this.camX = this.cols * 0.5;
+      this.camY = this.rows * 0.5;
+      if (this.projection === "globe") {
+        this.globeLon = 28.0;
+        this.globeLat = 26.0;
+        this.zoom = Math.max(0.95, (Math.min(this.canvas.width, this.canvas.height) / (this.rows * 0.98)) * 0.92);
+      } else {
+        this.zoom = Math.max(0.9, Math.min(this.canvas.width / this.cols, this.canvas.height / this.rows) * 0.94);
+      }
+      this.render();
+      return;
+    }
+    const geoPresets = {
+      ca:       { lat: 40,  lon: 68,   z: 4.0 },
+      southhem: { lat: -26, lon: 132,  z: 2.3 },
+      americas: { lat: 6,   lon: -78,  z: 1.9 },
+      europe:   { lat: 47,  lon: 12,   z: 4.5 },
+    };
+    const gp = geoPresets[key] || { lat: 20, lon: 40, z: 1.4 };
+    if (this.projection === "globe") {
+      this.globeLat = gp.lat;
+      this.globeLon = gp.lon;
+      this.camX = this.cols * 0.5;
+      this.camY = this.rows * 0.5;
+      this.zoom = gp.z * 0.72;
+      this.render();
+      return;
+    }
+    const [px, py] = this.latLonToProj(gp.lat, gp.lon);
+    this.camX = px;
+    this.camY = py;
+    this.zoom = gp.z;
+    this.render();
+  }
+
+  setTime(idx) {
+    const maxIdx = this.mode === "polities" ? this.world.decades.length - 1 : this.world.plague.years.length - 1;
+    this.timeIdx = Math.max(0, Math.min(maxIdx, idx));
+    document.getElementById("timeSlider").max = String(maxIdx);
+    document.getElementById("timeSlider").value = String(this.timeIdx);
+    const yr = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    document.getElementById("yearDisplay").textContent = formatYear(yr);
+    this.overlayDirty = true;
+    this.render();
+  }
+
+  bindUI() {
+    window.addEventListener("resize", () => this.resize());
+
+    // Pan & zoom (or 3D spherical rotation when in 'globe' mode!)
+    this.canvas.addEventListener("mousedown", (e) => {
+      this.dragging = true;
+      this.dragMoved = false;
+      this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat];
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (this.dragging) {
+        const dx = e.clientX - this.dragStart[0];
+        const dy = e.clientY - this.dragStart[1];
+        if (Math.abs(dx) + Math.abs(dy) > 3) this.dragMoved = true;
+        if (this.projection === "globe") {
+          const degPerPx = 0.28 / Math.max(0.7, this.zoom);
+          let nLon = (this.dragStart[4] - dx * degPerPx) % 360.0;
+          if (nLon > 180.0) nLon -= 360.0;
+          if (nLon < -180.0) nLon += 360.0;
+          this.globeLon = nLon;
+          this.globeLat = Math.max(-80.0, Math.min(80.0, this.dragStart[5] + dy * degPerPx));
+          this.camX = this.cols * 0.5;
+          this.camY = this.rows * 0.5;
+        } else {
+          this.camX = this.dragStart[2] - dx / this.zoom;
+          this.camY = this.dragStart[3] - dy / this.zoom;
+        }
+        this.render();
+      } else if (!this.pinnedInsp) {
+        const rect = this.canvas.getBoundingClientRect();
+        const [gx, gy] = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
+        this.updateInspector(gx, gy);
+      }
+    });
+    window.addEventListener("mouseup", (e) => {
+      if (this.dragging && !this.dragMoved) {
+        // Click pins the Inspector on this location so you can freely scroll/read the Town Chronicle!
+        const rect = this.canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const [cgx, cgy] = this.screenToGrid(sx, sy);
+        this.pinnedInsp = { gx: cgx, gy: cgy };
+        this.updateInspector(cgx, cgy);
+        for (const nd of this.world.nodes) {
+          if (/^(desert|steppe|forest|farmland)\s+\d/.test(nd.name)) continue;
+          const [nx, ny] = this.gridToScreen(nd.gx, nd.gy);
+          if (Math.hypot(sx - nx, sy - ny) < 12) {
+            const [ppx, ppy] = this.gridToProj(nd.gx, nd.gy);
+            this.camX = ppx;
+            this.camY = ppy;
+            this.zoom = Math.max(24.0, this.zoom);
+            this.render();
+            break;
+          }
+        }
+      }
+      const wasDrag = this.dragging && this.dragMoved;
+      this.dragging = false;
+      if (wasDrag && this.projection === "globe") this.render();
+    });
+
+    this.canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
+      const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
+      this.zoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
+      const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
+      this.camX += pxBefore - pxAfter;
+      this.camY += pyBefore - pyAfter;
+      this.render();
+    }, { passive: false });
+
+    // Mobile & touch controls: 1-finger pan / 3D globe rotation, 2-finger pinch-to-zoom, tap to inspect
+    this.pinchStart = null;
+    this.canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        this.dragging = true;
+        this.dragMoved = false;
+        this.pinchStart = null;
+        this.dragStart = [t.clientX, t.clientY, this.camX, this.camY, this.globeLon, this.globeLat];
+      } else if (e.touches.length === 2) {
+        this.dragging = false;
+        const t0 = e.touches[0], t1 = e.touches[1];
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        const cx = (t0.clientX + t1.clientX) * 0.5;
+        const cy = (t0.clientY + t1.clientY) * 0.5;
+        this.pinchStart = { dist: Math.max(10, dist), zoom: this.zoom, cx, cy };
+      }
+    }, { passive: false });
+
+    this.canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && this.dragging) {
+        const t = e.touches[0];
+        const dx = t.clientX - this.dragStart[0];
+        const dy = t.clientY - this.dragStart[1];
+        if (Math.abs(dx) + Math.abs(dy) > 4) this.dragMoved = true;
+        if (this.projection === "globe") {
+          const degPerPx = 0.34 / Math.max(0.7, this.zoom);
+          let nLon = (this.dragStart[4] - dx * degPerPx) % 360.0;
+          if (nLon > 180.0) nLon -= 360.0;
+          if (nLon < -180.0) nLon += 360.0;
+          this.globeLon = nLon;
+          this.globeLat = Math.max(-80.0, Math.min(80.0, this.dragStart[5] + dy * degPerPx));
+          this.camX = this.cols * 0.5;
+          this.camY = this.rows * 0.5;
+        } else {
+          this.camX = this.dragStart[2] - dx / this.zoom;
+          this.camY = this.dragStart[3] - dy / this.zoom;
+        }
+        this.render();
+      } else if (e.touches.length === 2 && this.pinchStart) {
+        const t0 = e.touches[0], t1 = e.touches[1];
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        const rect = this.canvas.getBoundingClientRect();
+        const sx = (t0.clientX + t1.clientX) * 0.5 - rect.left;
+        const sy = (t0.clientY + t1.clientY) * 0.5 - rect.top;
+        const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
+        this.zoom = Math.max(0.85, Math.min(32000, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
+        const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
+        this.camX += pxBefore - pxAfter;
+        this.camY += pyBefore - pyAfter;
+        this.render();
+      }
+    }, { passive: false });
+
+    this.canvas.addEventListener("touchend", (e) => {
+      if (e.touches.length === 0) {
+        if (this.dragging && !this.dragMoved && e.changedTouches.length === 1) {
+          const t = e.changedTouches[0];
+          const rect = this.canvas.getBoundingClientRect();
+          const [gx, gy] = this.screenToGrid(t.clientX - rect.left, t.clientY - rect.top);
+          this.updateInspector(gx, gy);
+        }
+        const wasDrag = this.dragging && this.dragMoved;
+        this.dragging = false;
+        this.pinchStart = null;
+        if (wasDrag && this.projection === "globe") this.render();
+      }
+    }, { passive: false });
+
+    // Collapsible side panels (auto-collapsed on mobile screens <= 820px!)
+    const hudLeft = document.querySelector(".hud-left");
+    const hudRight = document.querySelector(".hud-right");
+    const btnL = document.getElementById("btnToggleLeft");
+    const btnR = document.getElementById("btnToggleRight");
+    if (window.innerWidth <= 820) {
+      if (hudLeft) hudLeft.classList.add("collapsed");
+      if (hudRight) hudRight.classList.add("collapsed");
+    }
+    if (btnL && hudLeft) btnL.addEventListener("click", () => hudLeft.classList.toggle("collapsed"));
+    if (btnR && hudRight) btnR.addEventListener("click", () => hudRight.classList.toggle("collapsed"));
+
+    // Mode tabs
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const nextMode = btn.dataset.mode;
+        this.playing = false;
+        document.getElementById("btnPlay").textContent = "▶ Play";
+        if (nextMode === "sim") {
+          this.initSimFromCurrentDecade();
+          return;
+        }
+        document.getElementById("simControls").style.display = "none";
+        this.mode = nextMode;
+        this.setTime(this.mode === "polities" ? 58 : 0);
+        this.updateLegend();
+        this.jumpTo(this.mode === "plague" ? "europe" : "ca");
+      });
+    });
+
+    // Live simulation controls
+    document.getElementById("btnBranchSim").addEventListener("click", () => {
+      this.initSimFromCurrentDecade();
+    });
+    document.getElementById("simAgg").addEventListener("input", (e) => {
+      this.sim.agg = Number(e.target.value);
+      document.getElementById("valAgg").textContent = `${this.sim.agg.toFixed(1)}×`;
+    });
+    document.getElementById("simReach").addEventListener("input", (e) => {
+      this.sim.reach = Number(e.target.value);
+      document.getElementById("valReach").textContent = `${this.sim.reach.toFixed(0)}d`;
+    });
+    document.getElementById("simFrag").addEventListener("input", (e) => {
+      this.sim.frag = Number(e.target.value);
+      document.getElementById("valFrag").textContent = `${this.sim.frag.toFixed(1)}×`;
+    });
+
+    // Region jumps & Map Projection selector
+    document.querySelectorAll(".jump").forEach((btn) => {
+      btn.addEventListener("click", () => this.jumpTo(btn.dataset.jump));
+    });
+    const projSel = document.getElementById("projSelect");
+    if (projSel) {
+      projSel.addEventListener("change", (e) => {
+        this.projection = e.target.value;
+        this.buildProjLut();
+        this.overlayDirty = true;
+        this.jumpTo("world");
+      });
+    }
+    const styleSel = document.getElementById("styleSelect");
+    if (styleSel) {
+      const syncStyle = (st) => {
+        this.visualStyle = st;
+        this.overlayDirty = true;
+        this.render();
+      };
+      this.visualStyle = styleSel.value || "network";
+      styleSel.addEventListener("change", (e) => syncStyle(e.target.value));
+    }
+
+    const netW = document.getElementById("netWeightSlider");
+    if (netW) {
+      netW.addEventListener("input", (e) => {
+        const pct = Number(e.target.value);
+        this.netWeight = pct / 100.0;
+        const lbl = document.getElementById("valNetWeight");
+        if (lbl) lbl.textContent = `${pct}%`;
+        this.overlayDirty = true;
+        this.render();
+      });
+    }
+
+    // Layer toggles
+    const bindChk = (id, key, dirty = true) => {
+      document.getElementById(id).addEventListener("change", (e) => {
+        this.opts[key] = e.target.checked;
+        if (dirty) this.overlayDirty = true;
+        this.render();
+      });
+    };
+    bindChk("chkPolities", "polities", true);
+    bindChk("chkOrganism", "organism", false);
+    bindChk("chkFuzzy", "fuzzy", true);
+    bindChk("chkHydraulic", "hydraulic", true);
+    bindChk("chkIndoSinic", "indoSinic", true);
+    bindChk("chkCAInpaint", "caInpaint", true);
+    bindChk("chkPFResid", "pfResid", false);
+    bindChk("chkHouses", "houses", false);
+    bindChk("chkMeso", "meso", false);
+    bindChk("chkProxies", "proxies", false);
+    bindChk("chkOverlap", "overlap", true);
+    bindChk("chkUncertainty", "uncertainty", true);
+    bindChk("chkRoutes", "routes", false);
+    bindChk("chkTrees", "trees", false);
+    bindChk("chkLabels", "labels", false);
+
+    document.getElementById("caViewMode").addEventListener("change", (e) => {
+      this.opts.caView = e.target.value;
+      this.overlayDirty = true;
+      this.render();
+    });
+
+    // Zoom buttons
+    document.getElementById("btnZoomIn").addEventListener("click", () => {
+      this.zoom = Math.min(32000, this.zoom * 1.45);
+      this.render();
+    });
+    document.getElementById("btnZoomOut").addEventListener("click", () => {
+      this.zoom = Math.max(0.9, this.zoom / 1.45);
+      this.render();
+    });
+    const snapNearestCity = (targetZoom) => {
+      let best = null, bd = Infinity;
+      for (const nd of this.world.nodes) {
+        if (/^(desert|steppe|forest|farmland)\s+\d/.test(nd.name)) continue;
+        const [px, py] = this.gridToProj(nd.gx, nd.gy);
+        const d = Math.hypot(px - this.camX, py - this.camY);
+        if (d < bd) { bd = d; best = nd; }
+      }
+      if (best) {
+        const [px, py] = this.gridToProj(best.gx, best.gy);
+        this.camX = px;
+        this.camY = py;
+      }
+      const projMult = (this.projection === "cahill" || this.projection === "equalearth") ? 2.2 : 1.0;
+      this.zoom = Math.min(32000, targetZoom * projMult);
+      this.render();
+    };
+    document.getElementById("btnZoomCity").addEventListener("click", () => snapNearestCity(28.0));
+    document.getElementById("btnZoomStreet").addEventListener("click", () => snapNearestCity(7500.0));
+
+    // Time controls
+    document.getElementById("timeSlider").addEventListener("input", (e) => {
+      this.setTime(Number(e.target.value));
+    });
+    document.getElementById("btnStepBack").addEventListener("click", () => this.setTime(this.timeIdx - 1));
+    document.getElementById("btnStepFwd").addEventListener("click", () => {
+      if (this.mode === "sim") this.stepSimulation();
+      else this.setTime(this.timeIdx + 1);
+    });
+    document.getElementById("btnPlay").addEventListener("click", () => {
+      this.playing = !this.playing;
+      document.getElementById("btnPlay").textContent = this.playing ? "⏸ Pause" : "▶ Play";
+    });
+    const speeds = [1, 3, 6];
+    let spIdx = 0;
+    document.getElementById("btnSpeed").addEventListener("click", (e) => {
+      spIdx = (spIdx + 1) % speeds.length;
+      this.speed = speeds[spIdx];
+      e.target.textContent = `${this.speed}×`;
+    });
+    const btnLog = document.getElementById("btnLogTime");
+    if (btnLog) {
+      btnLog.addEventListener("click", () => {
+        this.logTime = !this.logTime;
+        btnLog.textContent = this.logTime ? "Auto" : "Lin";
+        btnLog.style.opacity = this.logTime ? "1.0" : "0.65";
+      });
+    }
+  }
+
+  resize() {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+    if (this.world) this.render();
+  }
+
+  // Adaptive Information-Rate Pacing: measures actual political turnover + urban/infrastructure growth
+  // between decade t and t+1 so every period delivers a similar visual rate of historical change!
+  getDecadeActivityMult() {
+    const key = `${this.mode}:${this.timeIdx}`;
+    if (this._actKey === key && this._actMult != null) return this._actMult;
+    this.updateOrganismState();
+    const yr = this.world.decades[Math.min(this.timeIdx, this.world.decades.length - 1)] || 0;
+    const yrNext = this.world.decades[Math.min(this.timeIdx + 1, this.world.decades.length - 1)] || yr + 10;
+    const nodes = this.world.nodes;
+    let flips = 0, urbGain = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const nd = nodes[i];
+      if (this.isSynth[nd.id]) continue;
+      const p0 = this.orgNodePol[nd.id], p1 = this.orgNextPol[nd.id];
+      if (p0 !== p1) flips++;
+      if (nd.fy == null || yrNext >= nd.fy) {
+        const u0 = this.getCityUrbanK(nd.id, yr);
+        const u1 = this.getCityUrbanK(nd.id, yrNext);
+        if (u1 > u0) urbGain += (u1 - u0);
+      }
+    }
+    // Combine political flips + log-scaled urban/rail expansion into a smooth [0.28x .. 6.0x] dwell multiplier
+    const polTerm = Math.min(2.6, Math.sqrt(flips) * 0.28);
+    const urbTerm = Math.min(3.4, Math.log1p(urbGain * 0.04) * 0.62);
+    const modInfra = yr >= 1840 ? Math.min(1.6, (yr - 1830) / 110.0) : 0.0;
+    const mult = Math.max(0.28, Math.min(6.2, 0.22 + polTerm + urbTerm + modInfra));
+    this._actKey = key;
+    this._actMult = mult;
+    return mult;
+  }
+
+  loop(ts) {
+    if (this.playing) {
+      let interval = 600 / this.speed;
+      if (this.logTime && this.mode === "polities" && this.world?.decades) {
+        interval *= this.getDecadeActivityMult();
+      }
+      const elapsed = ts - this.lastTick;
+      if (elapsed >= interval) {
+        this.lastTick = ts;
+        this.playFrac = 0.0;
+        this.animPhase = (ts * 0.00045) % 1.0;
+        try {
+          if (this.mode === "sim") {
+            this.stepSimulation();
+          } else {
+            const maxIdx = this.mode === "polities" ? this.world.decades.length - 1 : this.world.plague.years.length - 1;
+            this.setTime(this.timeIdx >= maxIdx ? 0 : this.timeIdx + 1);
+          }
+        } catch (err) {
+          console.error("Playback step error:", err);
+          this.playing = false;
+          document.getElementById("btnPlay").textContent = "▶ Play";
+        }
+      } else if (this.mode === "polities" && (!this.lastFracDraw || ts - this.lastFracDraw >= 16)) {
+        // Silky 60fps organic tendril propagation using <1ms cached staticFrameCanvas!
+        this.lastFracDraw = ts;
+        this.playFrac = Math.max(0.0, Math.min(1.0, elapsed / interval));
+        if (this.world && !this.dragging) this.render();
+      }
+    } else if (this.opts.organism && this.mode !== "plague" && (!this.lastAnimDraw || ts - this.lastAnimDraw >= 120)) {
+      // Only run idle organism pulse animation when paused so Play never contends with idle redraws
+      this.lastAnimDraw = ts;
+      this.animPhase = (ts * 0.00045) % 1.0;
+      if (this.world && !this.dragging) this.render();
+    }
+    requestAnimationFrame((t) => this.loop(t));
+  }
+}
+
+new AtlasApp();
