@@ -267,7 +267,7 @@ class AtlasApp {
       if (pr) this.prosopography = pr;
       if (hfi) this.cityHfIndex = hfi;
       if (mhi) this.metroHfIndex = mhi;
-      if (cmhi) this.cityMiniHfIndex = cmhi;
+      if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
       this.staticFrameKey = null;
       this.render();
     };
@@ -1548,9 +1548,10 @@ class AtlasApp {
     const maxJump = 125 * this.zoom;
     // Arbitrary-precision pixel-art road renderer at regional/city zoom (z >= 14x):
     // Recursively subdivides graph edges with natural terrain jitter and snaps to the exact terrain pixel grid!
+    const isMovingNet = this.dragging || this.playing || ((performance.now() - (this._lastSatMoveTs || 0)) < 135);
     const usePixNet = this.zoom >= 14;
     const pixStep = this.zoom >= 120 ? 3 : 2;
-    const pixSubDepth = usePixNet ? Math.min(5, Math.max(1, Math.floor(Math.log2(this.zoom / 8)))) : 0;
+    const pixSubDepth = (usePixNet && !isMovingNet && this.zoom >= 28) ? Math.min(4, Math.max(1, Math.floor(Math.log2(this.zoom / 14)))) : 0;
     const snapP = (v) => Math.round(v / pixStep) * pixStep;
     const tracePixSeg = (x0, y0, x1, y1, seed, depth, jitter) => {
       const dx = x1 - x0, dy = y1 - y0;
@@ -3825,13 +3826,16 @@ class AtlasApp {
       // Prepare 840 Low-Res Real-OSM World City Heightfields — pre-fetched & visible at true geographic scale (zNow >= 5.0x)!
       const activeMiniHfs = [];
       const miniVis = zNow <= 5.0 ? 0.0 : Math.min(1.0, (zNow - 5.0) / 8.0);
-      if (zNow >= 5.0 && this.cityMiniHfIndex && this.cityMiniHfIndex.cities) {
+      if (zNow >= 5.0 && this._miniHfList && this._miniHfList.length) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.6, maxGx = Math.max(vgx0, vgx1) + 0.6;
         const minGy = Math.min(vgy0, vgy1) - 0.6, maxGy = Math.max(vgy0, vgy1) + 0.6;
-        for (const [cid, meta] of Object.entries(this.cityMiniHfIndex.cities)) {
+        const mList = this._miniHfList;
+        for (let mi = 0; mi < mList.length; mi++) {
+          const meta = mList[mi];
           if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+          const cid = String(meta.id);
           const buf = this.cityMiniHfData.get(cid);
           if (buf) {
             const popK = this.getCityUrbanK(meta.id, curYear);
@@ -3890,29 +3894,37 @@ class AtlasApp {
         }
       }
 
-      // Fast 16x16 Bilinear Grid-Mesh Projection Cache at zNow >= 12x (289 inverse projections instead of 200,000+ -> 700x faster!)
-      const useMeshProj = zNow >= 12 && !isGlobe;
+      // Fast 16x16 Bilinear Grid-Mesh Projection Cache for ALL zoom >= 4.0 (including regional 4x-12x!)
+      // Per-quad seam guard ensures Cahill Butterfly octant seams fall back ONLY on the 1-2 seam quads, NOT the whole screen!
+      const useMeshProj = zNow >= 4.0 && !isGlobe;
       const MESH_N = 16;
-      let meshGx = null, meshGy = null;
+      let meshGx = null, meshGy = null, quadBad = null;
       if (useMeshProj) {
         meshGx = new Float32Array((MESH_N + 1) * (MESH_N + 1));
         meshGy = new Float32Array((MESH_N + 1) * (MESH_N + 1));
-        let validMesh = true;
-        for (let my = 0; my <= MESH_N && validMesh; my++) {
+        quadBad = new Uint8Array(MESH_N * MESH_N);
+        for (let my = 0; my <= MESH_N; my++) {
           const syM = (my / MESH_N) * H;
           for (let mx = 0; mx <= MESH_N; mx++) {
             const sxM = (mx / MESH_N) * W;
             const [gxm, gym] = this.screenToGrid(sxM, syM);
-            if (!Number.isFinite(gxm) || !Number.isFinite(gym)) { validMesh = false; break; }
             const idxM = my * (MESH_N + 1) + mx;
-            meshGx[idxM] = gxm;
-            meshGy[idxM] = gym;
-            // Guard against Cahill Butterfly octant seam jump across viewport
-            if (mx > 0 && Math.abs(gxm - meshGx[idxM - 1]) > 80) { validMesh = false; break; }
-            if (my > 0 && Math.abs(gym - meshGy[idxM - (MESH_N + 1)]) > 80) { validMesh = false; break; }
+            meshGx[idxM] = Number.isFinite(gxm) ? gxm : -9999;
+            meshGy[idxM] = Number.isFinite(gym) ? gym : -9999;
           }
         }
-        if (!validMesh) { meshGx = null; meshGy = null; }
+        for (let qy = 0; qy < MESH_N; qy++) {
+          for (let qx = 0; qx < MESH_N; qx++) {
+            const m00 = qy * (MESH_N + 1) + qx, m10 = m00 + 1, m01 = m00 + (MESH_N + 1), m11 = m01 + 1;
+            const x00 = meshGx[m00], x10 = meshGx[m10], x01 = meshGx[m01], x11 = meshGx[m11];
+            const y00 = meshGy[m00], y10 = meshGy[m10], y01 = meshGy[m01], y11 = meshGy[m11];
+            if (x00 < -100 || x10 < -100 || x01 < -100 || x11 < -100
+              || Math.abs(x10 - x00) > 65 || Math.abs(x01 - x00) > 65 || Math.abs(x11 - x10) > 65 || Math.abs(x11 - x01) > 65
+              || Math.abs(y10 - y00) > 65 || Math.abs(y01 - y00) > 65 || Math.abs(y11 - y10) > 65 || Math.abs(y11 - y01) > 65) {
+              quadBad[qy * MESH_N + qx] = 1;
+            }
+          }
+        }
       }
 
       for (let py = 0; py < sh; py++) {
@@ -3929,13 +3941,17 @@ class AtlasApp {
           if (meshGx) {
             const mxF = Math.max(0, Math.min(MESH_N - 0.0001, (sx / W) * MESH_N));
             const mx0 = mxF | 0;
-            const mxf = mxF - mx0;
-            const m00 = my0 * (MESH_N + 1) + mx0;
-            const m10 = m00 + 1;
-            const m01 = m00 + (MESH_N + 1);
-            const m11 = m01 + 1;
-            gx = (meshGx[m00] * (1 - mxf) + meshGx[m10] * mxf) * (1 - myf) + (meshGx[m01] * (1 - mxf) + meshGx[m11] * mxf) * myf;
-            gy = (meshGy[m00] * (1 - mxf) + meshGy[m10] * mxf) * (1 - myf) + (meshGy[m01] * (1 - mxf) + meshGy[m11] * mxf) * myf;
+            if (quadBad[my0 * MESH_N + mx0]) {
+              [gx, gy] = this.screenToGrid(sx, sy);
+            } else {
+              const mxf = mxF - mx0;
+              const m00 = my0 * (MESH_N + 1) + mx0;
+              const m10 = m00 + 1;
+              const m01 = m00 + (MESH_N + 1);
+              const m11 = m01 + 1;
+              gx = (meshGx[m00] * (1 - mxf) + meshGx[m10] * mxf) * (1 - myf) + (meshGx[m01] * (1 - mxf) + meshGx[m11] * mxf) * myf;
+              gy = (meshGy[m00] * (1 - mxf) + meshGy[m10] * mxf) * (1 - myf) + (meshGy[m01] * (1 - mxf) + meshGy[m11] * mxf) * myf;
+            }
           } else {
             [gx, gy] = this.screenToGrid(sx, sy);
           }
