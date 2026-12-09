@@ -4144,8 +4144,14 @@ class AtlasApp {
 
       // Fast WebGL2 GPU Fractal + 10m Coast + Contiguous 2-Tier OSM Heightfield Path (< 2ms/frame = locked 60-120fps!)
       if (this.glTerrain && this.glTerrain.ready) {
+        // When panning/zooming stops at z >= 160x, trigger one post-move pass so Web Worker streams in live z=12 OSM tiles!
+        if (isMoving && zNow >= 160 && !isGlobe && this.liveOsm) {
+          clearTimeout(this._liveTileIdleTmr);
+          this._liveTileIdleTmr = setTimeout(() => { this._satTerrainKey = null; this.staticFrameKey = null; this.render(); }, 165);
+        }
+        const metroForGl = activeMetros.length ? activeMetros[0] : null;
         const coreForGl = activeHfs.length ? activeHfs[0] : null;
-        if (this.glTerrain.render(this, ctx, W, H, curYear, activeRegions, activeLiveTiles, coreForGl, urbBoost)) {
+        if (this.glTerrain.render(this, ctx, W, H, curYear, activeRegions, activeLiveTiles, metroForGl, coreForGl, urbBoost)) {
           return;
         }
       }

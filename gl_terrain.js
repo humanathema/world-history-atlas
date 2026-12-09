@@ -56,6 +56,13 @@
   uniform vec4 uLiveBounds[8];      // (gx0, gy0, invGx, invGy)
   uniform vec2 uLiveLonLat[8];      // (lonMid, latMid)
 
+  // Flagship z=11 45km Metro Conurbation Heightfield (Rome+Tiber, London+Thames, Paris+Seine, etc.)
+  uniform sampler2D uMetroHfTex;    // 400x260 RGBA8
+  uniform int uHasMetroHf;
+  uniform vec4 uMetroBounds;        // (gx0, gy0, invGx, invGy)
+  uniform vec2 uMetroDims;          // (w, h)
+  uniform vec4 uMetroParams;        // (eraCut/255, styleId, cxU, cyV)
+
   // Flagship z=14 Historic Core Heightfield (1 active core on top)
   uniform sampler2D uCoreHfTex;     // 320x220 RGBA8
   uniform int uHasCoreHf;
@@ -451,6 +458,82 @@
       }
     }
 
+    // Flagship z=11 45km Metro Conurbation Heightfield (Rome+Tiber, London+Thames, Paris+Seine, Constantinople+Bosphorus!)
+    if (uHasMetroHf == 1 && uZoom >= 4.0) {
+      float uf = (gx - uMetroBounds.x) * uMetroBounds.z;
+      float vf = (gy - uMetroBounds.y) * uMetroBounds.w;
+      if (uf >= 0.0 && uf <= 1.0 && vf >= 0.0 && vf <= 1.0) {
+        ivec2 md = ivec2(uMetroDims);
+        int hx = clamp(int(floor(uf * uMetroDims.x)), 0, md.x - 1);
+        int hy = clamp(int(floor(vf * uMetroDims.y)), 0, md.y - 1);
+        vec4 px = texelFetch(uMetroHfTex, ivec2(hx, hy), 0) * 255.0;
+        int mat = int(px.r + 0.5);
+        float hVal = px.g / 25.0;
+        float ep = px.b;
+        float rdEra = px.a;
+        float eraCut = uMetroParams.x * 255.0;
+        bool ok = (mat > 0);
+        if (mat == 5 && uCurYear < 1950.0) ok = false;
+        if (mat == 4 && (ep < eraCut - 8.0 || uCurYear < 1650.0)) ok = false;
+        if (mat == 3) {
+          if (rdEra > 0.5 && rdEra < 1.5 && (ep < eraCut - 16.0 || uCurYear < 1200.0)) ok = false;
+          if (rdEra < 0.5 && (ep < eraCut - 42.0 || uCurYear < -300.0)) ok = false;
+        }
+        if ((mat == 7 || mat == 8 || mat == 2) && ep < eraCut) ok = false;
+        if (mat == 6 && ep < eraCut - 22.0) ok = false;
+
+        if (ok) {
+          float edgeD = min(min(uf, 1.0 - uf), min(vf, 1.0 - vf)) + (fbm2 - 0.5) * 0.08;
+          float boxFade = edgeD >= 0.14 ? 1.0 : max(0.0, edgeD / 0.14);
+          float edgeFade = boxFade;
+          if (mat != 1 && !(mat == 3 && rdEra < 0.5)) {
+            float rNorm = length(vec2((uf - uMetroParams.z) / 0.50, (vf - uMetroParams.w) / 0.46)) + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.09;
+            float radFade = rNorm <= 0.56 ? 1.0 : max(0.0, 1.0 - (rNorm - 0.56) / 0.44);
+            edgeFade = min(radFade, boxFade);
+          }
+          float metroVis = clamp((uZoom - 3.5) / 6.5, 0.0, 1.0);
+          if (edgeFade > 0.01) {
+            int st = int(uMetroParams.y + 0.5);
+            vec3 mCol;
+            if (mat == 1) {
+              bool hiW = (((hx + hy) % 5) == 0 && hash2(hx, hy, 41) > 0.58);
+              mCol = hiW ? vec3(56.0, 114.0, 152.0) : vec3(34.0, 84.0, 124.0);
+            } else if (mat == 2) mCol = vec3(198.0, 186.0, 152.0);
+            else if (mat == 5) mCol = vec3(210.0, 216.0, 224.0);
+            else if (mat == 3) mCol = uCurYear >= 1900.0 ? vec3(210.0, 204.0, 188.0) : vec3(220.0, 208.0, 174.0);
+            else if (mat == 4) mCol = uCurYear >= 1900.0 ? vec3(190.0, 186.0, 176.0) : vec3(204.0, 192.0, 164.0);
+            else if (mat == 6) {
+              float tF = uZoom >= 600.0 ? 480.0 : 180.0;
+              bool isTr = hash2(int(floor(gx * tF)), int(floor(gy * tF)), 719) > 0.62;
+              mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
+            } else {
+              float microF = uZoom >= 350.0 ? 280.0 : 120.0;
+              int mx = int(floor(gx * microF)), my = int(floor(gy * microF));
+              float mH = hash2(mx, my, 577);
+              float mNW = hash2(mx - 1, my - 1, 577);
+              bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
+              if (uZoom >= 350.0 && mH < 0.13) {
+                mCol = uCurYear >= 1910.0 ? vec3(186.0, 180.0, 168.0) : vec3(206.0, 194.0, 164.0);
+              } else {
+                mCol = styleRoofColor(st, (mat == 8 || mH > 0.56) ? 1 : 0, isOutMod);
+              }
+              if (uZoom >= 250.0) {
+                float mLit = (mH - mNW) * 26.0;
+                mCol += vec3(mLit, mLit * 0.90, mLit * 0.78);
+              }
+            }
+            float hNW = (hx > 0 && hy > 0) ? texelFetch(uMetroHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
+            float hSE = (hx < md.x - 1 && hy < md.y - 1) ? texelFetch(uMetroHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
+            float gr = (hash2(hx, hy, 29) - 0.5) * 10.0;
+            float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
+            mCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
+            if (hNW > hVal + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
+            col = mix(col, mCol, edgeFade * metroVis);
+          }
+        }
+      }
+    }
+
     // Flagship z=14 Historic Core Heightfield seamlessly layered on top (Rome, London, Paris, Constantinople, etc.)
     if (uHasCoreHf == 1 && uZoom >= 40.0) {
       float uf = (gx - uCoreBounds.x) * uCoreBounds.z;
@@ -520,6 +603,7 @@
         "uHydeTex", "uHasHyde", "uCityGravTex", "uProjMeshTex",
         "uRegionTex", "uHasRegion", "uRegionBounds", "uRegionDims", "uRegionStyle",
         "uLiveOsmTex", "uLiveCount", "uLiveBounds", "uLiveLonLat",
+        "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
@@ -531,6 +615,7 @@
       this.texHyde = this._mkTex(gl.LINEAR);
       this.texCityGrav = this._mkTex(gl.LINEAR);
       this.texRegion = this._mkTex(gl.NEAREST);
+      this.texMetroHf = this._mkTex(gl.NEAREST);
       this.texCoreHf = this._mkTex(gl.NEAREST);
       this.texProjMesh = this._mkTex(gl.NEAREST);
 
@@ -554,6 +639,8 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCityGrav);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
+      gl.bindTexture(gl.TEXTURE_2D, this.texMetroHf);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCoreHf);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
 
@@ -566,6 +653,7 @@
       this.uploadedHydeKey = "";
       this.uploadedGravKey = "";
       this.uploadedRegionId = "";
+      this.uploadedMetroKey = "";
       this.uploadedCoreKey = "";
       this.ready = true;
     }
@@ -607,7 +695,7 @@
       return p;
     }
 
-    render(app, ctx, W, H, curYear, activeRegions, activeLiveTiles, activeCoreHf, urbBoost) {
+    render(app, ctx, W, H, curYear, activeRegions, activeLiveTiles, activeMetroHf, activeCoreHf, urbBoost) {
       if (!this.ready) return false;
       const gl = this.gl;
       if (this.canvas.width !== W || this.canvas.height !== H) {
@@ -661,11 +749,11 @@
 
       // 4. Historical city population gravity texture (updated only when curYear changes!)
       const gravKey = `${curYear}`;
-      if (this.uploadedGravKey !== gravKey && app.world.node_map) {
+      if (this.uploadedGravKey !== gravKey && app.nodeMap) {
         this.uploadedGravKey = gravKey;
         const nG = cols * rows;
         if (!this._gravBuf || this._gravBuf.length !== nG) this._gravBuf = new Uint8Array(nG);
-        const nmap = app.world.node_map, dst = this._gravBuf;
+        const nmap = app.nodeMap, dst = this._gravBuf;
         for (let i = 0; i < nG; i++) {
           const nid = nmap[i];
           const v = nid >= 0 ? (urbBoost[nid] || 0) : 0;
@@ -702,7 +790,12 @@
         }
       }
 
-      // 7. Flagship z=14 Historic Core Heightfield (uploaded lazily only when core changes)
+      // 7. Flagship z=11 45km Metro + z=14 Historic Core Heightfields (uploaded lazily only when key changes)
+      if (activeMetroHf && this.uploadedMetroKey !== activeMetroHf.key) {
+        this.uploadedMetroKey = activeMetroHf.key;
+        gl.bindTexture(gl.TEXTURE_2D, this.texMetroHf);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, activeMetroHf.w, activeMetroHf.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, activeMetroHf.buf);
+      }
       if (activeCoreHf && this.uploadedCoreKey !== activeCoreHf.key) {
         this.uploadedCoreKey = activeCoreHf.key;
         gl.bindTexture(gl.TEXTURE_2D, this.texCoreHf);
@@ -758,6 +851,7 @@
       bind2D(5, this.texRegion, u.uRegionTex);
       bind2D(7, this.texCoreHf, u.uCoreHfTex);
       bind2D(8, this.texProjMesh, u.uProjMeshTex);
+      bind2D(9, this.texMetroHf, u.uMetroHfTex);
 
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texLiveArr);
@@ -776,6 +870,13 @@
       if (liveCnt > 0) {
         gl.uniform4fv(u.uLiveBounds, this.liveBoundsArr);
         gl.uniform2fv(u.uLiveLonLat, this.liveLonLatArr);
+      }
+      gl.uniform1i(u.uHasMetroHf, activeMetroHf ? 1 : 0);
+      if (activeMetroHf) {
+        const mm = activeMetroHf.meta;
+        gl.uniform4f(u.uMetroBounds, mm.gx0, mm.gy0, 1.0 / (mm.gx1 - mm.gx0), 1.0 / (mm.gy1 - mm.gy0));
+        gl.uniform2f(u.uMetroDims, activeMetroHf.w, activeMetroHf.h);
+        gl.uniform4f(u.uMetroParams, activeMetroHf.eraCut / 255.0, STYLE_MAP[activeMetroHf.style] ?? 0, mm.cxU !== undefined ? mm.cxU : 0.5, mm.cyV !== undefined ? mm.cyV : 0.5);
       }
       gl.uniform1i(u.uHasCoreHf, activeCoreHf ? 1 : 0);
       if (activeCoreHf) {
