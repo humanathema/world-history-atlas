@@ -4530,8 +4530,8 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6e. Seamless Time-Evolving Urban Hinterland: Stitched Arterial Roads, Agricultural Field Patchwork & Roadside Hamlets (zoom >= 18x!)
-    if (this.zoom >= 18 && this.urbanHinterland && this.mode !== "plague") {
+    // 6e. (Disabled synthetic spokes/rotated-stamp hinterland; awaiting strict 90-deg nadir seamless tiling + real DARMC road stitching!)
+    if (false && this.zoom >= 18 && this.urbanHinterland && this.mode !== "plague") {
       this.drawTimeEvolvingHinterland(ctx, W, H);
     }
 
