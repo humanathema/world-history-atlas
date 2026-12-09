@@ -4650,14 +4650,13 @@ class AtlasApp {
         strokeRip(ripMed, Math.max(2.2, Math.min(8.0, 2.6 * zMul)), "rgba(56, 98, 44, 0.24)");
       }
 
-      // Pass 2: Unified Multi-Scale Rivers — sleek dark ocean-blue dendritic network at global/regional zoom (z < 20x),
-      // transitioning seamlessly into arbitrary-precision pixel-snapped fractal pixel-art rivers at city scale (z >= 20x)!
-      const useFracRiv = z >= 20;
+      // Pass 2: Unified Multi-Scale Rivers — sleek dark ocean-blue dendritic network at global/regional zoom (z < 24x),
+      // transitioning seamlessly into a TRUE quantized fractal pixel-art meandering river renderer at city scale (z >= 24x)!
+      const useFracRiv = z >= 24;
       const rivPixStep = z >= 120 ? 3 : 2;
-      const snapR = (v) => Math.round(v / rivPixStep) * rivPixStep;
-      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 10)))) : 0;
-      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 20) / 55.0) : 0.0;
-      const zRivScale = useFracRiv ? Math.min(3.6, 1.85 + Math.log1p((z - 20) * 0.08) * 0.78) : zMul;
+      const rivSubDepth = useFracRiv ? Math.min(5, Math.max(2, Math.floor(Math.log2(z / 12)))) : 0;
+      const rivPixBlend = useFracRiv ? Math.min(1.0, (z - 24) / 55.0) : 0.0;
+      const zRivScale = useFracRiv ? Math.min(4.2, 1.85 + Math.log1p((z - 24) * 0.09) * 0.85) : zMul;
       const bWidths = [0.55 * zRivScale, 1.0 * zRivScale, 1.65 * zRivScale, 2.45 * zRivScale];
       const mixRivCol = (r0, g0, b0, a) => {
         const mr = Math.round(r0 * (1 - rivPixBlend) + 34 * rivPixBlend);
@@ -4671,30 +4670,63 @@ class AtlasApp {
         mixRivCol(14, 40, 66, 0.94),
         mixRivCol(12, 34, 58, 0.98),
       ];
-      const subRivSeg = (x0, y0, x1, y1, seed, depth) => {
+      // Collect quantized pixel blocks for true pixel-art rivers (zero smooth vector diagonals!)
+      const pixBankNW = useFracRiv ? [] : null;
+      const pixWater = useFracRiv ? [] : null;
+      const pixGlint = useFracRiv ? [] : null;
+      const pixSeen = useFracRiv ? new Set() : null;
+      const stampPixSeg = (x0, y0, x1, y1, seed, depth, baseRad) => {
         const dx = x1 - x0, dy = y1 - y0;
         const len = Math.hypot(dx, dy);
-        if (depth <= 0 || len <= rivPixStep * 4) {
-          ctx.lineTo(snapR(x1), snapR(y1));
+        if (depth > 0 && len > rivPixStep * 4.5 && len < maxJumpRiv) {
+          const h = (hash2(seed, depth, 607) - 0.5) * 0.34;
+          const mx = (x0 + x1) * 0.5 - dy * h;
+          const my = (y0 + y1) * 0.5 + dx * h;
+          stampPixSeg(x0, y0, mx, my, (seed * 2 + 1) & 65535, depth - 1, baseRad);
+          stampPixSeg(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1, baseRad);
           return;
         }
-        const h = (hash2(seed, depth, 607) - 0.5) * 0.24;
-        const mx = (x0 + x1) * 0.5 - dy * h;
-        const my = (y0 + y1) * 0.5 + dx * h;
-        subRivSeg(x0, y0, mx, my, seed * 2 + 1, depth - 1);
-        subRivSeg(mx, my, x1, y1, seed * 2 + 2, depth - 1);
+        // Clip segment loosely to viewport before pixel-marching
+        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) return;
+        const steps = Math.max(1, Math.ceil(len / (rivPixStep * 0.85)));
+        const invS = 1 / steps;
+        for (let s = 0; s <= steps; s++) {
+          const t = s * invS;
+          const px = x0 + dx * t, py = y0 + dy * t;
+          if (px < -16 || px > W + 16 || py < -16 || py > H + 16) continue;
+          const qx = Math.round(px / rivPixStep);
+          const qy = Math.round(py / rivPixStep);
+          // Organic meandering width modulation (widens into pools/bends, narrows naturally!)
+          const wMod = 0.72 + 0.56 * hash2((qx >> 2) + seed, qy >> 2, 823);
+          const rad = Math.max(0, Math.round(baseRad * wMod));
+          for (let oy = -rad; oy <= rad; oy++) {
+            for (let ox = -rad; ox <= rad; ox++) {
+              if (rad >= 2 && ox * ox + oy * oy > (rad + 0.35) * (rad + 0.35)) continue;
+              const gxP = qx + ox, gyP = qy + oy;
+              const pk = (gxP + 4096) * 8192 + (gyP + 4096);
+              if (pixSeen.has(pk)) continue;
+              pixSeen.add(pk);
+              const sxP = gxP * rivPixStep, syP = gyP * rivPixStep;
+              pixWater.push(sxP, syP);
+              if (ox === -rad || oy === -rad) pixBankNW.push(sxP - rivPixStep, syP - rivPixStep);
+              if (((gxP + gyP) % 5) === 0 && hash2(gxP, gyP, 41) > 0.58) pixGlint.push(sxP, syP);
+            }
+          }
+        }
       };
-      ctx.lineCap = useFracRiv ? "square" : "round";
-      ctx.lineJoin = useFracRiv ? "miter" : "round";
+
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
-        const lw = Math.max(0.55, Math.min(useFracRiv ? 8.5 : 4.2, bWidths[bi]));
-        ctx.beginPath();
+        const lw = Math.max(0.55, Math.min(4.2, bWidths[bi]));
+        // Zoom-scaled pixel-art river radius (in rivPixStep cells) matching metro_hf river widths at 500x-2000x!
+        const pixRad = useFracRiv ? Math.max(0.6, Math.min(4.8, (0.45 + bi * 0.42) * (0.75 + Math.log1p((z - 24) * 0.025) * 0.65))) : 0;
+        if (!useFracRiv) ctx.beginPath();
         for (let i = 0; i < arr.length; i += 4) {
           const x0 = arr[i], y0 = arr[i + 1], x1 = arr[i + 2], y1 = arr[i + 3];
           // Skip coarse Natural Earth river segments ONLY where a loaded real-OSM metro/core heightfield actually draws water nearby!
-          // This keeps the Tiber, Thames, Seine, etc. 100% continuous across the metro boundary with ZERO gaps!
           if (z >= 18 && (this.cityHfIndex || this.metroHfIndex)) {
             const [mgx, mgy] = this.screenToGrid((x0 + x1) * 0.5, (y0 + y1) * 0.5);
             let inRealHf = false;
@@ -4737,18 +4769,29 @@ class AtlasApp {
             const mc = Math.round(mgx), mr = Math.round(mgy);
             if (mc >= 0 && mc < this.cols && mr >= 0 && mr < this.rows && this.terrain[(mr * this.cols + mc) * 4] <= 1) continue;
           }
-          ctx.moveTo(useFracRiv ? snapR(x0) : x0, useFracRiv ? snapR(y0) : y0);
-          if (useFracRiv) subRivSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth);
-          else ctx.lineTo(x1, y1);
+          if (useFracRiv) {
+            stampPixSeg(x0, y0, x1, y1, (bi * 9973 + (i >> 2) * 37) & 65535, rivSubDepth, pixRad);
+          } else {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+          }
         }
-        ctx.lineWidth = lw;
-        ctx.strokeStyle = bCols[bi];
-        ctx.stroke();
-        if (useFracRiv && lw >= 2.0) {
-          ctx.lineWidth = Math.max(1.0, lw * 0.34);
-          ctx.strokeStyle = `rgba(72, 134, 172, ${(0.22 + rivPixBlend * 0.32).toFixed(2)})`;
+        if (!useFracRiv) {
+          ctx.lineWidth = lw;
+          ctx.strokeStyle = bCols[bi];
           ctx.stroke();
         }
+      }
+      if (useFracRiv && pixWater.length) {
+        // 1. Subtle NW shadowed bank / wet reed rim
+        ctx.fillStyle = `rgba(32, 52, 34, ${(0.28 + rivPixBlend * 0.22).toFixed(2)})`;
+        for (let i = 0; i < pixBankNW.length; i += 2) ctx.fillRect(pixBankNW[i], pixBankNW[i + 1], rivPixStep, rivPixStep);
+        // 2. Main quantized pixel-art river channel (100% matching metro_hf & city_hf water!)
+        ctx.fillStyle = mixRivCol(14, 40, 66, 0.96);
+        for (let i = 0; i < pixWater.length; i += 2) ctx.fillRect(pixWater[i], pixWater[i + 1], rivPixStep, rivPixStep);
+        // 3. Sunlit pixel-art water ripple glint
+        ctx.fillStyle = `rgba(60, 120, 158, ${(0.35 + rivPixBlend * 0.42).toFixed(2)})`;
+        for (let i = 0; i < pixGlint.length; i += 2) ctx.fillRect(pixGlint[i], pixGlint[i + 1], rivPixStep, rivPixStep);
       }
       // Pass 3: Polity-Controlled Navigable River Spines (Nile, Tigris-Euphrates, Dnieper, Volga, Yangtze, Niger, Rhine...)
       // Draws a delicate luminous polity-coloured navigation thread INSIDE the deep navy water channel so
