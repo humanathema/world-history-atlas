@@ -429,32 +429,25 @@
             col = mix(col, fCol, fMix);
           }
         } else {
-          // Crisp, fine-grained non-uniform satellite urban clusters at regional zoom (< 80x)
-          int txU = int(floor(gx * 96.0)), tyU = int(floor(gy * 96.0));
-          float tLit = (hash2(txU, tyU, 521) - 0.5) * 24.0 + (hash2(txU - 1, tyU - 1, 521) > 0.72 ? -15.0 : 0.0);
-          bool isModSat = uCurYear >= 1940.0 && density < 0.55;
-          vec3 uCol = styleRoofColor(regSt, (txU ^ tyU) & 1, isModSat);
-          float uBlend = clamp(0.32 + density * 0.56, 0.0, 0.88);
-          col = mix(col, uCol + vec3(tLit, tLit * 0.92, tLit * 0.85), uBlend);
-        }
-      }
-
-      // Smooth, continuous Pale-Stone / White Real-OSM Motorway & Ring-Road Skeleton (M25 / Peripherique / GRA / I-95!)
-      // Strictly bilinearly interpolated across major motorways (rd==3) & trunks (rd==2) — NEVER a per-texel '+' waffle lattice!
-      if (uZoom >= 14.0 && uZoom < 165.0) {
-        float m00 = (p00 >> 6u) == 3u ? 1.0 : 0.0, m10 = (p10 >> 6u) == 3u ? 1.0 : 0.0;
-        float m01 = (p01 >> 6u) == 3u ? 1.0 : 0.0, m11 = (p11 >> 6u) == 3u ? 1.0 : 0.0;
-        float t00 = (p00 >> 6u) == 2u ? 1.0 : 0.0, t10 = (p10 >> 6u) == 2u ? 1.0 : 0.0;
-        float t01 = (p01 >> 6u) == 2u ? 1.0 : 0.0, t11 = (p11 >> 6u) == 2u ? 1.0 : 0.0;
-        float motBi = mix(mix(m00, m10, ufx), mix(m01, m11, ufx), ufy);
-        float trkBi = mix(mix(t00, t10, ufx), mix(t01, t11, ufx), ufy);
-        float rdZFade = clamp((uZoom - 14.0) / 24.0, 0.0, 1.0) * (uZoom <= 110.0 ? 1.0 : clamp((165.0 - uZoom) / 55.0, 0.0, 1.0));
-        if (uCurYear >= 1945.0 && motBi > 0.48) {
-          float mA = clamp((motBi - 0.48) * 2.4, 0.0, 1.0) * 0.78 * rdZFade;
-          col = mix(col, vec3(230.0, 226.0, 214.0), mA);
-        } else if (uCurYear >= 1820.0 && trkBi > 0.52) {
-          float tA = clamp((trkBi - 0.52) * 2.4, 0.0, 1.0) * 0.54 * rdZFade;
-          col = mix(col, vec3(212.0, 206.0, 190.0), tA);
+          // Google-Earth-accurate satellite urban reflectance at macro/regional zoom (< 420x):
+          // Cool silver-grey concrete in modern cores, leafy olive-grey suburban sheen in outer rings (NEVER solid brick-brown carpet!)
+          int txU = int(floor(gx * 84.0)), tyU = int(floor(gy * 84.0));
+          float tLit = (hash2(txU, tyU, 521) - 0.5) * 16.0;
+          vec3 uCol;
+          if (uCurYear >= 1900.0 && (regSt == 1 || regSt == 2)) {
+            // Modern NW Europe / North America / East Asia: crisp cool silver-grey concrete core -> leafy grey-green outer suburb
+            uCol = mix(vec3(114.0, 124.0, 108.0), vec3(162.0, 164.0, 160.0), density);
+          } else if (regSt == 0) {
+            // Mediterranean: warm stone & subtle terracotta core
+            uCol = mix(vec3(138.0, 124.0, 102.0), vec3(176.0, 126.0, 96.0), density);
+          } else if (regSt == 3) {
+            uCol = mix(vec3(162.0, 146.0, 118.0), vec3(192.0, 168.0, 132.0), density);
+          } else {
+            uCol = mix(vec3(128.0, 126.0, 112.0), vec3(160.0, 150.0, 136.0), density);
+          }
+          // Gentle, realistic opacity: leafy suburbs blend 18-40% over forest/pasture; dense downtown cores reach 72%
+          float uBlend = clamp(density * density * 0.56 + density * 0.18, 0.0, 0.74);
+          col = mix(col, uCol + vec3(tLit, tLit * 0.96, tLit * 0.92), uBlend);
         }
       }
     }
