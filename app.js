@@ -226,6 +226,7 @@ class AtlasApp {
     this.cityMiniHfIndex = null;
     this.cityMiniHfData = new Map();
     this.cityMiniHfLoading = new Set();
+    this.coastHiRes = null;
     this.pfLoading = false;
     this._satTerrainKey = null;
     this.urbanHinterland = null;
@@ -268,6 +269,16 @@ class AtlasApp {
       if (hfi) this.cityHfIndex = hfi;
       if (mhi) this.metroHfIndex = mhi;
       if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
+      this.fetchRetry("data/coast_hires.bin?v=1", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.coastHiRes = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
       this.staticFrameKey = null;
       this.render();
     };
@@ -3749,6 +3760,8 @@ class AtlasApp {
       const cols = this.cols, rows = this.rows;
       const terr = this.terrain;
       const te = this.tactileEarth;
+      const coastHi = this.coastHiRes;
+      const cwHi = cols * 4, chHi = rows * 4;
       const nmap = this.nodeMap;
       const nNodes = this.world.nodes.length;
       if (!this._zoomUrbBuf || this._zoomUrbBuf.length !== nNodes) this._zoomUrbBuf = new Float32Array(nNodes);
@@ -4038,10 +4051,27 @@ class AtlasApp {
           const i01 = i00 + cols * 4;
           const i11 = i01 + 4;
 
-          // Smooth bilinear land/sea field + multi-octave fBm fractal coastline (crisp from 4x to 10,000x!)
+          // Smooth bilinear land/sea field — uses 7200x2700 Natural Earth 10m bitmask when loaded (4x linear / 16x area sharper!)
           const l00 = terr[i00] > 1 ? 1 : 0, l10 = terr[i10] > 1 ? 1 : 0;
           const l01 = terr[i01] > 1 ? 1 : 0, l11 = terr[i11] > 1 ? 1 : 0;
-          const landBi = (l00 * (1 - fx) + l10 * fx) * (1 - fy) + (l01 * (1 - fx) + l11 * fx) * fy;
+          let landBi;
+          if (coastHi) {
+            const hgx = gx * 4.0, hgy = gy * 4.0;
+            const hx0 = Math.max(0, Math.min(cwHi - 2, hgx | 0));
+            const hy0 = Math.max(0, Math.min(chHi - 2, hgy | 0));
+            const hfx = hgx - hx0, hfy = hgy - hy0;
+            const b00 = hy0 * cwHi + hx0;
+            const b10 = b00 + 1;
+            const b01 = b00 + cwHi;
+            const b11 = b01 + 1;
+            const c00 = (coastHi[b00 >> 3] >> (7 - (b00 & 7))) & 1;
+            const c10 = (coastHi[b10 >> 3] >> (7 - (b10 & 7))) & 1;
+            const c01 = (coastHi[b01 >> 3] >> (7 - (b01 & 7))) & 1;
+            const c11 = (coastHi[b11 >> 3] >> (7 - (b11 & 7))) & 1;
+            landBi = (c00 * (1 - hfx) + c10 * hfx) * (1 - hfy) + (c01 * (1 - hfx) + c11 * hfx) * hfy;
+          } else {
+            landBi = (l00 * (1 - fx) + l10 * fx) * (1 - fy) + (l01 * (1 - fx) + l11 * fx) * fy;
+          }
           const fbm1 = sNoise(gx, gy, 2.8, 41);
           const fbm2 = sNoise(gx, gy, 7.5, 67);
           const fbm3 = sNoise(gx, gy, 18.0, 97);
@@ -4050,9 +4080,14 @@ class AtlasApp {
           const fbm6 = useF6 ? sNoise(gx, gy, 480.0, 227) : 0.5;
           const fbm7 = useF7 ? sNoise(gx, gy, 1450.0, 281) : 0.5;
 
-          let coastVal = landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
-            + (useF4 ? (fbm4 - 0.5) * 0.036 : 0) + (useF5 ? (fbm5 - 0.5) * 0.020 : 0)
-            + (useF6 ? (fbm6 - 0.5) * 0.011 : 0) + (useF7 ? (fbm7 - 0.5) * 0.006 : 0);
+          // Tighter low-freq wobble when 10m hi-res mask is active so real islands/estuaries stay 1:1 faithful!
+          let coastVal = coastHi
+            ? (landBi + (fbm1 - 0.5) * 0.065 + (fbm2 - 0.5) * 0.055 + (fbm3 - 0.5) * 0.038
+               + (useF4 ? (fbm4 - 0.5) * 0.024 : 0) + (useF5 ? (fbm5 - 0.5) * 0.015 : 0)
+               + (useF6 ? (fbm6 - 0.5) * 0.009 : 0) + (useF7 ? (fbm7 - 0.5) * 0.005 : 0))
+            : (landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
+               + (useF4 ? (fbm4 - 0.5) * 0.036 : 0) + (useF5 ? (fbm5 - 0.5) * 0.020 : 0)
+               + (useF6 ? (fbm6 - 0.5) * 0.011 : 0) + (useF7 ? (fbm7 - 0.5) * 0.006 : 0));
 
           // Seamless OSM-to-Terrain Coastline Morphing inside active flagship metros (Thames Estuary, Ostia/Tyrrhenian, Bosphorus, Attica):
           // Smoothly blends coarse 22km terrain.bin coastVal toward the real z=11 OSM land/sea mask so estuaries reach open sea
@@ -4109,7 +4144,8 @@ class AtlasApp {
             b = (te[i00 + 2] * w00 + te[i10 + 2] * w10 + te[i01 + 2] * w01 + te[i11 + 2] * w11) * inv;
             fPot = (te[i00 + 3] * w00 + te[i10 + 3] * w10 + te[i01 + 3] * w01 + te[i11 + 3] * w11) * inv / 255.0;
           } else {
-            r = 148; g = 158; b = 104; fPot = 0.0;
+            // Coastal islands/peninsulas resolved by 10m hi-res mask outside coarse 22km land cells -> natural coastal green
+            r = 92; g = 114; b = 68; fPot = 0.28;
           }
 
           // Smooth bilinear NW-lit fractal micro-relief (ZERO 22km grid-box seams in mountains!)
@@ -4220,11 +4256,11 @@ class AtlasApp {
                 pg = m === 0 ? 152 : (m === 1 ? 138 : (m === 2 ? 122 : (m === 3 ? 126 : 140)));
                 pb = m === 0 ? 94  : (m === 1 ? 82  : (m === 2 ? 80  : (m === 3 ? 72  : 86)));
               } else {
-                // Temperate European / Steppe / Global patchwork (wheat, meadow, ploughed loam, barley)
+                // Temperate European / Steppe / Global patchwork (rich calm deep-olive pasture + subtle warm arable patches, matching satellite Earth!)
                 const m = plotType % 5;
-                pr = m === 0 ? 156 : (m === 1 ? 108 : (m === 2 ? 132 : (m === 3 ? 96 : 144)));
-                pg = m === 0 ? 148 : (m === 1 ? 138 : (m === 2 ? 118 : (m === 3 ? 126 : 134)));
-                pb = m === 0 ? 86  : (m === 1 ? 74  : (m === 2 ? 78  : (m === 3 ? 66 : 76)));
+                pr = m === 0 ? 124 : (m === 1 ? 86  : (m === 2 ? 108 : (m === 3 ? 78  : 118)));
+                pg = m === 0 ? 132 : (m === 1 ? 114 : (m === 2 ? 112 : (m === 3 ? 108 : 124)));
+                pb = m === 0 ? 76  : (m === 1 ? 62  : (m === 2 ? 72  : (m === 3 ? 58  : 74)));
               }
               // Crisp pixel-art plough furrows / olive-row stipple at high zoom (>= 55x)
               if (!isHedgerow && useF5) {
@@ -4263,7 +4299,7 @@ class AtlasApp {
                   }
                 }
               }
-              const fBlend = isHamlet ? Math.min(0.92, fieldFade * 1.45) : (fieldFade * (isHedgerow ? (0.48 * hedgeFade) : 0.44));
+              const fBlend = isHamlet ? Math.min(0.92, fieldFade * 1.45) : (fieldFade * (isHedgerow ? (0.44 * hedgeFade) : 0.36));
               r = r * (1 - fBlend) + (pr + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
               g = g * (1 - fBlend) + (pg + shade * (isHamlet ? 0.25 : 0.45)) * fBlend;
               b = b * (1 - fBlend) + (pb + shade * (isHamlet ? 0.20 : 0.38)) * fBlend;
@@ -5233,8 +5269,8 @@ class AtlasApp {
 
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      const zBoostRiv = usePixRiver ? Math.min(2.1, 0.70 + Math.log1p((z - 55) * 0.015) * 0.58) : 0;
-      const biBaseRad = [0.0, 0.58, 1.30, 2.30];
+      const zBoostRiv = usePixRiver ? Math.min(1.85, 0.42 + Math.log1p((z - 55) * 0.012) * 0.52) : 0;
+      const biBaseRad = [0.0, 0.42, 0.95, 1.65];
       for (let bi = 0; bi < 4; bi++) {
         const arr = wBuckets[bi];
         if (!arr.length) continue;
