@@ -215,11 +215,10 @@ class AtlasApp {
     this._cityRuntimeCache = new Map();
     this.textualPriors = null;
     this.prosopography = null;
-    this.osmOldTowns = {};
-    this.metroCorridors = null;
-    this.cityRasterIndex = null;
-    this.cityRasterData = new Map();
-    this.cityRasterLoading = new Set();
+    this.osmOldTowns = null;
+    this.osmLoading = false;
+    this.pfLoading = false;
+    this._satTerrainKey = null;
     this.urbanHinterland = null;
     this.mesoByNode = new Map();
     const indexMeso = () => {
@@ -230,12 +229,9 @@ class AtlasApp {
         }
       }
     };
-    // Lazy-load optional overlays in tiny sequential pairs AFTER core map is ready (zero ngrok 429s!)
+    // Lazy-load optional overlays in tiny sequential pairs AFTER core map is ready (lean startup: skip heavy PF & OSM until needed!)
     const loadExtras = async () => {
       const optJson = async (u) => { const r = await this.fetchRetry(u, 2); return (r && r.ok) ? r.json().catch(() => null) : null; };
-      const [pf, pfp] = await Promise.all([optJson("data/pf_run.json?v=5"), optJson("data/pf_posteriors.json?v=1")]);
-      if (pf) this.pfRun = pf;
-      if (pfp) this.pfPosteriors = pfp.eras;
       const [ho, hb, hl] = await Promise.all([
         optJson("data/houses_overlay.json?v=2"),
         optJson("data/hinge_battles.json?v=2"),
@@ -247,21 +243,16 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg] = await Promise.all([optJson("data/terrain_roads.json?v=1"), optJson("data/city_graphs.json?v=1")]);
-      if (tr) this.terrainRoads = tr;
-      if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
-      const [tp, pr, osm, mc, crIdx] = await Promise.all([
+      const [tr, cg, tp, pr] = await Promise.all([
+        optJson("data/terrain_roads.json?v=1"),
+        optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
-        optJson("data/osm_oldtowns.json?v=1"),
-        optJson("data/metro_corridors.json?v=2"),
-        optJson("data/city_rasters/index.json?v=1"),
       ]);
+      if (tr) this.terrainRoads = tr;
+      if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
       if (tp) this.textualPriors = tp;
       if (pr) this.prosopography = pr;
-      if (osm) this.osmOldTowns = osm.cities || {};
-      if (mc) this.metroCorridors = mc;
-      if (crIdx) this.cityRasterIndex = crIdx;
       this.staticFrameKey = null;
       this.render();
     };
@@ -2700,6 +2691,19 @@ class AtlasApp {
         cairo: [[-1500, 50], [100, 60], [700, 120], [1000, 175], [1300, 400], [1500, 320], [1800, 260], [1900, 595], [1950, 2490], [2020, 20900]],
         damascus: [[-1000, 20], [100, 55], [700, 120], [1000, 95], [1300, 110], [1500, 65], [1800, 90], [1900, 155], [1950, 360], [2020, 2400]],
         "xi'an": [[-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
+        "chang'an": [[-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
+        baghdad: [[762, 120], [850, 950], [1000, 850], [1258, 90], [1500, 55], [1800, 95], [1950, 580], [2020, 7200]],
+        beijing: [[1000, 60], [1300, 420], [1500, 670], [1700, 750], [1850, 1650], [1950, 2100], [2020, 20500]],
+        kyoto: [[794, 80], [1000, 175], [1400, 200], [1600, 350], [1850, 375], [1950, 1100], [2020, 1450]],
+        tokyo: [[1600, 150], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
+        edo: [[1600, 150], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
+        delhi: [[1200, 80], [1350, 320], [1650, 500], [1800, 150], [1950, 1400], [2020, 30000]],
+        alexandria: [[-300, 150], [0, 420], [200, 380], [650, 120], [1200, 45], [1800, 15], [1950, 1040], [2020, 5300]],
+        cordoba: [[100, 45], [800, 160], [1000, 450], [1300, 55], [1600, 45], [1950, 165], [2020, 325]],
+        venice: [[800, 25], [1100, 65], [1300, 115], [1500, 120], [1700, 140], [1950, 315], [2020, 260]],
+        samarkand: [[-300, 35], [700, 95], [1000, 160], [1400, 150], [1800, 45], [1950, 160], [2020, 550]],
+        tenochtitlan: [[1350, 40], [1500, 220], [1600, 75], [1800, 130], [1950, 3050], [2020, 21800]],
+        angkor: [[900, 120], [1150, 750], [1350, 280], [1450, 20], [1950, 15], [2020, 140]],
       };
       const pts = anchors[nm];
       if (pts) {
@@ -3432,11 +3436,21 @@ class AtlasApp {
   }
 
     // High-res Tactile Fractal Earth zoom renderer (active at zoom >= 4.0 in ALL projections!)
-    // Zero blurry upscaling, ZERO per-pixel hash confetti: crisp fBm organic coastlines,
-    // lifted pine-olive dynamic forest massifs with SE canopy shadows, smooth NW hillshade!
+    // Zero blurry upscaling, ZERO per-pixel hash confetti, 60fps cached during playback & panning!
     renderFractalSatelliteTerrain(ctx, W, H) {
       const isGlobe = this.projection === "globe";
-      const step = isGlobe ? (this.dragging ? 4 : 2) : 2; // 60fps rotation on 3D globe, crisp 2x2 at rest!
+      const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
+      const isMoving = this.dragging || this.playing;
+      // 4x faster during dragging/playing, crisp 2x2 (or 3x3 on huge Retina canvases) at rest!
+      const step = isMoving ? 4 : (W > 1900 ? 3 : 2);
+      const yrBucket = this.playing ? (this.zoom < 18 ? Math.floor(curYear / 100) : Math.floor(curYear / 20)) : curYear;
+      const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
+      const satKey = `${W}x${H}|${step}|${this.projection}|${this.camX.toFixed(2)},${this.camY.toFixed(2)}|${this.zoom.toFixed(4)}|${this.globeLon.toFixed(2)},${this.globeLat.toFixed(2)}|${yrBucket}|${isRibbons ? this.timeIdx : 0}`;
+      if (this._satTerrainKey === satKey && this.satCanvas) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this.satCanvas, 0, 0, W, H);
+        return;
+      }
       const sw = Math.ceil(W / step), sh = Math.ceil(H / step);
       if (!this.satCanvas || this.satCanvas.width !== sw || this.satCanvas.height !== sh) {
         this.satCanvas = document.createElement("canvas");
@@ -3446,7 +3460,6 @@ class AtlasApp {
         this.satImg = this.satCtx.createImageData(sw, sh);
       }
       const d = this.satImg.data;
-      const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
       // Exact same historical deforestation curve as rebuildMacroOverlay()
       const clearFrac = curYear <= -2000 ? 0.04
         : curYear <= -500 ? 0.04 + 0.14 * ((curYear + 2000) / 1500)
@@ -3466,7 +3479,6 @@ class AtlasApp {
       if (!this._zoomUrbBuf || this._zoomUrbBuf.length !== nNodes) this._zoomUrbBuf = new Float32Array(nNodes);
       for (let k = 0; k < nNodes; k++) this._zoomUrbBuf[k] = Math.min(0.24, Math.log1p(this.getCityUrbanK(k, curYear)) * 0.036);
       const urbBoost = this._zoomUrbBuf;
-      const isRibbons = this.visualStyle === "ribbons" && this.opts.polities && this.mode !== "plague";
 
       const sNoise = (x, y, freq, seed) => {
         const fx = x * freq, fy = y * freq;
@@ -3506,41 +3518,37 @@ class AtlasApp {
       const degPerColG = (gGrid.lon1 - gGrid.lon0) / (cols - 1);
       const degPerRowG = (gGrid.lat1 - gGrid.lat0) / (rows - 1);
 
-      // Prepare visible real-structure City Rasters (lazy-loaded on demand when zooming into any flagship city!)
-      const activeRasters = [];
-      if (zNow >= 14 && this.cityRasterIndex && this.cityRasterIndex.cities) {
+      // Universal Regional Material-Culture City Conurbation List (ALL 948 world cities, zero .bin downloads!)
+      const activeCities = [];
+      if (zNow >= 14 && this.world && this.world.nodes) {
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
-        const minGx = Math.min(vgx0, vgx1) - 1.5, maxGx = Math.max(vgx0, vgx1) + 1.5;
-        const minGy = Math.min(vgy0, vgy1) - 1.5, maxGy = Math.max(vgy0, vgy1) + 1.5;
-        for (const [ckey, meta] of Object.entries(this.cityRasterIndex.cities)) {
-          if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
-          const buf = this.cityRasterData.get(ckey);
-          if (buf) {
-            // Find matching node for real historical population curve
-            let popK = 50;
-            for (let ni = 0; ni < this.world.nodes.length; ni++) {
-              const nmL = this.world.nodes[ni].name.toLowerCase();
-              if (nmL === ckey || (this.cityRasterIndex.aliases && this.cityRasterIndex.aliases[nmL] === ckey)) {
-                popK = this.getCityUrbanK(this.world.nodes[ni].id, curYear);
-                break;
-              }
-            }
-            // Era threshold driven by real historical popK so conurbations genuinely sprawl across the full metro basin!
-            // e.g. 30k -> 212 (compact core), 500k -> 158 (walled metropolis), 1M -> 132 (Georgian London), 8M -> 48 (1950 Greater London!)
-            const eraCut = Math.max(40, Math.min(234, Math.round(258 - Math.log1p(Math.max(4, popK)) * 23.5)));
-            const isMedC = meta.lat < 45.5;
-            activeRasters.push({ meta, buf, sz: meta.sz || 256, eraCut, isMedC, popK });
-          } else if (!this.cityRasterLoading.has(ckey)) {
-            this.cityRasterLoading.add(ckey);
-            this.fetchRetry(`data/city_rasters/${ckey}.bin?v=3`, 2).then((res) => res && res.ok ? res.arrayBuffer() : null).then((ab) => {
-              if (ab) {
-                this.cityRasterData.set(ckey, new Uint8Array(ab));
-                this.staticFrameKey = null;
-                this.render();
-              }
-            }).catch(() => {});
-          }
+        const minGx = Math.min(vgx0, vgx1) - 1.2, maxGx = Math.max(vgx0, vgx1) + 1.2;
+        const minGy = Math.min(vgy0, vgy1) - 1.2, maxGy = Math.max(vgy0, vgy1) + 1.2;
+        const nodes = this.world.nodes;
+        for (let ni = 0; ni < nodes.length; ni++) {
+          const nd = nodes[ni];
+          if (this.isSynth && this.isSynth[nd.id]) continue;
+          if (nd.fy != null && curYear < nd.fy) continue;
+          if (nd.ty != null && curYear > nd.ty) continue;
+          if (nd.gx < minGx || nd.gx > maxGx || nd.gy < minGy || nd.gy > maxGy) continue;
+          const popK = this.getCityUrbanK(nd.id, curYear);
+          if (popK < 8) continue;
+          // True historical conurbation radius in grid cells (1 cell ~ 22 km):
+          // 15k -> 0.065 (~1.4km), 500k -> 0.28 (~6.2km), 2M -> 0.50 (~11km), 8M -> 0.88 (~19.5km), 20M -> 1.15 (~25km)
+          const radG = Math.max(0.045, Math.min(1.18, Math.pow(popK, 0.39) * 0.024));
+          const style = this.getCityStyle(nd);
+          const isPlannedGrid = style === "eastasia" || (style === "mediterranean" && curYear < 450);
+          activeCities.push({
+            id: nd.id, cgx: nd.gx, cgy: nd.gy, radG,
+            gx0: nd.gx - radG * 1.35, gx1: nd.gx + radG * 1.35,
+            gy0: nd.gy - radG * 1.35, gy1: nd.gy + radG * 1.35,
+            popK, style, isPlannedGrid,
+          });
+        }
+        if (activeCities.length > 16) {
+          activeCities.sort((a, b) => b.popK - a.popK);
+          activeCities.length = 16;
         }
       }
 
@@ -3726,128 +3734,130 @@ class AtlasApp {
             }
           }
 
-          // Fractal Pixel-Art City Structure Shader (anchored in real 256x256 OSM + DARMC city rasters!)
-          // Renders unbroken avenues, era-evolving urban insulae, courtyards, and outbuildings in the EXACT same pixel-art geometry!
-          if (activeRasters.length) {
-            for (let ci = 0; ci < activeRasters.length; ci++) {
-              const ar = activeRasters[ci];
-              const m = ar.meta;
-              if (gx < m.gx0 || gx > m.gx1 || gy < m.gy0 || gy > m.gy1) continue;
-              const u = ((gx - m.gx0) / (m.gx1 - m.gx0)) * (ar.sz - 1);
-              const v = ((gy - m.gy0) / (m.gy1 - m.gy0)) * (ar.sz - 1);
-              const ux0 = Math.max(0, Math.min(ar.sz - 2, u | 0));
-              const uy0 = Math.max(0, Math.min(ar.sz - 2, v | 0));
-              const ufx = u - ux0, ufy = v - uy0;
-              const q00 = (uy0 * ar.sz + ux0) * 4;
-              const q10 = q00 + 4;
-              const q01 = q00 + ar.sz * 4;
-              const q11 = q01 + 4;
-              const cb = ar.buf;
-              const built = (cb[q00] * (1 - ufx) + cb[q10] * ufx) * (1 - ufy) + (cb[q01] * (1 - ufx) + cb[q11] * ufx) * ufy;
-              const epoch = (cb[q00 + 2] * (1 - ufx) + cb[q10 + 2] * ufx) * (1 - ufy) + (cb[q01 + 2] * (1 - ufx) + cb[q11 + 2] * ufx) * ufy;
+          // Universal Regional Material-Culture City Shader (ALL 948 world cities, zero .bin downloads!)
+          // Renders irregular district-rotated urban fabric, planned East Asian wards, Islamic medinas,
+          // green parks, piazzas/bazaars & gradual piecemeal material-culture islandisation!
+          if (activeCities.length) {
+            for (let ci = 0; ci < activeCities.length; ci++) {
+              const ac = activeCities[ci];
+              if (gx < ac.gx0 || gx > ac.gx1 || gy < ac.gy0 || gy > ac.gy1) continue;
+              const dx = gx - ac.cgx, dy = gy - ac.cgy;
+              const distR = Math.hypot(dx, dy) / ac.radG;
+              // Organic fBm-warped city perimeter (grows in star-like lobes along terrain valleys, never a hard circle!)
+              const edgeWarp = distR + (fbm2 - 0.5) * 0.38 + (fbm3 - 0.5) * 0.16;
+              if (edgeWarp >= 1.05) continue;
 
-              // Organic fBm-modulated historical boundary + internal green parks/heaths (Hyde Park, Villa Borghese, etc.)
-              const epWarped = epoch + (fbm2 - 0.5) * 28.0 + (fbm3 - 0.5) * 14.0;
-              if (built > 36 && epWarped >= ar.eraCut - 16) {
-                // Real internal green parks & open commons carved naturally inside the conurbation!
-                const parkVal = fbm2 * 0.65 + fbm3 * 0.35;
-                if (parkVal > 0.76 && epWarped < 236) {
-                  r = r * 0.55 + (64 + (fbm4 - 0.5) * 18) * 0.45;
-                  g = g * 0.55 + (104 + (fbm4 - 0.5) * 22) * 0.45;
-                  b = b * 0.55 + (52 + (fbm4 - 0.5) * 14) * 0.45;
-                  continue;
-                }
-
-                const epFactor = Math.max(0, Math.min(1, (epWarped - (ar.eraCut - 16)) / 38.0));
-                const dens = Math.min(1.0, ((built - 36) / 155.0) * epFactor);
-
-                // TRUE MULTI-SCALE IRREGULAR URBAN FABRIC (NO uniform repeating square tile grid!):
-                // Tier 1: Domain-warped organic major avenues & ring boulevards
-                const ax = gx * 26.0 + (fbm1 - 0.5) * 2.1 + (fbm2 - 0.5) * 0.7;
-                const ay = gy * 26.0 + (fbm2 - 0.5) * 2.1 - (fbm1 - 0.5) * 0.7;
-                const alx = ax - Math.floor(ax), aly = ay - Math.floor(ay);
-                const isBoulevard = alx < 0.075 || aly < 0.075;
-
-                // Tier 2: Variable-aspect irregular urban blocks, courtyards & open piazzas
-                // Stagger rows & vary block aspect ratio by district hash so it NEVER looks like graph paper!
-                const bFreq = zNow >= 2500 ? 340.0 : (zNow >= 800 ? 220.0 : (zNow >= 260 ? 155.0 : 105.0));
-                const dHash = hash2(Math.floor(ax), Math.floor(ay), 757);
-                const rotAng = (dHash - 0.5) * 0.75; // Each urban district has its own organic street orientation!
-                const ca = Math.cos(rotAng), sa = Math.sin(rotAng);
-                const rxG = (gx * ca - gy * sa) * bFreq + (fbm2 - 0.5) * 1.4;
-                const ryG = (gx * sa + gy * ca) * (bFreq * (0.72 + (dHash * 0.55))) + (fbm3 - 0.5) * 1.4;
-                const rowIdx = Math.floor(ryG);
-                const stagX = rxG + (hash2(rowIdx, Math.floor(ax), 821) - 0.5) * 0.85;
-                const bcx = Math.floor(stagX), bcy = rowIdx;
-                const blx = stagX - bcx, bly = ryG - bcy;
-                const lotH = hash2(bcx, bcy, 919);
-                const isPiazza = (fbm4 > 0.73 && fbm3 > 0.56);
-                const isStreet = blx < 0.14 || bly < 0.16;
-                // Courtyard / atrium carved inside larger irregular palazzi
-                const isCourtyard = !isPiazza && zNow >= 1100 && lotH > 0.34 && blx > 0.34 && blx < 0.68 && bly > 0.34 && bly < 0.68;
-
-                // GRADUAL PIECEMEAL MATERIAL-CULTURE ISLANDISATION (zero sudden global red->grey flip!):
-                const corePreserv = Math.max(0, Math.min(1, (epWarped - 175) / 70.0));
-                const islandSeed = fbm2 * 0.52 + fbm3 * 0.33 + lotH * 0.15;
-                const concWave = curYear <= 1900 ? 0.0 : Math.min(1.0, (curYear - 1900) / 130.0);
-                const isConcrete = concWave > 0.02 && islandSeed < (concWave * (1.05 - corePreserv * 0.72));
-                const indWave = curYear <= 1780 ? 0.0 : Math.min(1.0, (curYear - 1780) / 140.0);
-                const isIndustrial = !isConcrete && indWave > 0.02 && islandSeed < (indWave * (1.02 - corePreserv * 0.45));
-                const renWave = curYear <= 1460 ? 0.0 : Math.min(1.0, (curYear - 1460) / 260.0);
-                const isEarlyMod = !isConcrete && !isIndustrial && renWave > 0.02 && islandSeed < renWave;
-
-                if (isBoulevard || isPiazza) {
-                  // Sunlit travertine piazza or district boulevard matching local material era
-                  const br = isPiazza ? 202 : (isConcrete ? 152 : (isIndustrial ? 168 : 198));
-                  const bg = isPiazza ? 190 : (isConcrete ? 156 : (isIndustrial ? 170 : 186));
-                  const bb = isPiazza ? 162 : (isConcrete ? 162 : (isIndustrial ? 172 : 156));
-                  const bMix = Math.min(0.86, epFactor * 0.88);
-                  r = r * (1 - bMix) + (br + (fbm5 - 0.5) * 12) * bMix;
-                  g = g * (1 - bMix) + (bg + (fbm5 - 0.5) * 12) * bMix;
-                  b = b * (1 - bMix) + (bb + (fbm5 - 0.5) * 10) * bMix;
-                } else if (lotH < dens * 0.94 + 0.08) {
-                  let ur, ug, ub;
-                  if (isStreet) {
-                    ur = isConcrete ? 124 : (isIndustrial ? 136 : 148);
-                    ug = isConcrete ? 128 : (isIndustrial ? 136 : 138);
-                    ub = isConcrete ? 134 : (isIndustrial ? 134 : 116);
-                  } else if (isCourtyard) {
-                    ur = (lotH > 0.64) ? 94 : 168;
-                    ug = (lotH > 0.64) ? 116 : 158;
-                    ub = (lotH > 0.64) ? 66  : 134;
-                  } else {
-                    // Varied roof height & NW gable pitch per building
-                    const hVar = (lotH - 0.5) * 26;
-                    const sunSide = ((blx + bly) < 1.02 ? 15 : -15) + hVar;
-                    if (isConcrete) {
-                      const modT = (bcx * 7 + bcy * 13) & 3;
-                      ur = (modT === 0 ? 144 : (modT === 1 ? 126 : 158)) + sunSide;
-                      ug = (modT === 0 ? 148 : (modT === 1 ? 136 : 156)) + sunSide;
-                      ub = (modT === 0 ? 154 : (modT === 1 ? 148 : 154)) + sunSide;
-                    } else if (isIndustrial) {
-                      const indT = (bcx * 5 + bcy * 11) & 2;
-                      ur = (indT === 0 ? 158 : (ar.isMedC ? 172 : 118)) + sunSide;
-                      ug = (indT === 0 ? 96  : (ar.isMedC ? 104 : 116)) + sunSide * 0.7;
-                      ub = (indT === 0 ? 78  : (ar.isMedC ? 76  : 122)) + sunSide * 0.6;
-                    } else if (isEarlyMod) {
-                      ur = (ar.isMedC ? 186 : 138) + sunSide;
-                      ug = (ar.isMedC ? 106 : 108) + sunSide * 0.7;
-                      ub = (ar.isMedC ? 72  : 96 ) + sunSide * 0.6;
-                    } else if (curYear < 500) {
-                      if (lotH < 0.14) { ur = 208 + sunSide; ug = 196 + sunSide; ub = 168 + sunSide; }
-                      else { ur = 192 + sunSide; ug = 102 + sunSide * 0.7; ub = 66 + sunSide * 0.5; }
-                    } else {
-                      ur = (ar.isMedC ? 174 : 140) + sunSide;
-                      ug = (ar.isMedC ? 96  : 100) + sunSide * 0.7;
-                      ub = (ar.isMedC ? 64  : 78 ) + sunSide * 0.5;
-                    }
-                  }
-                  const uBlend = Math.min(0.92, dens * 1.15);
-                  r = r * (1 - uBlend) + ur * uBlend;
-                  g = g * (1 - uBlend) + ug * uBlend;
-                  b = b * (1 - uBlend) + ub * uBlend;
-                }
+              // Internal green parks, gardens, river meadows & commons inside the conurbation
+              const parkVal = fbm2 * 0.65 + fbm3 * 0.35;
+              if (parkVal > 0.77 && edgeWarp > 0.14) {
+                r = r * 0.55 + (64 + (fbm4 - 0.5) * 18) * 0.45;
+                g = g * 0.55 + (104 + (fbm4 - 0.5) * 22) * 0.45;
+                b = b * 0.55 + (52 + (fbm4 - 0.5) * 14) * 0.45;
+                break;
               }
+
+              const dens = Math.max(0, Math.min(1, (1.05 - edgeWarp) / 0.42));
+              // Tier 1: Domain-warped major avenues (orthogonal imperial wards in East Asia, organic radials elsewhere)
+              const warpAmt = ac.isPlannedGrid ? 0.35 : 2.0;
+              const ax = gx * 26.0 + (fbm1 - 0.5) * warpAmt;
+              const ay = gy * 26.0 + (fbm2 - 0.5) * warpAmt;
+              const alx = ax - Math.floor(ax), aly = ay - Math.floor(ay);
+              const isBoulevard = alx < 0.075 || aly < 0.075;
+
+              // Tier 2: Variable-aspect irregular blocks, courtyards & open piazzas/bazaars
+              const bFreq = zNow >= 2500 ? 340.0 : (zNow >= 800 ? 220.0 : (zNow >= 260 ? 155.0 : 105.0));
+              const dHash = hash2(Math.floor(ax), Math.floor(ay), 757 + (ac.id & 63));
+              const rotAng = ac.isPlannedGrid ? 0.0 : (dHash - 0.5) * 0.78;
+              const ca = Math.cos(rotAng), sa = Math.sin(rotAng);
+              const rxG = (gx * ca - gy * sa) * bFreq + (fbm2 - 0.5) * (ac.isPlannedGrid ? 0.3 : 1.3);
+              const ryG = (gx * sa + gy * ca) * (bFreq * (0.72 + dHash * 0.52)) + (fbm3 - 0.5) * (ac.isPlannedGrid ? 0.3 : 1.3);
+              const rowIdx = Math.floor(ryG);
+              const stagX = rxG + (ac.isPlannedGrid ? 0 : (hash2(rowIdx, Math.floor(ax), 821) - 0.5) * 0.85);
+              const bcx = Math.floor(stagX), bcy = rowIdx;
+              const blx = stagX - bcx, bly = ryG - bcy;
+              const lotH = hash2(bcx, bcy, 919);
+              const isPiazza = (fbm4 > 0.74 && fbm3 > 0.55);
+              const isStreet = blx < 0.14 || bly < 0.16;
+              const isCourtyard = !isPiazza && zNow >= 1100 && lotH > 0.34 && blx > 0.34 && blx < 0.68 && bly > 0.34 && bly < 0.68;
+
+              // GRADUAL PIECEMEAL MATERIAL-CULTURE ISLANDISATION (anchored to each city's own regional vernacular!)
+              const corePreserv = Math.max(0, Math.min(1, (0.45 - edgeWarp) / 0.35));
+              const islandSeed = fbm2 * 0.52 + fbm3 * 0.33 + lotH * 0.15;
+              const concStart = (ac.style === "nweurope" || ac.style === "mediterranean") ? 1900 : 1925;
+              const concWave = curYear <= concStart ? 0.0 : Math.min(1.0, (curYear - concStart) / 115.0);
+              const isConcrete = concWave > 0.02 && islandSeed < (concWave * (1.05 - corePreserv * 0.72));
+              const indStart = ac.style === "nweurope" ? 1780 : (ac.style === "eastasia" ? 1868 : 1830);
+              const indWave = curYear <= indStart ? 0.0 : Math.min(1.0, (curYear - indStart) / 130.0);
+              const isIndustrial = !isConcrete && indWave > 0.02 && islandSeed < (indWave * (1.02 - corePreserv * 0.45));
+
+              if (isBoulevard || isPiazza) {
+                const br = isPiazza ? (ac.style === "islamic" ? 214 : 198) : (isConcrete ? 150 : 192);
+                const bg = isPiazza ? (ac.style === "islamic" ? 194 : 186) : (isConcrete ? 154 : 180);
+                const bb = isPiazza ? (ac.style === "islamic" ? 150 : 158) : (isConcrete ? 160 : 152);
+                const bMix = Math.min(0.86, dens * 0.92);
+                r = r * (1 - bMix) + (br + (fbm5 - 0.5) * 12) * bMix;
+                g = g * (1 - bMix) + (bg + (fbm5 - 0.5) * 12) * bMix;
+                b = b * (1 - bMix) + (bb + (fbm5 - 0.5) * 10) * bMix;
+              } else if (lotH < dens * 0.95 + 0.08) {
+                let ur, ug, ub;
+                if (isStreet) {
+                  ur = isConcrete ? 124 : (ac.style === "islamic" ? 176 : 146);
+                  ug = isConcrete ? 128 : (ac.style === "islamic" ? 158 : 138);
+                  ub = isConcrete ? 134 : (ac.style === "islamic" ? 124 : 118);
+                } else if (isCourtyard) {
+                  ur = (lotH > 0.62) ? 92 : 172;
+                  ug = (lotH > 0.62) ? 116 : 160;
+                  ub = (lotH > 0.62) ? 66  : 132;
+                } else {
+                  const sunSide = ((blx + bly) < 1.02 ? 15 : -15) + (lotH - 0.5) * 24;
+                  if (isConcrete) {
+                    // 20th/21st c. concrete, glass & flat-roof modernist islands
+                    const modT = (bcx * 7 + bcy * 13) & 3;
+                    ur = (modT === 0 ? 144 : (modT === 1 ? 126 : 158)) + sunSide;
+                    ug = (modT === 0 ? 148 : (modT === 1 ? 136 : 156)) + sunSide;
+                    ub = (modT === 0 ? 154 : (modT === 1 ? 148 : 154)) + sunSide;
+                  } else if (isIndustrial) {
+                    const indT = (bcx * 5 + bcy * 11) & 2;
+                    ur = (indT === 0 ? 158 : (ac.style === "mediterranean" ? 172 : 118)) + sunSide;
+                    ug = (indT === 0 ? 96  : (ac.style === "mediterranean" ? 104 : 116)) + sunSide * 0.7;
+                    ub = (indT === 0 ? 78  : (ac.style === "mediterranean" ? 76  : 122)) + sunSide * 0.6;
+                  } else if (ac.style === "eastasia") {
+                    // Dark charcoal/slate-blue curved ceramic tile roofs + vermilion imperial/temple halls!
+                    if (lotH < 0.08) { ur = 178 + sunSide; ug = 74 + sunSide * 0.5; ub = 56 + sunSide * 0.4; }
+                    else { ur = 86 + sunSide; ug = 94 + sunSide; ub = 106 + sunSide; }
+                  } else if (ac.style === "islamic") {
+                    // Warm sun-baked mudbrick, sand-ochre flat courtyard roofs + turquoise-tiled mosque domes!
+                    if (lotH < 0.05) { ur = 64 + sunSide; ug = 152 + sunSide; ub = 156 + sunSide; }
+                    else { ur = 198 + sunSide; ug = 172 + sunSide * 0.8; ub = 132 + sunSide * 0.6; }
+                  } else if (ac.style === "southasia") {
+                    // Red sandstone, warm ochre plaster & terracotta bazaar roofs
+                    if (lotH < 0.14) { ur = 186 + sunSide; ug = 104 + sunSide * 0.7; ub = 78 + sunSide * 0.5; }
+                    else { ur = 194 + sunSide; ug = 156 + sunSide * 0.8; ub = 112 + sunSide * 0.6; }
+                  } else if (ac.style === "seasia") {
+                    // Warm teak, thatch & golden-sandstone temple compounds
+                    ur = (lotH < 0.10 ? 196 : 146) + sunSide;
+                    ug = (lotH < 0.10 ? 162 : 112) + sunSide * 0.8;
+                    ub = (lotH < 0.10 ? 84  : 74 ) + sunSide * 0.5;
+                  } else if (ac.style === "african") {
+                    // Warm adobe, terracotta earth & whitewashed limestone courtyards
+                    ur = (lotH < 0.15 ? 206 : 182) + sunSide;
+                    ug = (lotH < 0.15 ? 194 : 134) + sunSide * 0.8;
+                    ub = (lotH < 0.15 ? 166 : 94 ) + sunSide * 0.6;
+                  } else if (ac.style === "mediterranean") {
+                    // Roman/Med terracotta tile + travertine forums/palazzi
+                    if (lotH < 0.12) { ur = 208 + sunSide; ug = 196 + sunSide; ub = 168 + sunSide; }
+                    else { ur = 190 + sunSide; ug = 102 + sunSide * 0.7; ub = 66 + sunSide * 0.5; }
+                  } else {
+                    // NW / Central Europe: weathered clay tile, timber-frame & slate
+                    ur = 142 + sunSide; ug = 102 + sunSide * 0.7; ub = 80 + sunSide * 0.5;
+                  }
+                }
+                const uBlend = Math.min(0.92, dens * 1.15);
+                r = r * (1 - uBlend) + ur * uBlend;
+                g = g * (1 - uBlend) + ug * uBlend;
+                b = b * (1 - uBlend) + ub * uBlend;
+              }
+              break;
             }
           }
 
@@ -3885,6 +3895,7 @@ class AtlasApp {
         }
       }
       this.satCtx.putImageData(this.satImg, 0, 0);
+      this._satTerrainKey = satKey;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.satCanvas, 0, 0, W, H);
     }
@@ -4559,12 +4570,11 @@ class AtlasApp {
         const isZeroNet = this.opts.polities && this.netWeight <= 0.05;
 
         if (this.zoom >= 7.5) {
-          const hasMetro = this.zoom >= 18 && this.metroCorridors && this.metroCorridors.aliases && this.metroCorridors.aliases[nd.name.toLowerCase()];
-          if (!hasMetro) {
-            // Subtle organic fractal pixel-art settlement cluster (ZERO fried-egg disc or white ring!)
+          // At 14x+, the universal fractal terrain shader renders every city's organic regional conurbation directly!
+          if (this.zoom < 14 || urbK < 8) {
             const pSz = Math.max(2, Math.min(3, Math.round(1.5 + Math.log1p(this.zoom) * 0.35)));
-            const nPx = Math.max(3, Math.min(14, Math.round(2.5 + Math.log1p(urbK) * 1.9)));
-            const spread = Math.max(3, Math.min(14, (2.2 + Math.log1p(urbK) * 1.6) * (this.zoom >= 30 ? 1.25 : 0.85)));
+            const nPx = Math.max(3, Math.min(12, Math.round(2.5 + Math.log1p(urbK) * 1.6)));
+            const spread = Math.max(3, Math.min(12, 2.2 + Math.log1p(urbK) * 1.4));
             const isMed = nd.lat < 45.5;
             const cA = yrShow < 1850 ? (isMed ? "#c46842" : "#996c52") : "#8b786c";
             const cB = yrShow < 1850 ? (isMed ? "#a85232" : "#735a48") : "#758290";
@@ -4609,7 +4619,19 @@ class AtlasApp {
           ctx.fillStyle = "rgba(255, 250, 235, 0.88)";
           ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.40), 0, Math.PI * 2); ctx.fill();
         }
-        // Real Python Particle Filter v5 Posterior & Residual Diagnostics (200 BCE - 1800 CE)
+        // Real Python Particle Filter v5 Posterior & Residual Diagnostics (200 BCE - 1800 CE, lazy-loaded on toggle!)
+        if (this.opts.pfResid && !this.pfRun && !this.pfLoading) {
+          this.pfLoading = true;
+          Promise.all([
+            this.fetchRetry("data/pf_run.json?v=5", 2).then((r) => r && r.ok ? r.json() : null),
+            this.fetchRetry("data/pf_posteriors.json?v=1", 2).then((r) => r && r.ok ? r.json() : null),
+          ]).then(([pf, pfp]) => {
+            if (pf) this.pfRun = pf;
+            if (pfp) this.pfPosteriors = pfp.eras;
+            this.staticFrameKey = null;
+            this.render();
+          }).catch(() => {});
+        }
         const pfMaxYr = this.pfRun && this.pfRun.years ? this.pfRun.years[this.pfRun.years.length - 1] : 800;
         if (this.opts.pfResid && this.pfRun && yrShow >= -200 && yrShow <= pfMaxYr && nd.id < this.pfRun.n_nodes) {
           const pfT = Math.max(0, Math.min(this.pfRun.years.length - 1, Math.round((yrShow + 200) / 10)));
@@ -4902,20 +4924,21 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. Real Ground-Truth OSM Historic Core Street Network (Rome, London, Paris, Constantinople... zoom >= 700x, ZERO city plate!)
-    if (this.zoom >= 700 && this.osmOldTowns && this.mode !== "plague") {
-      this.drawRealHistoricStreets(ctx, W, H);
+    // 6f. On-demand lazy load & draw Real OSM Historic Core Street Network (zoom >= 500x, lean startup!)
+    if (this.zoom >= 500 && this.mode !== "plague") {
+      if (this.osmOldTowns) {
+        this.drawRealHistoricStreets(ctx, W, H);
+      } else if (!this.osmLoading) {
+        this.osmLoading = true;
+        this.fetchRetry("data/osm_oldtowns.json?v=1", 2).then((r) => r && r.ok ? r.json() : null).then((osm) => {
+          if (osm) { this.osmOldTowns = osm.cities || {}; this.staticFrameKey = null; this.render(); }
+        }).catch(() => {});
+      }
     }
 
     // 6g. True-Coordinate Era-Evolving Great Historical Monuments in Top-Down Pixel Art (zoom >= 320x!)
     if (this.zoom >= 320 && this.mode !== "plague") {
       this.drawGreatMonuments(ctx, W, H);
-    }
-
-    // 6g. Clean Satellite Town & Historic Landmark Labels for Metro Basins (zoom >= 48x!)
-    //     (Roads, rivers, urban cores, outbuildings & conurbations are now rendered directly inside the fractal terrain shader!)
-    if (this.zoom >= 48 && this.cityRasterIndex && this.mode !== "plague") {
-      this.drawMetroLabelsOnly(ctx, W, H);
     }
 
     // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
@@ -6663,7 +6686,7 @@ class AtlasApp {
       }
       const wasDrag = this.dragging && this.dragMoved;
       this.dragging = false;
-      if (wasDrag && this.projection === "globe") this.render();
+      if (wasDrag) { this.staticFrameKey = null; this.render(); }
     });
 
     this.canvas.addEventListener("wheel", (e) => {
