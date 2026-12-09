@@ -439,22 +439,22 @@
         }
       }
 
-      // Crisp Pale-Stone / White Real-OSM Motorway, Orbital Ring-Road (M25 / Peripherique / GRA) & Trunk Highway Skeleton!
-      // Laces Greater London, Southern England, Paris, China, US East Coast with London's exact internal arterial aesthetic!
-      if (rdHere > 0u && uZoom >= 14.0) {
-        bool showRd = (rdHere == 3u && uCurYear >= 1945.0)
-          || (rdHere == 2u && (uCurYear >= 1820.0 || (uCurYear >= -200.0 && epBi >= eraCut - 4.0)))
-          || (rdHere == 1u && uCurYear >= 1880.0 && epBi >= eraCut - 6.0 && uZoom >= 32.0);
-        if (showRd) {
-          // Sub-pixel spine thinning at high zoom so highways stay crisp & fine-grained (never giant 2km blocks!)
-          float spHalf = uZoom <= 80.0 ? 0.50 : max(0.08, 0.50 * (80.0 / uZoom));
-          float dSp = min(abs(ufx - 0.5), abs(ufy - 0.5));
-          if (dSp <= spHalf) {
-            vec3 rCol = rdHere == 3u ? vec3(230.0, 226.0, 214.0)
-              : (rdHere == 2u ? vec3(212.0, 206.0, 190.0) : vec3(196.0, 190.0, 174.0));
-            float rA = (rdHere == 3u ? 0.84 : (rdHere == 2u ? 0.64 : 0.44)) * clamp((uZoom - 14.0) / 28.0, 0.0, 1.0);
-            col = mix(col, rCol, rA);
-          }
+      // Smooth, continuous Pale-Stone / White Real-OSM Motorway & Ring-Road Skeleton (M25 / Peripherique / GRA / I-95!)
+      // Strictly bilinearly interpolated across major motorways (rd==3) & trunks (rd==2) — NEVER a per-texel '+' waffle lattice!
+      if (uZoom >= 14.0 && uZoom < 165.0) {
+        float m00 = (p00 >> 6u) == 3u ? 1.0 : 0.0, m10 = (p10 >> 6u) == 3u ? 1.0 : 0.0;
+        float m01 = (p01 >> 6u) == 3u ? 1.0 : 0.0, m11 = (p11 >> 6u) == 3u ? 1.0 : 0.0;
+        float t00 = (p00 >> 6u) == 2u ? 1.0 : 0.0, t10 = (p10 >> 6u) == 2u ? 1.0 : 0.0;
+        float t01 = (p01 >> 6u) == 2u ? 1.0 : 0.0, t11 = (p11 >> 6u) == 2u ? 1.0 : 0.0;
+        float motBi = mix(mix(m00, m10, ufx), mix(m01, m11, ufx), ufy);
+        float trkBi = mix(mix(t00, t10, ufx), mix(t01, t11, ufx), ufy);
+        float rdZFade = clamp((uZoom - 14.0) / 24.0, 0.0, 1.0) * (uZoom <= 110.0 ? 1.0 : clamp((165.0 - uZoom) / 55.0, 0.0, 1.0));
+        if (uCurYear >= 1945.0 && motBi > 0.48) {
+          float mA = clamp((motBi - 0.48) * 2.4, 0.0, 1.0) * 0.78 * rdZFade;
+          col = mix(col, vec3(230.0, 226.0, 214.0), mA);
+        } else if (uCurYear >= 1820.0 && trkBi > 0.52) {
+          float tA = clamp((trkBi - 0.52) * 2.4, 0.0, 1.0) * 0.54 * rdZFade;
+          col = mix(col, vec3(212.0, 206.0, 190.0), tA);
         }
       }
     }
