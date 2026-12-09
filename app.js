@@ -180,7 +180,7 @@ class AtlasApp {
     ]);
     const [tactRes, rivRes, subRes, hydeBinRes] = await Promise.all([
       this.fetchRetry("data/tactile_earth.bin?v=3"),
-      this.fetchRetry("data/rivers.json?v=2"),
+      this.fetchRetry("data/rivers.json?v=3"),
       this.fetchRetry("data/substrate.json?v=2"),
       this.fetchRetry("data/hyde_clear.bin"),
     ]);
@@ -226,6 +226,9 @@ class AtlasApp {
     this.cityMiniHfIndex = null;
     this.cityMiniHfData = new Map();
     this.cityMiniHfLoading = new Set();
+    this.regionHfIndex = null;
+    this.regionHfData = new Map();
+    this.regionHfLoading = new Set();
     this.coastHiRes = null;
     this.pfLoading = false;
     this._satTerrainKey = null;
@@ -253,7 +256,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -261,6 +264,7 @@ class AtlasApp {
         optJson("data/city_hf/index.json?v=1"),
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
+        optJson("data/region_hf/index.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -269,6 +273,7 @@ class AtlasApp {
       if (hfi) this.cityHfIndex = hfi;
       if (mhi) this.metroHfIndex = mhi;
       if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
+      if (rhi) this.regionHfIndex = rhi;
       this.fetchRetry("data/coast_hires.bin?v=1", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -4020,6 +4025,32 @@ class AtlasApp {
         }
       }
 
+      // Prepare 12 Regional Real-OSM Urban + Road + Harbour Rasters (lazy-loaded on demand at zNow >= 6x, ZERO startup cost!)
+      const activeRegions = [];
+      if (zNow >= 6.0 && this.regionHfIndex && this.regionHfIndex.regions) {
+        const [vgx0, vgy0] = this.screenToGrid(0, 0);
+        const [vgx1, vgy1] = this.screenToGrid(W, H);
+        const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
+        const minGy = Math.min(vgy0, vgy1) - 0.5, maxGy = Math.max(vgy0, vgy1) + 0.5;
+        const rList = this.regionHfIndex.regions;
+        for (let ri = 0; ri < rList.length; ri++) {
+          const meta = rList[ri];
+          if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
+          const buf = this.regionHfData.get(meta.id);
+          if (buf) {
+            activeRegions.push({ id: meta.id, meta, buf, w: meta.w, h: meta.h, style: meta.style || "nweurope" });
+          } else if (!this.regionHfLoading.has(meta.id)) {
+            this.regionHfLoading.add(meta.id);
+            this.fetchRetry(`data/region_hf/${encodeURIComponent(meta.id)}.bin?v=1`, 2)
+              .then((res) => res && res.ok ? res.arrayBuffer() : null)
+              .then((ab) => {
+                this.regionHfLoading.delete(meta.id);
+                if (ab) { this.regionHfData.set(meta.id, new Uint8Array(ab)); scheduleHfRedraw(); }
+              }).catch(() => { this.regionHfLoading.delete(meta.id); });
+          }
+        }
+      }
+
       // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
       const miniVis = zNow <= 10.0 ? 0.0 : Math.min(1.0, (zNow - 10.0) / 10.0);
@@ -4228,6 +4259,33 @@ class AtlasApp {
             : (landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
                + (useF4 ? (fbm4 - 0.5) * 0.036 : 0) + (useF5 ? (fbm5 - 0.5) * 0.020 : 0)
                + (useF6 ? (fbm6 - 0.5) * 0.011 : 0) + (useF7 ? (fbm7 - 0.5) * 0.006 : 0));
+
+          // Real-OSM Regional Harbour & Estuary Carving (Sydney Harbour + Sydney Heads, SF Bay, Tokyo Bay, NY Harbor, Auckland, etc.):
+          // Ensures narrow coastal rias and estuaries open cleanly into the ocean with ZERO stranded inland water puddles!
+          let regSample = 0, regStyle = null, regU = 0, regV = 0, regW = 0, regH = 0;
+          if (activeRegions.length) {
+            for (let ri = 0; ri < activeRegions.length; ri++) {
+              const rg = activeRegions[ri];
+              const rm = rg.meta;
+              if (gx < rm.gx0 || gx > rm.gx1 || gy < rm.gy0 || gy > rm.gy1) continue;
+              const ruf = (gx - rm.gx0) / (rm.gx1 - rm.gx0);
+              const rvf = (gy - rm.gy0) / (rm.gy1 - rm.gy0);
+              const rx = Math.max(0, Math.min(rg.w - 1, Math.floor(ruf * rg.w)));
+              const ry = Math.max(0, Math.min(rg.h - 1, Math.floor(rvf * rg.h)));
+              regSample = rg.buf[ry * rg.w + rx];
+              regStyle = rg.style;
+              regU = ruf; regV = rvf; regW = rg.w; regH = rg.h;
+              const wBits = regSample & 3;
+              if (wBits === 2) {
+                // Real OSM ocean/harbour/estuary -> carve straight into ocean bathymetry!
+                coastVal = Math.min(coastVal, 0.34);
+              } else if (wBits === 0 && coastVal < 0.48 && landBi > 0.10) {
+                // Preserve real OSM coastal peninsulas/headlands (e.g. Sydney North/South Head, Manhattan, Hong Kong Island)
+                coastVal = Math.max(coastVal, 0.53);
+              }
+              break;
+            }
+          }
 
           // Seamless OSM-to-Terrain Coastline Morphing inside active flagship metros (Thames Estuary, Ostia/Tyrrhenian, Bosphorus, Attica):
           // Smoothly blends coarse 22km terrain.bin coastVal toward the real z=11 OSM land/sea mask so estuaries reach open sea
@@ -4565,6 +4623,124 @@ class AtlasApp {
               r = r * (1 - sMix) + (ur + sLit) * sMix;
               g = g * (1 - sMix) + (ug + sLit * 0.9) * sMix;
               b = b * (1 - sMix) + (ub + sLit * 0.8) * sMix;
+            }
+          }
+
+          // 0) ONE-PASS REGIONAL REAL-OSM URBAN + ROAD + RIVER LAYER (China, US Eastern Seaboard, England, Europe, Japan, India, Sydney!)
+          //    Renders real OSM urban footprints & road networks with the EXACT SAME 3D NW-lit heightmap building-block grammar as city_hf!
+          let handledByRegion = false;
+          if (regSample !== 0) {
+            const wBits = regSample & 3;
+            const urbQ = (regSample >> 2) & 7;
+            const rdBits = (regSample >> 5) & 3;
+            const isHub = (regSample >> 7) & 1;
+
+            // Real OSM regional rivers/lakes (connects seamlessly to 10m rivers & metro_hf!)
+            if (wBits === 1) {
+              const hiR = ((Math.floor(gx * 240) + Math.floor(gy * 240)) % 5) === 0 && hash2(Math.floor(gx * 120), Math.floor(gy * 120), 41) > 0.62;
+              r = hiR ? 54 : 32; g = hiR ? 110 : 82; b = hiR ? 148 : 122;
+              handledByRegion = true;
+            } else {
+              // Historical era gating so ancient/medieval eras light up historic cores while modern eras bloom into full megaregions!
+              let showUrb = false;
+              if (urbQ > 0) {
+                if (curYear >= 1945) showUrb = true;
+                else if (curYear >= 1820) showUrb = (urbQ >= 2 && (hClear > 0.05 || isHub));
+                else if (curYear >= 1500) showUrb = (hClear > 0.08 && (isHub ? urbQ >= 3 : urbQ >= 5));
+                else showUrb = (hClear > 0.12 && (isHub ? urbQ >= 4 : urbQ >= 6));
+              }
+              const showRd = rdBits > 0 && (
+                (rdBits === 3 && curYear >= 1945) ||
+                (rdBits === 2 && (curYear >= 1820 || (curYear >= -200 && hClear > 0.22))) ||
+                (rdBits === 1 && (curYear >= 1880 || (curYear >= 1000 && hClear > 0.30)))
+              );
+
+              if (showUrb) {
+                handledByRegion = true;
+                const st = regStyle || "nweurope";
+                const isModSub = curYear >= 1920 && urbQ <= 3;
+                let ur, ug, ub;
+                if (zNow >= 140) {
+                  // Unified 3D NW-lit pixel-art heightmap building-block grammar (matches city_hf & metro_hf!)
+                  const qx = Math.floor(gx * 24), qy = Math.floor(gy * 24);
+                  const qi = (qx * 7 + qy * 13) & 3;
+                  const bScale = zNow >= 420 ? 185.0 : 125.0;
+                  const brx = (gx * QCOS[qi] - gy * QSIN[qi]) * bScale;
+                  const bry = (gx * QSIN[qi] + gy * QCOS[qi]) * bScale;
+                  const bix = Math.floor(brx), biy = Math.floor(bry);
+                  const blx = brx - bix, bly = bry - biy;
+                  const cellH = hash2(bix, biy, 577);
+                  const mergeX = hash2(bix >> 1, biy, 619) > 0.56 && (bix & 1) === 1;
+                  const mergeY = hash2(bix, biy >> 1, 631) > 0.56 && (biy & 1) === 1;
+                  // Lower-density suburbs leave organic green gardens/parks between street blocks
+                  const openProb = urbQ >= 5 ? 0.08 : (urbQ >= 3 ? 0.24 : 0.42);
+                  if (cellH < openProb) {
+                    const isTree = hash2(bix, biy, 719) > 0.55;
+                    ur = isTree ? 54 : 84; ug = isTree ? 86 : 114; ub = isTree ? 42 : 62;
+                  } else if ((!mergeX && blx < 0.14) || (!mergeY && bly < 0.14)) {
+                    const sh = ((!mergeX && blx < 0.07) || (!mergeY && bly < 0.07)) ? 0.72 : 1.0;
+                    ur = (curYear >= 1910 ? 194 : 214) * sh;
+                    ug = (curYear >= 1910 ? 188 : 200) * sh;
+                    ub = (curYear >= 1910 ? 176 : 168) * sh;
+                  } else {
+                    const dNW = Math.min(mergeX ? 0.5 : (blx - 0.14), mergeY ? 0.5 : (bly - 0.14));
+                    const dSE = Math.min(1.0 - blx, 1.0 - bly);
+                    const dEdge = Math.min(dNW, dSE);
+                    if (dEdge > 0.22 && cellH > 0.36) {
+                      const inSh = dNW < 0.30 ? 0.68 : 1.0;
+                      if (cellH > 0.66) { ur = 80 * inSh; ug = 114 * inSh; ub = 58 * inSh; }
+                      else { ur = 202 * inSh; ug = 188 * inSh; ub = 156 * inSh; }
+                    } else {
+                      const subRoof = cellH > 0.58 ? 1 : 0;
+                      if (isModSub && cellH > 0.52) { ur = subRoof ? 146 : 164; ug = subRoof ? 150 : 158; ub = subRoof ? 156 : 152; }
+                      else if (st === "eastasia") { ur = subRoof ? 104 : 92; ug = subRoof ? 110 : 98; ub = subRoof ? 122 : 112; }
+                      else if (st === "islamic") { ur = subRoof ? 186 : 204; ug = subRoof ? 154 : 174; ub = subRoof ? 108 : 126; }
+                      else if (st === "southasia") { ur = subRoof ? 186 : 196; ug = subRoof ? 110 : 156; ub = subRoof ? 82 : 114; }
+                      else if (st === "nweurope") { ur = subRoof ? 152 : 128; ug = subRoof ? 100 : 114; ub = subRoof ? 86 : 110; }
+                      else { ur = subRoof ? 178 : 198; ug = subRoof ? 84 : 98; ub = subRoof ? 54 : 64; }
+                      const slopeLit = dNW <= dSE ? 20 : -18;
+                      const ridge = Math.abs(dNW - dSE) < 0.045 ? 10 : 0;
+                      ur += slopeLit + ridge; ug += (slopeLit + ridge) * 0.90; ub += (slopeLit + ridge) * 0.78;
+                    }
+                  }
+                } else {
+                  // Crisp satellite pixel-art urban conurbation at regional zoom (6x -> 140x, zero TV static!)
+                  const densW = Math.min(1.0, urbQ / 6.0);
+                  const txU = Math.floor(gx * 65), tyU = Math.floor(gy * 65);
+                  const tLit = (hash2(txU, tyU, 521) - 0.5) * 24 + (hash2(txU - 1, tyU - 1, 521) > 0.74 ? -14 : 0);
+                  if (st === "eastasia") { ur = 116 + densW * 26; ug = 120 + densW * 22; ub = 128 + densW * 20; }
+                  else if (st === "islamic") { ur = 188 + densW * 16; ug = 160 + densW * 14; ub = 118 + densW * 12; }
+                  else if (st === "southasia") { ur = 176 + densW * 18; ug = 138 + densW * 16; ub = 104 + densW * 12; }
+                  else if (st === "nweurope") { ur = 144 + densW * 32; ug = 136 + densW * 28; ub = 128 + densW * 24; }
+                  else { ur = 176 + densW * 22; ug = 108 + densW * 18; ub = 80 + densW * 14; }
+                  ur += tLit; ug += tLit * 0.92; ub += tLit * 0.85;
+                }
+                const uBlend = Math.min(0.92, 0.42 + (urbQ / 7.0) * 0.50);
+                r = r * (1 - uBlend) + ur * uBlend;
+                g = g * (1 - uBlend) + ug * uBlend;
+                b = b * (1 - uBlend) + ub * uBlend;
+              }
+
+              // Real OSM regional motorway/trunk/primary road network cutting cleanly through cities & countryside!
+              if (showRd) {
+                // Keep road thin at close zoom (only paint center spine of the z8 texel when zNow >= 180x!)
+                let onSpine = true;
+                if (zNow >= 180) {
+                  const subX = Math.abs((regU * regW) % 1.0 - 0.5);
+                  const subY = Math.abs((regV * regH) % 1.0 - 0.5);
+                  const spH = rdBits === 3 ? 0.22 : (rdBits === 2 ? 0.16 : 0.12);
+                  onSpine = (subX <= spH || subY <= spH);
+                }
+                if (onSpine) {
+                  const rr = rdBits === 3 ? 214 : (rdBits === 2 ? 204 : 188);
+                  const rg = rdBits === 3 ? 210 : (rdBits === 2 ? 194 : 178);
+                  const rb = rdBits === 3 ? 198 : (rdBits === 2 ? 172 : 154);
+                  const rdA = rdBits === 3 ? 0.78 : (rdBits === 2 ? 0.62 : 0.46);
+                  r = r * (1 - rdA) + rr * rdA;
+                  g = g * (1 - rdA) + rg * rdA;
+                  b = b * (1 - rdA) + rb * rdA;
+                }
+              }
             }
           }
 
