@@ -1667,7 +1667,9 @@ class AtlasApp {
       //     - 4 tapering tiers driven by BOTH segment span AND local HYDE rural/urban embedding density
       //       (hydeClear) so regions deeply embedded in a civilization bloom with rich space-filling
       //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
-      if (this.histRoads && z >= 2.2 && this.netWeight > 0.05) {
+      // 0a. Macro-only DARMC & al-Thurayya archaeological road density (fades out cleanly by z >= 16x so regional/city zoom
+      //     uses ONE unified, connected pixel-art polity road network with ZERO duplicate spaghetti lines and ZERO CPU tax!)
+      if (this.histRoads && z >= 2.2 && z < 16.0 && this.netWeight > 0.05) {
         const curYrH = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -3870,7 +3872,7 @@ class AtlasApp {
           if (buf) {
             const popK = this.getCityUrbanK(meta.id, curYear);
             if (popK < 2) continue;
-            const eraCut = Math.max(26, Math.min(232, Math.round(272 - Math.log1p(Math.max(3, popK)) * 25.5)));
+            const eraCut = Math.max(26, Math.min(224, Math.round(256 - Math.log1p(Math.max(3, popK)) * 25.0)));
             activeMiniHfs.push({ id: meta.id, meta, buf, w: meta.w || 64, h: meta.h || 64, style: meta.style || "mediterranean", eraCut, popK });
           } else if (!isMoving && !this.cityMiniHfLoading.has(cid) && this.cityMiniHfLoading.size < 16) {
             this.cityMiniHfLoading.add(cid);
