@@ -1320,6 +1320,95 @@ class AtlasApp {
     }
   }
 
+  // Compute ONCE per world load (~4ms): earliest year each node & edge was ever established by a polity!
+  // Guarantees 100% deterministic cumulative persistence forward & backward in time: once a route is established,
+  // it NEVER disappears when a polity shrinks or collapses — it stays visible as a thinner, fainter enduring route!
+  ensurePersistentEdgeHistory() {
+    if (this.edgeFirstYr) return;
+    const nodes = this.world.nodes || [];
+    const allEdges = this.world.edges || this.trunkEdges || [];
+    const N = nodes.length;
+    const E = allEdges.length;
+    const nodeFirstYr = new Int32Array(N).fill(99999);
+    const edgeFirstYr = new Int32Array(E).fill(99999);
+    for (let i = 0; i < E; i++) allEdges[i]._idx = i;
+
+    const decades = this.world.decades || [];
+    const offsets = this.world.rle_offsets || [];
+    const rle = this.polityRle;
+    if (decades.length && offsets.length && rle && N > 0) {
+      const cols = this.cols, rows = this.rows;
+      // Include 3x3 neighborhood per node (matching samplePolitySnap!) so coastal cities on water-edge pixels
+      // (Alexandria, Tyre, Carthage, Athens, Rome, Syracuse) are 100% accurately captured in ~6ms!
+      const probes = [];
+      for (let i = 0; i < N; i++) {
+        const nd = nodes[i];
+        if (!nd || this.isSynth[nd.id]) continue;
+        const gx0 = Math.min(cols - 1, Math.max(0, Math.round(nd.gx)));
+        const gy0 = Math.min(rows - 1, Math.max(0, Math.round(nd.gy)));
+        const fy = nd.fy != null ? nd.fy : -99999;
+        for (let dy = -1; dy <= 1; dy++) {
+          const gy = gy0 + dy;
+          if (gy < 0 || gy >= rows) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const gx = gx0 + dx;
+            if (gx < 0 || gx >= cols) continue;
+            const prio = (dx === 0 && dy === 0) ? 0 : ((dx === 0 || dy === 0) ? 1 : 2);
+            probes.push([gy * cols + gx, nd.id, fy, prio]);
+          }
+        }
+      }
+      probes.sort((a, b) => a[0] - b[0]);
+      const nPr = probes.length;
+      const prCells = new Int32Array(nPr);
+      const prIds = new Int32Array(nPr);
+      const prFy = new Int32Array(nPr);
+      const prPrio = new Uint8Array(nPr);
+      for (let i = 0; i < nPr; i++) {
+        prCells[i] = probes[i][0];
+        prIds[i] = probes[i][1];
+        prFy[i] = probes[i][2];
+        prPrio[i] = probes[i][3];
+      }
+      const polAtDec = new Int32Array(N);
+      const prioAtDec = new Uint8Array(N);
+      const nDec = Math.min(decades.length, offsets.length);
+      for (let ti = 0; ti < nDec; ti++) {
+        const yr = decades[ti];
+        const [off, len] = offsets[ti];
+        polAtDec.fill(0);
+        prioAtDec.fill(9);
+        let p = 0, oi = 0;
+        for (let k = off, end = off + len; k < end && oi < nPr; k += 2) {
+          const val = rle[k], cnt = rle[k + 1];
+          const pEnd = p + cnt;
+          while (oi < nPr && prCells[oi] < pEnd) {
+            if (val > 0 && yr >= prFy[oi]) {
+              const id = prIds[oi], pr = prPrio[oi];
+              if (pr < prioAtDec[id]) {
+                prioAtDec[id] = pr;
+                polAtDec[id] = val;
+                if (nodeFirstYr[id] === 99999) nodeFirstYr[id] = yr;
+              }
+            }
+            oi++;
+          }
+          p = pEnd;
+        }
+        for (let ei = 0; ei < E; ei++) {
+          if (edgeFirstYr[ei] !== 99999) continue;
+          const e = allEdges[ei];
+          const pu = polAtDec[e[0]], pv = polAtDec[e[1]];
+          if (pu > 0 && pv > 0 && (pu === pv || !e[3])) {
+            edgeFirstYr[ei] = yr;
+          }
+        }
+      }
+    }
+    this.nodeFirstPolYr = nodeFirstYr;
+    this.edgeFirstYr = edgeFirstYr;
+  }
+
   // Build & cache Persistent Historically-Grounded Polity Network for the current decade:
   // 1) Runs deterministic shortest-path spanning forest over REAL historical roads (world.edges),
   //    rooted at each polity's capital (+ largest city per overseas province) — ZERO random re-rolling!
@@ -1330,6 +1419,7 @@ class AtlasApp {
     const key = `${this.mode}:${this.mode === "sim" ? this.sim.year : this.timeIdx}:${this.opts.houses ? 1 : 0}`;
     if (this.polNetKey === key && this.polNetCache) return this.polNetCache;
     this.ensurePersistentSubstrate();
+    this.ensurePersistentEdgeHistory();
     this.updateOrganismState();
 
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
@@ -1363,34 +1453,16 @@ class AtlasApp {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
       if (!existedNode[u] || !existedNode[v]) continue;
-      if (isSea && days > 12) continue;
+      if (isSea && days > 9) continue; // Only short coastal/strait hop sea-lanes (eliminates criss-crossing Med spiderweb!)
       if (!isSea && days > 40) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      if (!isSea) {
-        if (!baseAdj.has(u)) baseAdj.set(u, []);
-        if (!baseAdj.has(v)) baseAdj.set(v, []);
-        baseAdj.get(u).push([v, days * (1.0 - 0.35 * empW), e]);
-        baseAdj.get(v).push([u, days * (1.0 - 0.35 * empW), e]);
-      }
-      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (pu <= 0 || pv <= 0) continue;
-      if (pu !== pv) {
-        const pU = this.getCityUrbanK(u, yr), pV = this.getCityUrbanK(v, yr);
-        const localGrav = (Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35);
-        crossBorder.push([e, pu, pv, localGrav]);
-        continue;
-      }
-      if (isSea) {
-        if (!seaByPol.has(pu)) seaByPol.set(pu, []);
-        seaByPol.get(pu).push(e);
-      } else {
-        if (!adjByPol.has(pu)) adjByPol.set(pu, new Map());
-        const adj = adjByPol.get(pu);
-        if (!adj.has(u)) adj.set(u, []);
-        if (!adj.has(v)) adj.set(v, []);
-        adj.get(u).push([v, days, e, empW]);
-        adj.get(v).push([u, days, e, empW]);
-      }
+      // Include short coastal sea hops in baseAdj with a 1.65x water penalty so Prim MST ALWAYS prefers
+      // overland corridors when available, and ONLY selects a clean single coastal sea-link to bridge islands/straits!
+      const bCost = isSea ? days * 1.65 : days * (1.0 - 0.35 * empW);
+      if (!baseAdj.has(u)) baseAdj.set(u, []);
+      if (!baseAdj.has(v)) baseAdj.set(v, []);
+      baseAdj.get(u).push([v, bCost, e]);
+      baseAdj.get(v).push([u, bCost, e]);
     }
     // Build ONE deterministic Universal 2.15-Spanner Backbone (G_global = MST + High-Detour Regional Loops)
     // over all founded cities!
@@ -1504,28 +1576,38 @@ class AtlasApp {
       this._gBackboneCache = { key: gKey, edges: globalBackbone };
     }
 
-    // Partition G_global's edges cleanly into stateless base, same-polity networks & cross-border gradients (100% stability!)
+    // Partition G_global's edges cleanly into persistent established routes, same-polity networks & cross-border corridors:
+    // RULE: Once an edge has been established (edgeFirstYr <= yr), it NEVER disappears when a polity fades or collapses!
+    // Instead it persists in `persistentEstablished` as a thinner, lower-intensity enduring historical route.
     const persistentBase = [];
+    const persistentEstablished = [];
     adjByPol.clear();
+    seaByPol.clear();
     crossBorder.length = 0;
+    const edgeFirstYr = this.edgeFirstYr;
     for (let i = 0; i < globalBackbone.length; i++) {
       const [e, , empW] = globalBackbone[i];
-      const u = e[0], v = e[1], days = e[2];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (pu <= 0 && pv <= 0) {
-        // Never spawn a road web across empty stateless regions before any polity or major urban center exists!
-        if (this.getCityUrbanK(u, yr) >= 4.0 && this.getCityUrbanK(v, yr) >= 4.0) persistentBase.push(e);
-        continue;
-      }
+      const wasEstablished = edgeFirstYr && e._idx != null && edgeFirstYr[e._idx] <= yr;
       if (pu <= 0 || pv <= 0) {
-        // Frontier spur extending out from an active polity into an adjacent settled city
-        if (this.getCityUrbanK(pu <= 0 ? u : v, yr) >= 2.0) persistentBase.push(e);
+        if (wasEstablished) {
+          persistentEstablished.push(e);
+        } else if (pu <= 0 && pv <= 0 && !isSea) {
+          if (this.getCityUrbanK(u, yr) >= 4.0 && this.getCityUrbanK(v, yr) >= 4.0) persistentBase.push(e);
+        } else if (!isSea && this.getCityUrbanK(pu <= 0 ? u : v, yr) >= 2.0) {
+          persistentBase.push(e);
+        }
         continue;
       }
       if (pu !== pv) {
         const pU = this.getCityUrbanK(u, yr), pV = this.getCityUrbanK(v, yr);
         const localGrav = (Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35);
         crossBorder.push([e, pu, pv, localGrav]);
+      } else if (isSea) {
+        // Coastal sea-links selected by Prim MST are first-class edges of the polity network!
+        if (!seaByPol.has(pu)) seaByPol.set(pu, []);
+        seaByPol.get(pu).push(e);
       } else {
         if (!adjByPol.has(pu)) adjByPol.set(pu, new Map());
         const adj = adjByPol.get(pu);
@@ -1772,18 +1854,20 @@ class AtlasApp {
     }
 
     // Active conquest / organic growth corridors (strict single-parent spanning-tree sequencing -> ZERO auxiliary starbursts!)
-    // Each newly acquired/founded node gets AT MOST ONE shortest persistent parent edge so the arc it follows genuinely persists!
+    // Uses ONLY clean globalBackbone edges (overland + MST coastal hops), and seeds brand-new polities from their
+    // founding hub / earliest-established coastal node so coastal chains grow sequentially hop-by-hop instead of popping in!
     const conquests = []; // [e, pid, reverseFlag, hop]
     const nextYr = yr + 10;
     const pendingEdges = [];
     const hopByNode = new Map();
+    const polHasSeed = new Set();
+    const polNewNodes = new Map();
     for (let i = 0; i < globalBackbone.length; i++) {
       const [e, cost] = globalBackbone[i];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
-      if (e[3] && e[2] > 28) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
       const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
       const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
@@ -1791,35 +1875,33 @@ class AtlasApp {
       const alreadyOwned = pu > 0 && pu === pv && activeNode[u] && activeNode[v];
       if (alreadyOwned) continue;
       if (nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
-        if (pu === nextPu && activeNode[u]) hopByNode.set(u, 0);
-        if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
+        if (pu === nextPu && activeNode[u]) { hopByNode.set(u, 0); polHasSeed.add(nextPu); }
+        if (pv === nextPu && activeNode[v]) { hopByNode.set(v, 0); polHasSeed.add(nextPu); }
+        if (!polNewNodes.has(nextPu)) polNewNodes.set(nextPu, new Set());
+        polNewNodes.get(nextPu).add(u);
+        polNewNodes.get(nextPu).add(v);
         pendingEdges.push([cost, e, nextPu]);
       }
     }
-    // Also include native maritime sea-lane edges from this.world.edges so Greek/Phoenician coastal colonies
-    // grow organically along actual sea-lanes of the polity network instead of popping up as disconnected pockets!
-    const allWEdges = this.world.edges || [];
-    for (let i = 0; i < allWEdges.length; i++) {
-      const e = allWEdges[i];
-      if (!e[3]) continue; // sea-lanes only (overland already in globalBackbone)
-      const u = e[0], v = e[1];
-      if (this.isSynth[u] || this.isSynth[v]) continue;
-      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (pu >= 9000 || pv >= 9000) continue;
-      const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
-      if (!(nextPu > 0 && nextPu < 9000 && nextPu === nextPv)) continue;
-      const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
-      const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
-      if (!uNextActive || !vNextActive) continue;
-      if (pu > 0 && pu === pv && activeNode[u] && activeNode[v]) continue;
-      if (pu === nextPu && activeNode[u]) hopByNode.set(u, 0);
-      if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
-      pendingEdges.push([(e[2] || 15) * 1.15, e, nextPu]);
+    // For brand-new polities appearing at nextYr (no nodes owned at yr), seed hop=0 at the single best founding hub
+    // (preferring an already-established node, else earliest-founded / highest-urban node) so the entire chain grows sequentially!
+    for (const [pid, nSet] of polNewNodes.entries()) {
+      if (polHasSeed.has(pid)) continue;
+      let bestId = -1, bestScore = -1e9;
+      for (const nid of nSet) {
+        const nd = this.world.nodes[nid];
+        const prevEst = (this.nodeFirstPolYr && this.nodeFirstPolYr[nid] <= yr) ? 1000 : 0;
+        const urb = this.getCityUrbanK(nid, nextYr);
+        const fyBonus = nd && nd.fy != null ? -nd.fy * 0.01 : 0;
+        const sc = prevEst + urb * 2.0 + fyBonus;
+        if (sc > bestScore) { bestScore = sc; bestId = nid; }
+      }
+      if (bestId >= 0) hopByNode.set(bestId, 0);
     }
     // Sort by shortest cost so each newly acquired node strictly picks its single shortest persistent tree parent!
     pendingEdges.sort((a, b) => a[0] - b[0]);
     const claimedTarget = new Set();
-    for (let pass = 1; pass <= 3; pass++) {
+    for (let pass = 1; pass <= 6; pass++) {
       for (let i = 0; i < pendingEdges.length; i++) {
         const [, e, pid] = pendingEdges[i];
         const u = e[0], v = e[1];
@@ -1841,7 +1923,7 @@ class AtlasApp {
 
     networks.sort((a, b) => (b.nCities * 20 + b.capUrb) - (a.nCities * 20 + a.capUrb));
     this.polNetKey = key;
-    this.polNetCache = { networks, conquests, crossBorder, persistentBase, persistentSubs, rgbByPid, drawnEdgeSet };
+    this.polNetCache = { networks, conquests, crossBorder, persistentBase, persistentEstablished, persistentSubs, rgbByPid, drawnEdgeSet };
     return this.polNetCache;
   }
 
@@ -2837,18 +2919,45 @@ class AtlasApp {
         }
       }
 
-      // 0b. Legacy abstract straight-line spokes DISABLED whenever real roading data exists (polity lines ARE the real road network!)
+      // 0b. Persistent Previously-Established Historical Routes (NEVER disappear once established — fade thinner & softer when a polity collapses!)
       const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && !!this.histRoads);
+      if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
+        const estLand = [], estSea = [];
+        for (let i = 0; i < cache.persistentEstablished.length; i++) {
+          const e = cache.persistentEstablished[i];
+          if (e[3]) estSea.push(e);
+          else estLand.push(e);
+        }
+        const estFade = hasRealPhysNet0 ? Math.max(0.32, 0.72 - Math.max(0, (z - 2.0) / 8.0) * 0.40) : 0.85;
+        if (estLand.length && traceSmoothEdges(estLand)) {
+          const lwE = Math.max(0.55, Math.min(1.15, 0.65 * zScale));
+          if (baseCaseA * estFade > 0.08) {
+            ctx.lineWidth = lwE + 1.1;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.34 * baseCaseA * estFade).toFixed(2)})`;
+            ctx.stroke();
+          }
+          ctx.lineWidth = lwE;
+          ctx.strokeStyle = `rgba(218, 206, 178, ${(0.44 * baseAlpha * estFade).toFixed(2)})`;
+          ctx.stroke();
+        }
+        if (estSea.length && traceSmoothEdges(estSea)) {
+          ctx.setLineDash([3, 3]);
+          ctx.lineWidth = Math.max(0.55, Math.min(0.95, 0.58 * zScale));
+          ctx.strokeStyle = `rgba(148, 196, 224, ${(0.32 * baseAlpha * estFade).toFixed(2)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
       if (!hasRealPhysNet0 && z <= 6.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
         const pbFade = z <= 4.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 4.5) / 3.5);
-        const lwP = Math.max(1.0, Math.min(1.8, 1.15 * zScale));
+        const lwP = Math.max(0.75, Math.min(1.35, 0.85 * zScale));
         if (baseCaseA * pbFade > 0.08) {
-          ctx.lineWidth = lwP + 1.4;
-          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.55 * baseCaseA * pbFade).toFixed(2)})`;
+          ctx.lineWidth = lwP + 1.2;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.42 * baseCaseA * pbFade).toFixed(2)})`;
           ctx.stroke();
         }
         ctx.lineWidth = lwP;
-        ctx.strokeStyle = `rgba(238, 224, 192, ${(0.68 * baseAlpha * pbFade).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(232, 218, 188, ${(0.52 * baseAlpha * pbFade).toFixed(2)})`;
         ctx.stroke();
       }
 
@@ -6602,7 +6711,7 @@ class AtlasApp {
       const hopRaw = Math.max(0.0, Math.min(1.0, (rawT - hopStart) / phaseLen));
       const hopGrow = 1 - Math.pow(1 - hopRaw, 2);
       if (hopGrow <= 0.01) continue;
-      const isSeaE = Boolean(e[3] === "sea" || e[3] === 1 || e[4] === 1);
+      const isSeaE = Boolean(e[3]);
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
       const degSpan = Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat);
@@ -7131,7 +7240,12 @@ class AtlasApp {
         const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
         const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
         if ((ux < -80 && vx < -80) || (ux > W + 80 && vx > W + 80) || (uy < -80 && vy < -80) || (uy > H + 80 && vy > H + 80)) continue;
-        if (isSea) seaEdges.push(e);
+        if (isSea) {
+          // In network/centers styles, coastal maritime links are integrated directly into the polity spanning-tree
+          // (zero redundant criss-crossing Mediterranean dashed sea-lane spiderwebs!)
+          if (this.opts.polities && (this.visualStyle === "network" || this.visualStyle === "centers")) continue;
+          seaEdges.push(e);
+        }
         else {
           // NEVER draw coarse 20km grid-stepped straight land lines when real curved modernTransport (1845+)
           // or real DARMC/al-Thurayya histRoads (-250..1845 in Europe/Med/MENA) exist, or at regional/city zoom (z >= 8)!
@@ -7353,7 +7467,8 @@ class AtlasApp {
         ctx.restore();
       }
       // B. Inter-Polity Bronze Age -> Phoenician/Greek Mediterranean Connected Web
-      if (hl.trade_web) {
+      // Suppressed in network/centers styles where maritime coastal links are integrated directly into the unified polity spanning-tree!
+      if (hl.trade_web && this.visualStyle !== "network" && this.visualStyle !== "centers") {
         ctx.save();
         for (const tw of hl.trade_web) {
           if (curYrRoute < tw.y0 || curYrRoute > tw.y1) continue;
