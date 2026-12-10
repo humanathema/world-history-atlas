@@ -1989,20 +1989,20 @@ class AtlasApp {
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
             const score = span * 1.4 + dens * 0.48;
             const tier = score >= 0.72 ? 0 : (score >= 0.44 ? 1 : (score >= 0.22 ? 2 : 3));
-            if (tier === 2 && z < 1.8) continue;
-            if (tier === 3 && z < 3.2) continue;
+            if (tier === 2 && z < 5.0) continue;
+            if (tier === 3 && z < 14.0) continue;
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
             rec[tier].push(i);
           }
-          ctx.lineCap = usePixNet ? "square" : "round";
-          ctx.lineJoin = usePixNet ? "miter" : "round";
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
           // True 4-tier hierarchical weighting & space-filling dendritic canopy glow!
           const tierSpecs = [
-            { lw: Math.max(2.2, Math.min(4.4, 2.45 * zScale)), op: 0.94, foliageW: 14.0 * Math.min(2.0, zScale), foliageOp: 0.17, casing: true  },
-            { lw: Math.max(1.3, Math.min(2.8, 1.48 * zScale)), op: 0.84, foliageW:  8.5 * Math.min(1.7, zScale), foliageOp: 0.13, casing: true  },
-            { lw: Math.max(0.8, Math.min(1.8, 0.92 * zScale)), op: 0.70, foliageW:  5.0 * Math.min(1.5, zScale), foliageOp: 0.09, casing: false },
-            { lw: Math.max(0.45, Math.min(1.1, 0.55 * zScale)), op: 0.54, foliageW: 2.5 * Math.min(1.2, zScale), foliageOp: 0.05, casing: false },
+            { lw: Math.max(2.4, Math.min(4.8, 2.75 * zScale)), op: 0.94, foliageW: 13.0 * Math.min(2.0, zScale), foliageOp: 0.16, casing: true  },
+            { lw: Math.max(1.2, Math.min(2.6, 1.38 * zScale)), op: 0.80, foliageW:  7.0 * Math.min(1.6, zScale), foliageOp: 0.10, casing: true  },
+            { lw: Math.max(0.7, Math.min(1.6, 0.82 * zScale)), op: 0.62, foliageW:  0.0, foliageOp: 0.0, casing: false },
+            { lw: Math.max(0.45, Math.min(1.0, 0.52 * zScale)), op: 0.46, foliageW: 0.0, foliageOp: 0.0, casing: false },
           ];
           const landBlend = z <= 16 ? 0.0 : Math.min(1.0, (z - 16) / 94.0);
           const roadScaleZ = z <= 36 ? 1.0 : Math.min(2.65, 1.0 + Math.log2(z / 36.0) * 0.48);
@@ -2034,6 +2034,9 @@ class AtlasApp {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   if (Math.hypot(xk - px, yk - py) > maxJump) {
                     ctx.moveTo(xk, yk);
+                  } else if (k + 1 < pts.length) {
+                    ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
+                    anyH = true;
                   } else {
                     ctx.lineTo(xk, yk);
                     anyH = true;
@@ -2182,7 +2185,7 @@ class AtlasApp {
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
           const gGrid = this.world.grid;
-          const drawModLayer = (list, cacheKey, lw, op) => {
+          const drawModLayer = (list, cacheKey, lw, op, minSpan = 0.0, withGlow = false, withCasing = false) => {
             if (!list || !list.length) return;
             let projArr = null;
             if (this.projection !== "globe") {
@@ -2206,6 +2209,11 @@ class AtlasApp {
             const byPid = new Map();
             for (let i = 0; i < list.length; i++) {
               const pts = list[i];
+              if (!pts || pts.length < 2) continue;
+              if (minSpan > 0) {
+                const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
+                if (span < minSpan) continue;
+              }
               const rp = projArr ? projArr[i] : null;
               const lastIdx = (pts.length - 1) * 2;
               const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
@@ -2218,15 +2226,6 @@ class AtlasApp {
               if (!byPid.has(pid)) byPid.set(pid, []);
               byPid.get(pid).push(i);
             }
-            const curYrR = curYrM;
-            const doRoadTowns = false;
-            const townRectsS = null;
-            const townRectsA = null;
-            const townRectsB = null;
-            const tStep = 2;
-            // KEEP real road & rail network PERSISTENT across ALL zoom levels (z=2x -> z=4000x!),
-            // morphing seamlessly from polity-colored regional arteries into crisp physical roadbeds inside towns!
-            const modZoomFade = 1.0;
             const roadBlendM = z <= 16 ? 0.0 : Math.min(0.86, (z - 16) / 60.0);
             const physWScale = z <= 32 ? 1.0 : Math.min(2.6, 1.0 + Math.log2(z / 32.0) * 0.42);
             const tBufM = this.terrain;
@@ -2243,11 +2242,12 @@ class AtlasApp {
               const gyL = Math.min(this.rows - 1, Math.max(0, Math.round((latY - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
               return tBufM[(gyL * this.cols + gxL) * 4] > 1;
             };
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
             for (const [pid, idxs] of byPid.entries()) {
               const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
               const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
-              const baseOp = isHov ? 0.88 : (this.hoverPolity > 0 ? 0.16 : op * baseAlpha);
-              const a = baseOp * modZoomFade;
+              const a = isHov ? 0.92 : (this.hoverPolity > 0 ? 0.14 : op * baseAlpha);
               if (a <= 0.02) continue;
               ctx.beginPath();
               for (let s = 0; s < idxs.length; s++) {
@@ -2255,56 +2255,57 @@ class AtlasApp {
                 const pts = list[idx];
                 const rp = projArr ? projArr[idx] : null;
                 let [px, py] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                ctx.moveTo(usePixNet ? snapP(px) : px, usePixNet ? snapP(py) : py);
+                ctx.moveTo(px, py);
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   const segL = Math.hypot(xk - px, yk - py);
                   const midLon = (pts[k - 1][0] + pts[k][0]) * 0.5;
                   const midLat = (pts[k - 1][1] + pts[k][1]) * 0.5;
-                  // Skip any segment that cuts across open water (no road/rail wires shooting across Long Island Sound / Channel!)
-                  if (segL > maxJump || !isLandGrid(midLon, midLat) || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
-                    ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
-                  } else if (segL > 14.0) {
-                    const subD = segL > 85.0 ? 4 : (segL > 36.0 ? 3 : 2);
-                    tracePixSeg(px, py, xk, yk, (idx * 31 + k) & 65535, subD, 0.14);
+                  if (segL > maxJump || !isLandGrid(midLon, midLat)) {
+                    ctx.moveTo(xk, yk);
+                  } else if (k + 1 < pts.length) {
+                    // Smooth midpoint quadratic curve (eliminates all jagged 1:10m kinks & tracePixSeg noise!)
+                    ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
                   } else {
-                    ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                    ctx.lineTo(xk, yk);
                   }
                   px = xk; py = yk;
                 }
               }
               const effLw = lw * physWScale;
-              if (roadBlendM > 0.05) {
-                // Integrated landscape highway bed matching District Quilt boulevards (soft dark shoulder + pale macadam!)
-                ctx.lineWidth = effLw + 2.6;
-                ctx.strokeStyle = `rgba(38, 44, 34, ${(0.48 * a).toFixed(2)})`;
+              const mr = rgb ? Math.round(rgb[0] * (1 - roadBlendM) + 218 * roadBlendM) : 218;
+              const mg = rgb ? Math.round(rgb[1] * (1 - roadBlendM) + 214 * roadBlendM) : 214;
+              const mb = rgb ? Math.round(rgb[2] * (1 - roadBlendM) + 204 * roadBlendM) : 204;
+              if (withGlow && roadBlendM < 0.7) {
+                ctx.lineWidth = effLw * 3.8;
+                ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${(0.14 * a * (1 - roadBlendM)).toFixed(2)})`;
                 ctx.stroke();
               }
-              const mr = rgb ? Math.round(rgb[0] * (1 - roadBlendM) + 194 * roadBlendM) : 194;
-              const mg = rgb ? Math.round(rgb[1] * (1 - roadBlendM) + 194 * roadBlendM) : 194;
-              const mb = rgb ? Math.round(rgb[2] * (1 - roadBlendM) + 186 * roadBlendM) : 186;
+              if (withCasing || roadBlendM > 0.05) {
+                ctx.lineWidth = effLw + (roadBlendM > 0.05 ? 2.2 : 1.4);
+                ctx.strokeStyle = `rgba(14, 18, 22, ${(0.46 * a).toFixed(2)})`;
+                ctx.stroke();
+              }
               ctx.lineWidth = effLw;
               ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${a.toFixed(2)})`;
               ctx.stroke();
             }
-            if (doRoadTowns && townRectsS.length) {
-              ctx.fillStyle = "rgba(30, 34, 24, 0.46)";
-              for (let i = 0; i < townRectsS.length; i += 2) ctx.fillRect(townRectsS[i], townRectsS[i + 1], tStep, tStep);
-              ctx.fillStyle = curYrR >= 1920 ? "rgba(156, 150, 144, 0.86)" : "rgba(166, 114, 92, 0.86)";
-              for (let i = 0; i < townRectsA.length; i += 2) ctx.fillRect(townRectsA[i], townRectsA[i + 1], tStep, tStep);
-              ctx.fillStyle = curYrR >= 1920 ? "rgba(182, 168, 152, 0.86)" : "rgba(188, 164, 134, 0.86)";
-              for (let i = 0; i < townRectsB.length; i += 2) ctx.fillRect(townRectsB[i], townRectsB[i + 1], tStep, tStep);
-            }
           };
+          // Strong 3-tier hierarchy + zoom-gated subsidiary pruning (eliminate noisy small branches at macro/regional zooms!)
           const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
-          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(0.85, Math.min(1.8, 0.95 * zScale)), 0.68 * railProg);
-          if (curYrM >= 1885 && z >= 3.2) {
-            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0);
-            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.65, Math.min(1.3, 0.72 * zScale)), 0.56 * regProg);
+          // Tier 0: Primary Continental Trunk Corridors (bold, glowing, cased — prune tiny < 0.85 deg stubs below 14x!)
+          const trunkMinSpan = z < 6.0 ? 1.5 : (z < 14.0 ? 0.85 : 0.25);
+          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.8, Math.min(3.8, 2.35 * zScale)), 0.88 * railProg, trunkMinSpan, true, true);
+          // Tier 1: Secondary Regional Arteries (spawn smoothly at z >= 5.5, clearly thinner than trunks, prune < 0.65 deg spurs!)
+          if (curYrM >= 1935 && z >= 5.5) {
+            const hwyProg = Math.min(1.0, (curYrM - 1930) / 50.0) * Math.min(1.0, (z - 5.5) / 4.5);
+            const secMinSpan = z < 14.0 ? 0.65 : 0.15;
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.85, Math.min(1.8, 1.05 * zScale)), 0.62 * hwyProg, secMinSpan, false, false);
           }
-          if (curYrM >= 1935 && z >= 3.0) {
-            const hwyProg = Math.min(1.0, (curYrM - 1930) / 50.0);
-            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.75, Math.min(1.5, 0.80 * zScale)), 0.58 * hwyProg);
+          // Tier 2: Subsidiary Local Rail/Road Branches (hidden below z=15x for clarity; fade in cleanly only on deeper zoom!)
+          if (curYrM >= 1885 && z >= 15.0) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 15.0) / 4.0);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.55, Math.min(1.1, 0.65 * zScale)), 0.48 * regProg, 0.0, false, false);
           }
         }
       }
