@@ -1997,7 +1997,7 @@ class AtlasApp {
       //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       this._activeRoadGrowth = []; // 60fps growing real-road segments (DARMC, Al-Thurayya, modernTransport, OSM) animated in drawConquestTendrils!
-      if (this.histRoads && curYrH0 < 1845 && z >= 0.4 && z < 48.0 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1845 && z >= 0.4 && z < 350.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -2086,7 +2086,7 @@ class AtlasApp {
             const score = span * 1.4 + dens * 0.48;
             const tier = score >= 0.48 ? 0 : (score >= 0.24 ? 1 : (score >= 0.10 ? 2 : 3));
             if (tier === 2 && z < 0.4) continue;
-            if (tier === 3 && z < 2.5) continue;
+            if (tier === 3 && z < 1.2) continue;
             const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
             if (curYrH < yBuilt) {
               // Newly constructing road arriving on next decade -> animate 0% -> 100% at 60fps in drawConquestTendrils!
@@ -2663,7 +2663,7 @@ class AtlasApp {
 
       // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: SINGLE UNIFIED network from macro (1.0x) -> regional (180x),
       //       so zooming 2x -> 6x -> 10x -> 40x is a continuous topological refinement with ZERO disappearing 8-way overlay!
-      if (this.modernTransport && z >= 0.4 && z < 180.0 && this.netWeight > 0.05) {
+      if (this.modernTransport && z >= 0.4 && z < 600.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
@@ -2860,7 +2860,8 @@ class AtlasApp {
         const inDarmcBox = z >= 2.2 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
         const inAlThBox = z >= 2.2 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
         const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
-        const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 5.5 ? 0.85 : Math.max(0.0, 0.85 * (1.0 - (z - 5.5) / 5.5)));
+        // Keep polity network persistent at ALL zoom levels wherever real roading doesn't replace it (NEVER vanishes on zoom-in!)
+        const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 12.0 ? 0.88 : 0.76);
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
