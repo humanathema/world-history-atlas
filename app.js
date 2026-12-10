@@ -299,7 +299,7 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=1"),
+        optJson("data/bayesian_migrations_ensemble.json?v=2"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
@@ -7683,6 +7683,50 @@ class AtlasApp {
             }
           }
         }
+        // Dendritic Lateral Offshoots (branching into adjacent valleys, coasts, & oases as the wave advances!)
+        if (wv.offshoots && wv.offshoots.length) {
+          for (const off of wv.offshoots) {
+            if (prog < off.t0) continue;
+            const oProg = Math.min(1.0, (prog - off.t0) / 0.22);
+            const opts = off.pts;
+            const oMaxK = Math.max(1, Math.min(opts.length - 1, Math.ceil(oProg * (opts.length - 1))));
+            const ospts = [];
+            for (let k = 0; k <= oMaxK; k++) ospts.push(this.gridToScreen(opts[k][0], opts[k][1]));
+            const traceOff = () => {
+              ctx.beginPath();
+              ctx.moveTo(ospts[0][0], ospts[0][1]);
+              for (let k = 1; k < ospts.length; k++) {
+                if (!Number.isFinite(ospts[k][0]) || !Number.isFinite(ospts[k - 1][0]) ||
+                    Math.hypot(ospts[k][0] - ospts[k - 1][0], ospts[k][1] - ospts[k - 1][1]) > W * 0.42) ctx.moveTo(ospts[k][0], ospts[k][1]);
+                else ctx.lineTo(ospts[k][0], ospts[k][1]);
+              }
+            };
+            ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.setLineDash([]);
+            ctx.lineWidth = Math.max(5, Math.min(14, (off.sigma_km / 65) * (0.6 + this.zoom * 0.16)));
+            ctx.strokeStyle = wv.color + (active ? "1b" : "0d");
+            traceOff(); ctx.stroke();
+            ctx.lineWidth = Math.max(1.0, Math.min(2.0, 1.05 + this.zoom * 0.12));
+            ctx.strokeStyle = wv.color + (active ? "b8" : "48");
+            ctx.setLineDash([4, 3]);
+            traceOff(); ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
+        // Seeded Adjacent Settlement Blooms (expanding population fans left behind along the route!)
+        if (wv.seeds && wv.seeds.length) {
+          for (const sd of wv.seeds) {
+            if (prog < sd[3]) continue;
+            const [sx, sy] = this.gridToScreen(sd[0], sd[1]);
+            if (!Number.isFinite(sx) || sx < 10 || sx > W - 10 || sy < 10 || sy > H - 10) continue;
+            const bloom = Math.min(1.0, (prog - sd[3]) / 0.25);
+            const r = Math.max(3.5, Math.min(18, (sd[2] / 28) * (0.65 + this.zoom * 0.22) * bloom));
+            ctx.fillStyle = wv.color + (active ? "26" : "15");
+            ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = wv.color + (active ? "99" : "44");
+            ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.5, r * 0.26), 0, Math.PI * 2); ctx.fill();
+          }
+        }
         // Hypothesis Posterior Probes (upweighted vs downweighted sites)
         if (this.zoom >= 1.5 && wv.hypotheses) {
           for (const h of wv.hypotheses) {
@@ -7694,6 +7738,24 @@ class AtlasApp {
             ctx.strokeStyle = col; ctx.lineWidth = 1.3;
             ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.stroke();
           }
+        }
+      }
+      // Emergent Cross-Branch & Same-Source Re-Contact / Admixture Nexuses
+      if (this.bayesMig.interactions && this.bayesMig.interactions.length) {
+        for (const ix of this.bayesMig.interactions) {
+          if (yr < ix.y0 || yr > ix.y1) continue;
+          const [sx, sy] = this.gridToScreen(ix.gx, ix.gy);
+          if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
+          const r = 5.5 + ix.intensity * 4.5;
+          ctx.fillStyle = ix.color + "28";
+          ctx.beginPath(); ctx.arc(sx, sy, r * 1.8, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = ix.color;
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, Math.PI * 2); ctx.fill();
         }
       }
     }
@@ -9164,6 +9226,16 @@ class AtlasApp {
         html += `<div class="insp-badge">🌿 ${nearEg.name}</div>`;
         html += `<div class="insp-row"><span class="insp-k">Family · Status</span><span class="insp-v">${nearEg.family} · ${nearEg.contact_status.replace(/_/g, " ")}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Context</span><span class="insp-v">${nearEg.notes}</span></div>`;
+      }
+    }
+    if (this.bayesMig && this.bayesMig.interactions) {
+      const nearIx = this.bayesMig.interactions.find(ix =>
+        yrInsp >= ix.y0 && yrInsp <= ix.y1 && Math.hypot(ix.lat - latNum, ix.lon - lonNum) < 2.8
+      );
+      if (nearIx) {
+        html += `<div class="insp-badge">🔀 ${nearIx.type === "same_source_recontact" ? "Branch Re-Convergence" : "Cross-Wave Contact & Admixture"} (~${formatYear(nearIx.year)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Groups</span><span class="insp-v">${nearIx.label}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Synthesis</span><span class="insp-v">${nearIx.outcome} (~${nearIx.admix_est_pct}% est. admixture · intensity ${Math.round(nearIx.intensity*100)}%)</span></div>`;
       }
     }
     if (this.darkBattles && this.darkBattles.inpainted_battles) {
