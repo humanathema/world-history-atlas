@@ -192,13 +192,13 @@ class AtlasApp {
     // Load core map data in small ngrok-friendly batches (avoids 23-connection 429 bursts on mobile/ngrok!)
     const [worldRes, terrRes, nmapRes, rleRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
-      this.fetchRetry("data/terrain.bin?v=3"),
+      this.fetchRetry("data/terrain.bin?v=4"),
       this.fetchRetry("data/node_map.bin"),
       this.fetchRetry("data/polity_rle.bin"),
     ]);
     const [tactRes, rivRes, subRes, hydeBinRes] = await Promise.all([
       this.fetchRetry("data/tactile_earth.bin?v=3"),
-      this.fetchRetry("data/rivers.json?v=3"),
+      this.fetchRetry("data/rivers.json?v=4"),
       this.fetchRetry("data/substrate.json?v=2"),
       this.fetchRetry("data/hyde_clear.bin"),
     ]);
@@ -214,6 +214,10 @@ class AtlasApp {
     this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
     this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
     this.rivers = await rivRes.json();
+    this.estuaries = [];
+    this.fetchRetry("data/estuary_mouths.json?v=1").then((r) => r && r.ok ? r.json() : null).then((e) => {
+      if (Array.isArray(e)) { this.estuaries = e; this.staticFrameKey = null; this.render(); }
+    }).catch(() => {});
     this.substrate = await subRes.json();
     this.hydeClear = new Uint8Array(await hydeBinRes.arrayBuffer());
     this.hydeMeta = await hydeMetaRes.json();
@@ -286,7 +290,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm, cft, phn, bme, gsi, dwb, pts, dga, aci] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm, cft, phn, bme, gsi, dwb, pts, dga, aci, pms, gmd] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -305,6 +309,8 @@ class AtlasApp {
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
         optJson("data/deep_genealogy_abc_posterior.json?v=1"),
         optJson("data/ancient_civilizations_inference.json?v=1"),
+        optJson("data/persistent_migration_substrates.json?v=1"),
+        optJson("data/global_settlement_morphology_dna.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -327,6 +333,11 @@ class AtlasApp {
       if (pts) this.prosoScenarios = pts;
       if (dga) this.deepGenealogyABC = dga;
       if (aci) this.ancientCivs = aci;
+      if (pms) this.persistSubs = pms;
+      if (gmd) {
+        this.morphDNA = gmd;
+        this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
+      }
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -3407,33 +3418,34 @@ class AtlasApp {
   }
 
   getCityUrbanK(nid, year) {
-    // Historical Chandler/Morris/Hanson anchor curves for major ancient/medieval capitals where HYDE's coarse grid undercounts Antiquity
+    // Historically accurate, founding-gated Chandler/Morris/Hanson anchor curves (in thousands).
+    // Returns 0 before founding and ramps realistically through Iron Age hill-forts / villages!
     const nd = this.world?.nodes?.[nid];
     if (nd) {
       const nm = nd.name.toLowerCase();
       const anchors = {
-        rome: [[-500, 35], [-200, 180], [0, 650], [100, 950], [300, 700], [450, 220], [600, 35], [800, 28], [1100, 32], [1500, 58], [1700, 138], [1850, 175], [1900, 460], [1950, 1650], [2020, 2850]],
-        constantinople: [[-400, 15], [330, 80], [500, 450], [750, 180], [1000, 350], [1300, 110], [1450, 50], [1600, 650], [1800, 570], [1900, 940], [1950, 1150], [2020, 15200]],
-        athens: [[-500, 45], [-430, 155], [-200, 75], [100, 60], [500, 20], [1000, 15], [1500, 18], [1850, 32], [1920, 450], [2020, 3150]],
-        paris: [[100, 12], [500, 25], [1000, 30], [1300, 210], [1500, 225], [1700, 510], [1850, 1310], [1900, 3330], [1950, 6280], [2020, 11000]],
-        london: [[50, 30], [100, 45], [360, 42], [500, 8], [1000, 25], [1300, 75], [1500, 65], [1700, 575], [1800, 1050], [1850, 2320], [1900, 6480], [1950, 8360], [2020, 9300]],
-        londinium: [[50, 30], [100, 45], [360, 42], [500, 8], [1000, 25], [1300, 75], [1500, 65], [1700, 575], [1800, 1050], [1850, 2320], [1900, 6480], [1950, 8360], [2020, 9300]],
-        cairo: [[-1500, 50], [100, 60], [700, 120], [1000, 175], [1300, 400], [1500, 320], [1800, 260], [1900, 595], [1950, 2490], [2020, 20900]],
-        damascus: [[-1000, 20], [100, 55], [700, 120], [1000, 95], [1300, 110], [1500, 65], [1800, 90], [1900, 155], [1950, 360], [2020, 2400]],
-        "xi'an": [[-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
-        "chang'an": [[-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
-        baghdad: [[762, 120], [850, 950], [1000, 850], [1258, 90], [1500, 55], [1800, 95], [1950, 580], [2020, 7200]],
-        beijing: [[1000, 60], [1300, 420], [1500, 670], [1700, 750], [1850, 1650], [1950, 2100], [2020, 20500]],
-        kyoto: [[794, 80], [1000, 175], [1400, 200], [1600, 350], [1850, 375], [1950, 1100], [2020, 1450]],
-        tokyo: [[1600, 150], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
-        edo: [[1600, 150], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
-        delhi: [[1200, 80], [1350, 320], [1650, 500], [1800, 150], [1950, 1400], [2020, 30000]],
-        alexandria: [[-300, 150], [0, 420], [200, 380], [650, 120], [1200, 45], [1800, 15], [1950, 1040], [2020, 5300]],
-        cordoba: [[100, 45], [800, 160], [1000, 450], [1300, 55], [1600, 45], [1950, 165], [2020, 325]],
-        venice: [[800, 25], [1100, 65], [1300, 115], [1500, 120], [1700, 140], [1950, 315], [2020, 260]],
-        samarkand: [[-300, 35], [700, 95], [1000, 160], [1400, 150], [1800, 45], [1950, 160], [2020, 550]],
-        tenochtitlan: [[1350, 40], [1500, 220], [1600, 75], [1800, 130], [1950, 3050], [2020, 21800]],
-        angkor: [[900, 120], [1150, 750], [1350, 280], [1450, 20], [1950, 15], [2020, 140]],
+        rome: [[-950, 0], [-850, 2], [-750, 5], [-650, 12], [-500, 35], [-200, 180], [0, 650], [100, 950], [300, 700], [450, 220], [600, 35], [800, 28], [1100, 32], [1500, 58], [1700, 138], [1850, 175], [1900, 460], [1950, 1650], [2020, 2850]],
+        constantinople: [[-660, 0], [-600, 3], [-400, 15], [330, 80], [500, 450], [750, 180], [1000, 350], [1300, 110], [1450, 50], [1600, 650], [1800, 570], [1900, 940], [1950, 1150], [2020, 15200]],
+        athens: [[-1400, 0], [-1200, 3], [-800, 8], [-600, 22], [-500, 45], [-430, 155], [-200, 75], [100, 60], [500, 20], [1000, 15], [1500, 18], [1850, 32], [1920, 450], [2020, 3150]],
+        paris: [[-250, 0], [-100, 3], [100, 12], [500, 25], [1000, 30], [1300, 210], [1500, 225], [1700, 510], [1850, 1310], [1900, 3330], [1950, 6280], [2020, 11000]],
+        london: [[43, 0], [50, 4], [100, 35], [360, 42], [500, 3], [800, 10], [1000, 22], [1300, 75], [1500, 65], [1700, 575], [1800, 1050], [1850, 2320], [1900, 6480], [1950, 8360], [2020, 9300]],
+        londinium: [[43, 0], [50, 4], [100, 35], [360, 42], [500, 3], [800, 10], [1000, 22], [1300, 75], [1500, 65], [1700, 575], [1800, 1050], [1850, 2320], [1900, 6480], [1950, 8360], [2020, 9300]],
+        cairo: [[-3100, 0], [-2600, 25], [-1500, 45], [100, 60], [641, 80], [700, 120], [1000, 175], [1300, 400], [1500, 320], [1800, 260], [1900, 595], [1950, 2490], [2020, 20900]],
+        damascus: [[-2500, 0], [-1500, 10], [-1000, 20], [100, 55], [700, 120], [1000, 95], [1300, 110], [1500, 65], [1800, 90], [1900, 155], [1950, 360], [2020, 2400]],
+        "xi'an": [[-1100, 0], [-1000, 25], [-400, 90], [-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
+        "chang'an": [[-1100, 0], [-1000, 25], [-400, 90], [-200, 250], [100, 180], [700, 950], [900, 120], [1300, 95], [1500, 120], [1800, 220], [1950, 750], [2020, 8200]],
+        baghdad: [[762, 0], [770, 80], [850, 950], [1000, 850], [1258, 90], [1500, 55], [1800, 95], [1950, 580], [2020, 7200]],
+        beijing: [[-1050, 0], [-500, 15], [100, 25], [1000, 60], [1300, 420], [1500, 670], [1700, 750], [1850, 1650], [1950, 2100], [2020, 20500]],
+        kyoto: [[794, 0], [810, 50], [1000, 175], [1400, 200], [1600, 350], [1850, 375], [1950, 1100], [2020, 1450]],
+        tokyo: [[1457, 0], [1500, 5], [1590, 20], [1600, 80], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
+        edo: [[1457, 0], [1500, 5], [1590, 20], [1600, 80], [1720, 1050], [1850, 1150], [1900, 1500], [1950, 6300], [2020, 37000]],
+        delhi: [[-1000, 0], [-500, 12], [100, 20], [1100, 40], [1200, 80], [1350, 320], [1650, 500], [1800, 150], [1950, 1400], [2020, 30000]],
+        alexandria: [[-331, 0], [-300, 120], [0, 420], [200, 380], [650, 120], [1200, 45], [1800, 15], [1950, 1040], [2020, 5300]],
+        cordoba: [[-200, 0], [-100, 10], [100, 45], [800, 160], [1000, 450], [1300, 55], [1600, 45], [1950, 165], [2020, 325]],
+        venice: [[450, 0], [600, 5], [800, 25], [1100, 65], [1300, 115], [1500, 120], [1700, 140], [1950, 315], [2020, 260]],
+        samarkand: [[-700, 0], [-500, 12], [-300, 35], [700, 95], [1000, 160], [1400, 150], [1800, 45], [1950, 160], [2020, 550]],
+        tenochtitlan: [[1325, 0], [1350, 18], [1500, 220], [1600, 75], [1800, 130], [1950, 3050], [2020, 21800]],
+        angkor: [[880, 0], [900, 45], [1150, 750], [1350, 280], [1450, 15], [1950, 15], [2020, 140]],
       };
       const pts = anchors[nm];
       if (pts) {
@@ -3450,10 +3462,18 @@ class AtlasApp {
     const cp = this.world.city_pop;
     if (!cp || !cp.years) return 10;
     const yrs = cp.years;
-    if (year <= yrs[0]) return cp.urb_k[0][nid] || 2;
+    const fy = (nd && nd.fy !== undefined) ? nd.fy : -3000;
+    if (year < fy) return 0;
+    if (year <= yrs[0]) {
+      const p0 = cp.urb_k[0][nid] || 2;
+      if (fy < yrs[0]) {
+        const t = Math.max(0, Math.min(1, (year - fy) / Math.max(80, yrs[0] - fy)));
+        return 1.5 + (p0 - 1.5) * Math.pow(t, 1.35);
+      }
+      return p0;
+    }
     if (year >= yrs[yrs.length - 1]) {
       const last = cp.urb_k[yrs.length - 1][nid] || 5;
-      // Gentle projection if simulating past 2020
       return year > 2020 ? last * (1 + Math.min(0.6, (year - 2020) * 0.004)) : last;
     }
     let lo = 0;
@@ -4537,7 +4557,7 @@ class AtlasApp {
             }
           } else if (!this.metroDensLoading.has(mkey)) {
             this.metroDensLoading.add(mkey);
-            this.fetchRetry(`data/metro_density/${encodeURIComponent(mkey)}.bin?v=2`, 2)
+            this.fetchRetry(`data/metro_density/${encodeURIComponent(mkey)}.bin?v=3`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 this.metroDensLoading.delete(mkey);
@@ -6134,6 +6154,31 @@ class AtlasApp {
         ctx.fillStyle = `rgba(60, 120, 158, ${(0.35 + rivPixBlend * 0.42).toFixed(2)})`;
         for (let i = 0; i < pixGlint.length; i += 2) ctx.fillRect(pixGlint[i], pixGlint[i + 1], rivPixStep, rivPixStep);
       }
+      // Pass 2b: Tapered Funnel Estuaries where major rivers meet the sea!
+      if (this.estuaries && this.estuaries.length && z >= 2.2) {
+        ctx.fillStyle = mixRivCol(16, 46, 76, 0.92);
+        for (let ei = 0; ei < this.estuaries.length; ei++) {
+          const e = this.estuaries[ei];
+          if (e.tier < 3 && z < 4.5) continue;
+          const [x0, y0] = this.projToScreen(...this.latLonToProj(e.in_lat, e.in_lon));
+          const [x1, y1] = this.projToScreen(...this.latLonToProj(e.lat, e.lon));
+          if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+          if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) continue;
+          const dx = x1 - x0, dy = y1 - y0;
+          const len = Math.hypot(dx, dy);
+          if (len < 1.5 || len > maxJumpRiv) continue;
+          const nx = -dy / len, ny = dx / len;
+          const wIn = Math.max(1.0, Math.min(7.0, e.flare_w * 0.28 * zMul));
+          const wOut = Math.max(2.2, Math.min(18.0, e.flare_w * 0.95 * zMul));
+          ctx.beginPath();
+          ctx.moveTo(x0 + nx * wIn, y0 + ny * wIn);
+          ctx.lineTo(x1 + nx * wOut, y1 + ny * wOut);
+          ctx.lineTo(x1 - nx * wOut, y1 - ny * wOut);
+          ctx.lineTo(x0 - nx * wIn, y0 - ny * wIn);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
       if (hasRivClip) ctx.restore();
       // Pass 3: Polity-Controlled Navigable River Spines — macro/regional ONLY (z < 20x) & uses cached _rivProjArr!
       if (z < 20 && this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
@@ -7633,6 +7678,41 @@ class AtlasApp {
       (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
     );
     ctx.save();
+
+    // 0. Persistent Settled Cultural Domains (earlier migration waves persisting as soft paleo-polities/settlements!)
+    if (this.opts.bayesMig && this.persistSubs && this.persistSubs.domains) {
+      for (const dom of this.persistSubs.domains) {
+        if (yr < dom.y_start || yr > dom.y_persist_end) continue;
+        // Fade gently during the final 350 yrs before absorption into historical states
+        const fade = yr > dom.y_persist_end - 350 ? Math.max(0.15, (dom.y_persist_end - yr) / 350) : 1.0;
+        const fillAlpha = Math.round(24 * fade).toString(16).padStart(2, "0");
+        const strAlpha = Math.round(88 * fade).toString(16).padStart(2, "0");
+        for (const z of dom.zones) {
+          if (yr < z.y_born) continue;
+          const [sx, sy] = this.gridToScreen(z.gx, z.gy);
+          if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
+          const r = Math.max(7, Math.min(44, (z.r_km / 24) * (0.55 + this.zoom * 0.25)));
+          ctx.fillStyle = dom.color + fillAlpha;
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = dom.color + strAlpha;
+          ctx.lineWidth = 1.0;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.arc(sx, sy, r * 0.85, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      // Dual-Color Substrate -> Incoming Wave Admixture Synthesis Zones
+      for (const tr of (this.persistSubs.transitions || [])) {
+        if (yr < tr.y0 || yr > tr.y1) continue;
+        const [sx, sy] = this.gridToScreen(tr.gx, tr.gy);
+        if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
+        const r = Math.max(8, Math.min(22, 8 + this.zoom * 1.4));
+        ctx.strokeStyle = tr.color_early + "aa"; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI); ctx.stroke();
+        ctx.strokeStyle = tr.color_late + "cc"; ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(sx, sy, r, Math.PI, Math.PI * 2); ctx.stroke();
+      }
+    }
 
     // 1. 22-Wave Multi-Branch Bayesian Migration Envelopes & Hypothesis Probes
     if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
@@ -9226,6 +9306,35 @@ class AtlasApp {
         html += `<div class="insp-badge">🌿 ${nearEg.name}</div>`;
         html += `<div class="insp-row"><span class="insp-k">Family · Status</span><span class="insp-v">${nearEg.family} · ${nearEg.contact_status.replace(/_/g, " ")}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Context</span><span class="insp-v">${nearEg.notes}</span></div>`;
+      }
+    }
+    if (this.persistSubs) {
+      const nearTr = (this.persistSubs.transitions || []).find(tr =>
+        yrInsp >= tr.y0 && yrInsp <= tr.y1 && Math.hypot(tr.lat - latNum, tr.lon - lonNum) < 3.2
+      );
+      if (nearTr) {
+        html += `<div class="insp-badge">🧬 Substrate + Wave Synthesis (${formatYear(nearTr.y0)}–${formatYear(nearTr.y1)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Admixture</span><span class="insp-v">${nearTr.label}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Successor</span><span class="insp-v">${nearTr.successor_hint}</span></div>`;
+      } else {
+        const nearDom = (this.persistSubs.domains || []).find(d =>
+          yrInsp >= d.y_start && yrInsp <= d.y_persist_end &&
+          d.zones.some(z => yrInsp >= z.y_born && Math.hypot(z.lat - latNum, z.lon - lonNum) < Math.min(4.2, z.r_km / 95))
+        );
+        if (nearDom) {
+          html += `<div class="insp-badge">🏛 Persisted Cultural Domain (${formatYear(nearDom.y_start)}–${formatYear(nearDom.y_persist_end)})</div>`;
+          html += `<div class="insp-row"><span class="insp-k">Substrate</span><span class="insp-v">${nearDom.name}${nearDom.dynastic_hook ? ` · ${nearDom.dynastic_hook}` : ""}</span></div>`;
+        }
+      }
+    }
+    if (this.morphByUid && nd) {
+      const md = this.morphByUid.get(`node_${nd.id}`);
+      if (md) {
+        html += `<div class="insp-badge">🧱 Craftsman Guild &amp; 12B Morphology DNA</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Guild School</span><span class="insp-v">${md.craft_label}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Founding Pop</span><span class="insp-v">${md.founding_substrate}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Roof · Wall</span><span class="insp-v">${md.roof.replace(/_/g, " ")} · ${md.wall.replace(/_/g, " ")} (T:${Math.round(md.materials.timber*100)}% S:${Math.round(md.materials.stone*100)}% C:${Math.round(md.materials.clay*100)}%)</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Street DNA</span><span class="insp-v">Grid ${Math.round(md.morph.gridness*100)}% · Block ${md.morph.block_m}m · Align ${Math.round(md.morph.alignment*100)}% · Court ${Math.round(md.morph.courtyard*100)}%</span></div>`;
       }
     }
     if (this.bayesMig && this.bayesMig.interactions) {

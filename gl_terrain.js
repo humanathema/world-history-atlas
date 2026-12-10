@@ -760,44 +760,53 @@
   // - Punctuated by large crisp bright-white / blue-steel rectangular industrial & commercial complexes near junctions!
   vec3 evalDistrictQuiltCity(vec2 gPos, vec2 cFrame, float uPot, int regSt, bool isAmer, float curYear, float zoom, float fbm1, float fbm2, float fbm3, vec3 bgCol) {
     // 0. HIGH-GRIDNESS SURVEYED COLONIAL / ORTHOGONAL GRID CITIES (Palmerston North, Christchurch, Chicago, Toronto, Kyoto, Xi'an!)
-    //    Draws razor-sharp, straight orthogonal avenues (~400m) + cross-streets (~110m) + street-aligned individual footprints
-    //    locked to the city's exact measured axis uMorphParams.x (ZERO wiggly parkways, ZERO blue-steel blob carpets!)
     float gridness0 = clamp(uMorphParams.y, 0.0, 1.0);
     if (gridness0 >= 0.68 && curYear >= 1840.0 && zoom >= 160.0) {
       float cG = cos(uMorphParams.x), sG = sin(uMorphParams.x);
       vec2 relC = (uMorphCenter.x > -900.0) ? (gPos - uMorphCenter.xy) : gPos;
-      vec2 gGrid = vec2(relC.x * cG - relC.y * sG, relC.x * sG + relC.y * cG);
+      // Convert to true-meter North-up coordinates (fixes cos(lat) horizontal stretch & clockwise-vs-CCW axis flip!)
+      float latM = uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+      vec2 relM = vec2(relC.x * max(0.25, cos(latM * 0.01745329)), -relC.y);
+      vec2 gGrid = vec2(relM.x * cG + relM.y * sG, -relM.x * sG + relM.y * cG);
       float blkM = clamp(uMorphParams.z, 0.65, 1.45);
 
-      // 0a. CRUCIFIX CENTRAL SQUARE, TIGHT CBD CLUSTER & PARALLEL RAILWAY INDUSTRIAL ESTATE (Basic-Principles Town Genome!)
+      // 0a. CRUCIFIX CENTRAL SQUARE, TIGHT CBD CLUSTER, RIVERSIDE ESPLANADE & PARALLEL RAILWAY INDUSTRIAL ESTATE
       bool isCrucifix = (uMorphCenter.z > 0.5 && uMorphCenter.z < 1.5 && uMorphCenter.x > -900.0);
       float distC = length(gGrid);
-      // Tight central CBD cluster (~1.0 km around The Square) + tapering commercial arms along the 4 crucifix avenues!
-      float cruxArmW = mix(0.018, 0.005, clamp(distC / 0.16, 0.0, 1.0));
-      bool inCbdCore = isCrucifix && (distC < 0.036 || (min(abs(gGrid.x), abs(gGrid.y)) < cruxArmW && distC < 0.14));
-      // Parallel Railway Corridor & Industrial Estate (~2.1 km NW of The Square along the grid axis, e.g. Tremaine Ave / NIMT!)
-      float railDist = abs(gGrid.y + 0.088);
-      bool onRailTrack = isCrucifix && (curYear >= 1875.0) && (railDist < 0.0045) && (abs(gGrid.x) < 0.28);
-      bool inRailInd   = isCrucifix && (curYear >= 1910.0) && (railDist >= 0.0045 && railDist < 0.032) && (abs(gGrid.x) < 0.22);
+      // Tight central CBD cluster (~750m around The Square) + tapering commercial arms along Broadway/Main/Fitzherbert/Rangitikei!
+      float cruxArmW = mix(0.014, 0.004, clamp(distC / 0.12, 0.0, 1.0));
+      bool inCbdCore = isCrucifix && (distC < 0.028 || (min(abs(gGrid.x), abs(gGrid.y)) < cruxArmW && distC < 0.11));
+      // Parallel Railway Corridor & Industrial Estate (~1.8 km NW of The Square along Tremaine Ave / NIMT!)
+      float railDist = abs(gGrid.y - 0.080);
+      bool onRailTrack = isCrucifix && (curYear >= 1875.0) && (railDist < 0.0038) && (abs(gGrid.x) < 0.24);
+      bool inRailInd   = isCrucifix && (curYear >= 1910.0) && (railDist >= 0.0038 && railDist < 0.026) && (abs(gGrid.x) < 0.19);
+      // Victoria Esplanade riverside park (~1.6 km SE of The Square along the Manawatu River!)
+      bool inEsplanade = isCrucifix && (gGrid.y < -0.056 && gGrid.y > -0.092 && abs(gGrid.x - 0.012) < 0.042);
 
       if (isCrucifix) {
-        // Iconic tree-lined Central Square (e.g. Palmerston North's The Square / Christchurch Cathedral Square!)
-        if (abs(gGrid.x) < 0.013 && abs(gGrid.y) < 0.013) {
+        // Real-scale tree-lined Central Square (260m x 260m The Square + Clock Tower + perimeter road!)
+        if (abs(gGrid.x) < 0.0068 && abs(gGrid.y) < 0.0068) {
           float sqBorder = max(abs(gGrid.x), abs(gGrid.y));
-          if (sqBorder > 0.010) return mix(bgCol, vec3(208.0, 204.0, 194.0), 0.94);
-          float trH = hash2(int(floor(gGrid.x * 900.0)), int(floor(gGrid.y * 900.0)), 719);
-          if (length(gGrid) < 0.0038) return mix(bgCol, vec3(232.0, 226.0, 212.0), 0.96);
+          if (sqBorder > 0.0052) return mix(bgCol, vec3(208.0, 204.0, 194.0), 0.94);
+          if (length(gGrid) < 0.0015) return mix(bgCol, vec3(236.0, 230.0, 214.0), 0.96); // Clock Tower
+          if (abs(gGrid.x) < 0.0007 || abs(gGrid.y) < 0.0007) return mix(bgCol, vec3(212.0, 206.0, 192.0), 0.90);
+          float trH = hash2(int(floor(gGrid.x * 1600.0)), int(floor(gGrid.y * 1600.0)), 719);
           return mix(bgCol, trH > 0.45 ? vec3(42.0, 96.0, 44.0) : vec3(74.0, 124.0, 58.0), 0.94);
         }
-        // Railway corridor & marshalling yard (warm brown-tan gravel ballast + steel rail lines!)
+        // Victoria Esplanade botanical park along the Manawatu River
+        if (inEsplanade) {
+          float trE = hash2(int(floor(gGrid.x * 1400.0)), int(floor(gGrid.y * 1400.0)), 733);
+          return mix(bgCol, trE > 0.48 ? vec3(38.0, 84.0, 40.0) : vec3(68.0, 112.0, 54.0), 0.88);
+        }
+        // Railway corridor & marshalling yard (Tremaine Ave / NIMT)
         if (onRailTrack) {
           float tie = fract(gGrid.x * 480.0);
-          vec3 rCol = (railDist < 0.0016) ? vec3(92.0, 86.0, 80.0) : (tie > 0.5 ? vec3(156.0, 132.0, 102.0) : vec3(138.0, 118.0, 92.0));
+          vec3 rCol = (railDist < 0.0014) ? vec3(92.0, 86.0, 80.0) : (tie > 0.5 ? vec3(156.0, 132.0, 102.0) : vec3(138.0, 118.0, 92.0));
           return mix(bgCol, rCol, 0.92);
         }
-        // The 4 Crucifix Grand Avenues radiating from The Square
-        float cruxW = clamp(2.0 * uPixStep / max(zoom, 1.0), 0.0026, 0.007);
-        if ((abs(gGrid.x) < cruxW || abs(gGrid.y) < cruxW) && distC < 0.28) {
+        // The 4 Crucifix Grand Avenues (Broadway Ave, Main St, Fitzherbert Ave, Rangitikei St)
+        float cruxW = clamp(2.0 * uPixStep / max(zoom, 1.0), 0.0020, 0.0055);
+        if ((abs(gGrid.x) < cruxW || abs(gGrid.y) < cruxW) && distC < 0.22) {
           return mix(bgCol, vec3(206.0, 202.0, 192.0), 0.92);
         }
       }
@@ -1407,6 +1416,37 @@
       else { col = vec3(92.0, 114.0, 68.0); fPot = 0.28; }
     }
 
+    // Lush emerald irrigated alluvial deltas & river valleys (Nile Delta, Nile Valley & Lower Mesopotamia)
+    // Crisp at all zooms 1x..10,000x so the Nile Delta reads unmistakably green against the Sahara!
+    {
+      float lonD = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
+      float latD = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+      float deltaGreen = 0.0;
+      if (latD >= 29.95 && latD <= 31.65 && lonD >= 29.55 && lonD <= 32.65 && elevBi < 36.0) {
+        float tN = clamp((latD - 30.02) / 1.48, 0.0, 1.0);
+        float wLim = mix(31.14, 29.80, pow(tN, 0.85)) + (fbm2 - 0.5) * 0.16;
+        float eLim = mix(31.32, 32.38, pow(tN, 0.85)) + (fbm3 - 0.5) * 0.16;
+        float inTri = smoothstep(wLim - 0.08, wLim + 0.06, lonD) * (1.0 - smoothstep(eLim - 0.06, eLim + 0.08, lonD));
+        deltaGreen = max(deltaGreen, inTri * smoothstep(29.95, 30.12, latD));
+      }
+      if (latD >= 24.0 && latD <= 30.08 && lonD >= 30.4 && lonD <= 33.2 && elevBi < 45.0) {
+        float nLon = latD > 28.5 ? mix(30.82, 31.23, (latD - 28.5) / 1.58)
+                   : (latD > 27.2 ? mix(31.18, 30.82, (latD - 27.2) / 1.30)
+                   : (latD > 26.1 ? mix(32.72, 31.18, (latD - 26.1) / 1.10)
+                   : mix(32.89, 32.72, (latD - 24.0) / 2.10)));
+        float dV = abs(lonD - nLon) + (fbm3 - 0.5) * 0.04;
+        deltaGreen = max(deltaGreen, (1.0 - smoothstep(0.05, 0.13, dV)) * 0.92);
+      }
+      if (latD >= 29.8 && latD <= 33.4 && lonD >= 44.0 && lonD <= 48.6 && elevBi < 28.0) {
+        float mLon = 44.4 + (33.3 - latD) * 1.05 + (fbm2 - 0.5) * 0.22;
+        deltaGreen = max(deltaGreen, (1.0 - smoothstep(0.28, 0.68, abs(lonD - mLon))) * 0.72);
+      }
+      if (deltaGreen > 0.01) {
+        vec3 lushCol = mix(vec3(48.0, 92.0, 42.0), vec3(78.0, 118.0, 52.0), fbm4);
+        col = mix(col, lushCol, deltaGreen * 0.84);
+      }
+    }
+
     // ========================================================================================================
     // 1.5-LEVEL QUANTIZED TERRAIN STRUCTURE & ANISOTROPIC RIDGED PIXEL-ART RELIEF (~1.16 MB global mask!)
     // Gives real SW->NE Appalachian Ridge-and-Valley folds, Alpine crests, Hudson Highlands & walkable gullies!
@@ -1658,7 +1698,6 @@
     // ========================================================================================================
     bool handledByMetroDens = false;
     if (inMetroDens && mdEdgeFade > 0.05) {
-      handledByMetroDens = true;
       // Subtle 1px warm barrier-beach sand edge along outer Atlantic/Pacific surf (e.g. Fire Island, Sandy Hook!)
       if (coastVal < 0.54 && mdPx.r < 0.25) {
         float sandF = clamp((0.54 - coastVal) / 0.06, 0.0, 1.0) * mdEdgeFade;
@@ -1679,8 +1718,11 @@
         float qCluster = sNoise(gx * 16.0, gy * 16.0, 1.0, 811) * 0.14
                        + sNoise(gx * 42.0, gy * 42.0, 1.0, 829) * 0.08;
         float histPot = clamp((1.0 - coreDist * 0.92) * 0.62 + mdDens * 0.24 + mdRoad * 0.22 + (qCluster - 0.11) * 1.15, 0.0, 1.0);
-        bool mdIsLiving = (curFrac > 0.005) && (histPot >= mdCut) && (mdDens > 0.14 || mdRoad > 0.34);
-        bool mdIsRuin   = !mdIsLiving && (peakFrac > curFrac + 0.04) && (histPot >= mdPkCut) && (mdDens > 0.18 || mdRoad > 0.34);
+        // Era-gate 20th-century outer orbital motorways (e.g. Rome GRA, London M25) to >= 1950 CE!
+        bool allowRoad = (mdRoad > 0.34) && (uCurYear >= 1950.0 || coreDist < 0.30);
+        bool mdIsLiving = (curFrac > 0.005) && (histPot >= mdCut) && (mdDens > 0.14 || allowRoad);
+        bool mdIsRuin   = !mdIsLiving && (peakFrac > curFrac + 0.04) && (histPot >= mdPkCut) && (mdDens > 0.18 || allowRoad);
+        if (mdEdgeFade > 0.85 && (mdIsLiving || mdIsRuin)) handledByMetroDens = true;
 
         int regStM = (lonHere >= 98.0 && latHere < 45.0) ? 2
           : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
@@ -1813,18 +1855,18 @@
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
-          // Real 190m OSM Horizontal & Radial Corridors (LIE, Sunrise Hwy, London radials, Via Appia!)
-          if (mdRoad > 0.34) {
+          // Real 190m OSM Horizontal & Radial Corridors (outer orbital motorways era-gated to >= 1950 CE!)
+          if (allowRoad) {
             float rStr = clamp((mdRoad - 0.34) / 0.62, 0.0, 1.0);
             vec3 rCol = (uCurYear >= 1900.0
               ? mix(vec3(162.0, 158.0, 146.0), vec3(198.0, 192.0, 178.0), rStr)
               : mix(vec3(184.0, 172.0, 144.0), vec3(212.0, 200.0, 166.0), rStr)) + vec3(gr * 0.4);
             col = mix(col, rCol, (0.34 + rStr * 0.44) * mdEdgeFade);
           }
-        } else if (mdDens < 0.10 && mdRoad < 0.20) {
-          // Deepen carved urban parks, Central Park, Watchung Mountains & Pine Barrens for rich Google-Earth contrast!
+        } else if (mdDens < 0.10 && mdRoad < 0.20 && coreDist < 0.45 && mdEdgeFade > 0.80) {
+          // Deepen ONLY inner-city parks (Central Park, Hyde Park) — NEVER darken the rural countryside box border!
           vec3 pkDeep = vec3(34.0 + (fbm4 - 0.5) * 12.0, 64.0 + (fbm4 - 0.5) * 16.0, 32.0 + (fbm4 - 0.5) * 10.0);
-          col = mix(col, pkDeep, 0.36 * mdEdgeFade);
+          col = mix(col, pkDeep, 0.28 * mdEdgeFade);
         }
       }
     }
