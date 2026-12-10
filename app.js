@@ -118,7 +118,7 @@ class AtlasApp {
 
     // Layer flags
     this.visualStyle = "centers"; // 'centers' (shared-lineage shifting centers) | 'network' (individual polity veins) | 'ribbons' (inner-glow polity borders)
-    this.netWeight = 0.65;        // 0.0 (pure Living Earth) -> 0.65 (balanced silk veins) -> 1.0 (bold analytical)
+    this.netWeight = 1.0;         // 100% default — dominance & proximity to center drive dendritic thickness & vividness
     this.hoverPolity = 0;         // Hover-to-illuminate polity id (from map or Active Polities legend)
     this.playFrac = 0.0;          // Continuous [0..1] interpolation between decade t and t+1 for organic growth!
     this._lastLegKey = "";
@@ -2133,6 +2133,19 @@ class AtlasApp {
                 ctx.lineWidth = roadW;
                 ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.95)).toFixed(2)})`;
                 ctx.stroke();
+                // Collinear braided dual-influence strand in Shifting Centers mode (e.g. Roman substrate under Visigoths/Byzantines/Umayyads/Ottomans!)
+                if (isCenters && landBlend < 0.45 && t <= 1) {
+                  const pNm = (this.world && this.world.polities && this.world.polities[pid] ? this.world.polities[pid].name : "") || "";
+                  const braid = this.getBraidSubstrate(pNm, curYrH);
+                  if (braid) {
+                    ctx.save();
+                    ctx.setLineDash([6, 8]);
+                    ctx.lineWidth = Math.max(0.9, roadW * 0.62);
+                    ctx.strokeStyle = `rgba(${braid[0]},${braid[1]},${braid[2]},${(0.72 * (1 - landBlend) * baseAlpha).toFixed(2)})`;
+                    ctx.stroke();
+                    ctx.restore();
+                  }
+                }
               }
             }
           }
@@ -2420,7 +2433,10 @@ class AtlasApp {
         const wBoost = isHov ? 1.28 : 1.0;
         if (alphaMul <= 0.02) continue;
 
-        const [r0, g0, b0] = net.rgb;
+        const capN0 = net.capNode || (net.cities && net.cities[0]);
+        const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
+        const [r0, g0, b0] = getStyleRgb(net.pid, net.rgb, capLon, capLat) || net.rgb;
+        const braidRgb = isCenters ? this.getBraidSubstrate(net.name || "", curYrNet) : null;
         const roadMix = usePixNet ? Math.min(0.68, (z - 14) / 85.0) : 0.0;
         const r = Math.round(r0 * (1 - roadMix) + 212 * roadMix);
         const g = Math.round(g0 * (1 - roadMix) + 198 * roadMix);
@@ -2429,19 +2445,19 @@ class AtlasApp {
         const hiG = Math.min(255, Math.round(g * 0.68 + 82));
         const hiB = Math.min(255, Math.round(b * 0.68 + 82));
 
-        // Radial subsidiary spokes disabled (replaced by unified polity-colored real DARMC/al-Thurayya road network!)
-        if (false && net.subBranches && net.subBranches.length && z >= 1.8) {
+        // Organic, delicate dendritic valley sub-branches (softly tapered foliage restoring organic network feel!)
+        if (net.subBranches && net.subBranches.length && z >= 2.2 && z < 16.0) {
           const finePaths = [], medPaths = [];
           for (let i = 0; i < net.subBranches.length; i++) {
             const [wHub, , pts] = net.subBranches[i];
-            if (z < 2.8 && wHub < 1.15) continue;
+            if (z < 3.0 && wHub < 1.15) continue;
             const p0 = this.gridToScreen(pts[0][0], pts[0][1]);
             const pL = this.gridToScreen(pts[pts.length - 1][0], pts[pts.length - 1][1]);
             if ((p0[0] < -50 && pL[0] < -50) || (p0[0] > W + 50 && pL[0] > W + 50) || (p0[1] < -50 && pL[1] < -50) || (p0[1] > H + 50 && pL[1] > H + 50)) continue;
             if (wHub >= 1.15) medPaths.push(pts);
             else finePaths.push(pts);
           }
-          const drawSubBatch = (list, lw, op, hasCase) => {
+          const drawSubBatch = (list, lw, op) => {
             if (!list.length) return;
             ctx.beginPath();
             for (let i = 0; i < list.length; i++) {
@@ -2461,17 +2477,12 @@ class AtlasApp {
                 prev = sk;
               }
             }
-            if (hasCase && caseMul > 0.08) {
-              ctx.lineWidth = lw + 1.2;
-              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.48 * caseMul).toFixed(2)})`;
-              ctx.stroke();
-            }
             ctx.lineWidth = lw;
-            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul * 0.62).toFixed(2)})`;
             ctx.stroke();
           };
-          drawSubBatch(finePaths, Math.max(0.65, Math.min(1.35, 0.72 * zScale * wBoost)), 0.72, false);
-          drawSubBatch(medPaths, Math.max(1.05, Math.min(2.1, 1.15 * zScale * wBoost)), 0.86, true);
+          drawSubBatch(finePaths, Math.max(0.55, Math.min(1.15, 0.62 * zScale * wBoost)), 0.56);
+          drawSubBatch(medPaths, Math.max(0.85, Math.min(1.75, 0.95 * zScale * wBoost)), 0.72);
         }
 
         // 1. Real Dated Historical Satellite Town Dots ONLY (removed straight radial hub-and-spoke lines!)
@@ -2498,65 +2509,62 @@ class AtlasApp {
           ctx.setLineDash([]);
         }
 
-        // 3. Polycentric Trade-Gravity + Fiscal Corridor Network (ZERO binary drop-out cliffs!)
+        // 3. Center-Weighted Dendritic Trade-Gravity Network (thickest & most vivid near center, tapering & softening distally!)
         if (net.treeEdges.length) {
           const minorList = [], branchList = [], trunkList = [];
           const isSmallState = net.nCities <= 8;
           for (let i = 0; i < net.treeEdges.length; i++) {
             const te = net.treeEdges[i];
-            if (te.flow >= 22 || (isSmallState && te.flow >= 6)) trunkList.push(te.e);
-            else if (te.flow >= 8 || isSmallState) branchList.push(te.e);
-            else minorList.push(te.e); // Always draw minor branches (never pop out below a zoom/flow cliff!)
+            const nu = this.world.nodes[te.e[0]], nv = this.world.nodes[te.e[1]];
+            let proxBoost = 1.0;
+            if (capN0 && nu && nv) {
+              const mx = (nu.lon + nv.lon) * 0.5, my = (nu.lat + nv.lat) * 0.5;
+              const dCore = Math.hypot((mx - capLon) * 0.75, my - capLat);
+              proxBoost = Math.exp(-dCore / 14.0); // 1.0 right at imperial center -> ~0.35 at distal frontier
+            }
+            const effFlow = te.flow * (0.55 + 0.95 * proxBoost);
+            if (effFlow >= 20 || (isSmallState && effFlow >= 5.5) || proxBoost > 0.78) trunkList.push(te.e);
+            else if (effFlow >= 7.5 || proxBoost > 0.42 || isSmallState) branchList.push(te.e);
+            else minorList.push(te.e);
           }
+          const domScale = Math.max(0.78, Math.min(1.38, 0.78 + Math.log1p(net.nCities) * 0.14));
           const drawTier = (list, lw, op, hasCore) => {
             if (!list.length || !traceSmoothEdges(list)) return;
-            if (net.isSteppe) {
-              // Steppe Yam (Ortoo) Relay Artery: sleek fast-dashed horse-relay line with luminous rail!
+            if (roadMix > 0.12) {
+              ctx.lineWidth = lw + (hasCore ? 4.4 : 3.2);
+              ctx.strokeStyle = `rgba(154, 146, 112, ${(0.24 * roadMix * alphaMul).toFixed(2)})`;
+              ctx.stroke();
               if (caseMul > 0.08) {
-                ctx.lineWidth = lw + 1.8;
-                ctx.strokeStyle = `rgba(4, 8, 14, ${(0.72 * caseMul).toFixed(2)})`;
+                ctx.lineWidth = lw + (hasCore ? 1.8 : 1.4);
+                ctx.strokeStyle = `rgba(52, 44, 34, ${((hasCore ? 0.52 : 0.44) * caseMul).toFixed(2)})`;
                 ctx.stroke();
               }
-              ctx.setLineDash([8, 4]);
-              ctx.lineWidth = lw;
-              ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            } else if (caseMul > 0.08) {
+              ctx.lineWidth = lw + (hasCore ? 2.4 : 1.7);
+              ctx.strokeStyle = `rgba(4, 8, 14, ${((hasCore ? 0.82 : 0.66) * caseMul).toFixed(2)})`;
               ctx.stroke();
-              if (hasCore && alphaMul > 0.45) {
-                ctx.setLineDash([3, 9]);
-                ctx.lineWidth = Math.max(0.8, lw * 0.34);
-                ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.88 * alphaMul).toFixed(2)})`;
-                ctx.stroke();
-              }
-              ctx.setLineDash([]);
-            } else {
-              if (roadMix > 0.12) {
-                // Integrated landscape corridor verge + subtle dark-earth embankment (never a harsh black-ink wire!)
-                ctx.lineWidth = lw + (hasCore ? 4.4 : 3.2);
-                ctx.strokeStyle = `rgba(154, 146, 112, ${(0.24 * roadMix * alphaMul).toFixed(2)})`;
-                ctx.stroke();
-                if (caseMul > 0.08) {
-                  ctx.lineWidth = lw + (hasCore ? 1.8 : 1.4);
-                  ctx.strokeStyle = `rgba(52, 44, 34, ${((hasCore ? 0.52 : 0.44) * caseMul).toFixed(2)})`;
-                  ctx.stroke();
-                }
-              } else if (caseMul > 0.08) {
-                ctx.lineWidth = lw + (hasCore ? 2.6 : 2.0);
-                ctx.strokeStyle = `rgba(4, 8, 14, ${((hasCore ? 0.88 : 0.76) * caseMul).toFixed(2)})`;
-                ctx.stroke();
-              }
-              ctx.lineWidth = lw;
-              ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            }
+            ctx.lineWidth = lw;
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            ctx.stroke();
+            // Collinear braided dual-influence strand (substrate + ruling elite woven along the exact same corridor!)
+            if (braidRgb && roadMix < 0.45 && op >= 0.70) {
+              ctx.save();
+              ctx.setLineDash([7, 7]);
+              ctx.lineWidth = Math.max(0.95, lw * 0.62);
+              ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(op * 0.78 * alphaMul * (1 - roadMix)).toFixed(2)})`;
               ctx.stroke();
-              if (hasCore && alphaMul > 0.45 && roadMix < 0.45) {
-                ctx.lineWidth = Math.max(0.8, lw * 0.30);
-                ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.82 * alphaMul * (1 - roadMix)).toFixed(2)})`;
-                ctx.stroke();
-              }
+              ctx.restore();
+            } else if (hasCore && alphaMul > 0.45 && roadMix < 0.45) {
+              ctx.lineWidth = Math.max(0.8, lw * 0.30);
+              ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.78 * alphaMul * (1 - roadMix)).toFixed(2)})`;
+              ctx.stroke();
             }
           };
-          drawTier(minorList, Math.max(0.95, Math.min(2.2, 1.25 * zScale * wBoost)), 0.92, false);
-          drawTier(branchList, Math.max(1.3, Math.min(3.1, 1.8 * zScale * wBoost)), 0.96, false);
-          drawTier(trunkList, Math.max(1.7, Math.min(4.6, 2.5 * zScale * wBoost)), 1.0, true);
+          // Distal twigs soft & delicate -> mid branches balanced -> proximal core trunks bold & vivid!
+          drawTier(minorList, Math.max(0.75, Math.min(1.8, 0.92 * zScale * wBoost * domScale)), 0.58, false);
+          drawTier(branchList, Math.max(1.25, Math.min(3.0, 1.68 * zScale * wBoost * domScale)), 0.86, false);
+          drawTier(trunkList, Math.max(1.9, Math.min(4.8, 2.75 * zScale * wBoost * domScale)), 1.0, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -2629,8 +2637,8 @@ class AtlasApp {
             }
           }
 
-          // Steppe Ordo / Seasonal Pasture-Basin Arcs & Sweeping Transhumance Loops (high-contrast against tan steppe!)
-          if (net.isSteppe && z >= 0.7 && z < 12.0) {
+          // Legacy loud yellow dashed Steppe Coalition loops disabled (cluttered the steppe over existing polities!)
+          if (false && net.isSteppe && z >= 0.7 && z < 12.0) {
             const pRad = Math.max(5.5, Math.min(20, 4.8 + z * 2.8));
             const hubs = (net.cities || []).slice(0, 10);
             // Sweeping dark-cased curved transhumance arcs linking mobile pasture basins
@@ -6083,10 +6091,10 @@ class AtlasApp {
     }
 
   drawConquestTendrils(ctx, W, H) {
-    // In Shifting Centers mode, the persistent real road/maritime network itself shifts hue & hub brightness smoothly
-    // (eliminates noisy ephemeral "epi-network" starbursts popping in and out on Cliopatria decade flickers!)
-    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || this.visualStyle !== "network") return;
+    // Smooth along-network overland frontier growth ONLY (never sea chords or long starbursts!)
+    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
     if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
+    const isCentersC = this.visualStyle === "centers";
     const cache = this.polNetCache;
     const z = this.zoom;
     const zScale = Math.min(2.1, Math.max(0.75, 0.72 + Math.log1p(z) * 0.34));
@@ -6102,8 +6110,10 @@ class AtlasApp {
     ctx.lineJoin = "round";
     for (let i = 0; i < cache.conquests.length; i++) {
       const [e, pid, rev] = cache.conquests[i];
+      if (isCentersC && (e[3] === "sea" || e[4] === 1)) continue;
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
+      if (isCentersC && Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat) > 4.5) continue;
       const poly = e[5];
       const pts = [];
       if (poly && poly.length >= 2) {
@@ -8075,6 +8085,38 @@ class AtlasApp {
     ];
   }
 
+  // Returns an enduring substrate color to braid collinearly along a ruling polity's network
+  // when a new ruling elite inherits an existing civilizational network (e.g., Rome -> Visigoths/Franks/Byzantines -> Umayyads/Ottomans),
+  // smoothly settling into a single unified color after ~250-350 years of fusion!
+  getBraidSubstrate(name, yr) {
+    const nm = (name || "").toLowerCase();
+    // Germanic successor kingdoms inheriting the Western Roman / Mediterranean network (400-800 CE)
+    if (yr >= 400 && yr <= 820 && /(visigoth|ostrogoth|vandal|lombard|frank|meroving|aquitaine|burgund|caroling)/.test(nm)) {
+      return [112, 172, 236]; // Enduring Roman-Mediterranean blue braided with Germanic successor
+    }
+    // Byzantine Empire retaining Classical Roman institutional roots (330-900 CE)
+    if (yr >= 330 && yr <= 900 && /(byzant|eastern roman)/.test(nm)) {
+      return [112, 172, 236]; // Classical Roman blue braided with Byzantine plum-violet
+    }
+    // Umayyad / Fatimid / Ottoman Mediterranean rule over Greco-Roman / Byzantine coastal networks
+    if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ottoman|ayyubid|mamluk|seljuk)/.test(nm)) {
+      return yr < 1200 ? [168, 128, 206] : [182, 138, 198]; // Byzantine/Mediterranean substrate braided with Islamic emerald
+    }
+    // Varangian / Kievan Rus' over East Slavic forest-steppe substrate (860-1150 CE)
+    if (yr >= 860 && yr <= 1150 && /(kievan rus|novgorod)/.test(nm)) {
+      return [120, 196, 168]; // East Slavic substrate braided with Rus' plum-violet
+    }
+    // Norman England / Danelaw over Anglo-Saxon substrate (865-1220 CE)
+    if (yr >= 865 && yr <= 1220 && /(norman|danelaw|angevin|england)/.test(nm)) {
+      return [196, 178, 122]; // Anglo-Saxon substrate braided with Norman-Western blue
+    }
+    // Yuan / Qing dynasties over Sinosphere substrate
+    if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
+      return [222, 110, 92]; // Sinosphere vermilion braided with Steppe/Manchu elite
+    }
+    return null;
+  }
+
   drawShiftingCenters(ctx, W, H) {
     if (this.visualStyle !== "centers" || this.mode === "plague" || !this.opts.polities || this.zoom >= 13.0) return;
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
@@ -8170,21 +8212,21 @@ class AtlasApp {
       else if (yr > yp1) w = Math.max(0.15, (y1 - yr) / Math.max(1, y1 - yp1));
       const [sx, sy] = ll2s(lat, lon);
       if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-      const baseR = Math.max(8, Math.min(28, (10.0 + w * 12.0) * Math.min(1.4, 0.72 + this.zoom * 0.14)));
-      const rHalo = baseR * (1.12 + 0.16 * pulse);
-      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.85);
-      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.46 * w * zoomFade).toFixed(3)})`);
-      grad.addColorStop(0.45, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.16 * w * zoomFade).toFixed(3)})`);
+      const baseR = Math.max(6, Math.min(19, (7.0 + w * 8.0) * Math.min(1.25, 0.68 + this.zoom * 0.12)));
+      const rHalo = baseR * (1.08 + 0.12 * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.45);
+      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.26 * w * zoomFade).toFixed(3)})`);
+      grad.addColorStop(0.50, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.09 * w * zoomFade).toFixed(3)})`);
       grad.addColorStop(1.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.0)`);
       ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.85, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.45, 0, Math.PI * 2); ctx.fill();
 
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 65)},${Math.min(255, rgb[1] + 65)},${Math.min(255, rgb[2] + 65)},${(0.82 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3.4, baseR * 0.34 + pulse * 1.4), 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 65)},${Math.min(255, rgb[1] + 65)},${Math.min(255, rgb[2] + 65)},${(0.56 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(2.6, baseR * 0.30 + pulse * 0.9), 0, Math.PI * 2); ctx.stroke();
 
-      ctx.fillStyle = `rgba(255, 250, 232, ${(0.95 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(255, 250, 232, ${(0.82 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 1.8, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -8311,18 +8353,20 @@ class AtlasApp {
       }
       ctx.stroke();
 
-      // Outgoing demographic filaments ("juice") feeding from growing hinterland pockets into launching migration waves!
-      if (launchFeed && yr >= launchFeed[0] && yr <= launchFeed[1]) {
-        const lfFade = Math.min(1.0, (yr - launchFeed[0]) / 45.0, (launchFeed[1] - yr) / 45.0);
+      // Converging surge filaments ONLY during the brief initial launch burst (first ~65 yrs of launchFeed)
+      // so settlements visibly surge together into the launching migration wavefront, then fade cleanly!
+      if (launchFeed && yr >= launchFeed[0] && yr <= Math.min(launchFeed[1], launchFeed[0] + 65)) {
+        const lfT = (yr - launchFeed[0]) / 65.0;
+        const lfFade = Math.sin(lfT * Math.PI);
         const [tx, ty] = ll2s(launchFeed[2], launchFeed[3]);
         const lRgb = launchFeed[4];
         if (Number.isFinite(tx) && lfFade > 0.05) {
-          ctx.lineWidth = 0.9;
-          ctx.strokeStyle = `rgba(${lRgb[0]},${lRgb[1]},${lRgb[2]},${(0.32 * lfFade * zoomFade).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          ctx.strokeStyle = `rgba(${lRgb[0]},${lRgb[1]},${lRgb[2]},${(0.30 * lfFade * zoomFade).toFixed(3)})`;
           ctx.beginPath();
-          for (let i = 0; i < Math.min(pts.length, 6); i++) {
+          for (let i = 0; i < Math.min(pts.length, 5); i++) {
             const [px, py] = pts[i];
-            const mx = (px + tx) * 0.5 + (i % 2 === 0 ? 8 : -8);
+            const mx = (px + tx) * 0.5 + (i % 2 === 0 ? 6 : -6);
             const my = (py + ty) * 0.5;
             ctx.moveTo(px, py);
             ctx.quadraticCurveTo(mx, my, tx, ty);
@@ -8381,6 +8425,7 @@ class AtlasApp {
       const fade = Math.min(1.0, (yr - y0) / 80.0, (y1 - yr) / 80.0);
       const cLat = la0 + (la1 - la0) * t;
       const cLon = lo0 + (lo1 - lo0) * t;
+      if (isStateOccupied(cLat, cLon)) continue; // Never clutter over established steppe polities (Khazaria, Old Great Bulgaria, etc.)!
       const seasonLat = Math.sin(phase * Math.PI * 2 + seed) * 0.35;
       for (let k = 0; k < nCamps; k++) {
         const h1 = hash2(seed, k * 5 + 1, 619) - 0.5;
