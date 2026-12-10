@@ -6328,7 +6328,7 @@ class AtlasApp {
     ctx.lineJoin = "miter";
 
     // Era-evolving curved terrain-following trunk transport network — batched by style, no triangulated mesh!
-    if (this.opts.routes) {
+    if (this.opts.routes && !this.isPrehistActive()) {
       const seaEdges = [], railEdges = [], roadEdges = [], trailEdges = [];
       const usePoly = true; // Trunk corridors are ~600 curved paths: fast and organic at every zoom!
       const drawnByPol = (this.opts.polities && this.visualStyle === "network" && this.polNetCache) ? this.polNetCache.drawnEdgeSet : null;
@@ -6339,10 +6339,15 @@ class AtlasApp {
         if (curYrRoute < -500 && isSea && days > 8) continue;
         const nu = this.world.nodes[u], nv = this.world.nodes[v];
         if (!nu || !nv) continue;
-        // Don't draw city-to-city corridors before both endpoint cities exist
+        // Never spawn roads before both endpoints actually exist AND are inhabited by a polity or real urban center!
         if (this.mode === "polities") {
           if (nu.fy != null && curYrRoute < nu.fy) continue;
           if (nv.fy != null && curYrRoute < nv.fy) continue;
+          const pu = this.samplePolitySnap(this.curPolGrid, nu.gx, nu.gy);
+          const pv = this.samplePolitySnap(this.curPolGrid, nv.gx, nv.gy);
+          if (pu <= 0 && pv <= 0) continue; // Roads grow WITH polities/populations — never spawn on empty map!
+          if ((nu.fy == null && pu <= 0 && this.getCityUrbanK(nu.id, curYrRoute) < 2.0) ||
+              (nv.fy == null && pv <= 0 && this.getCityUrbanK(nv.id, curYrRoute) < 2.0)) continue;
         }
         const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
         const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
