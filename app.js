@@ -370,7 +370,7 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
-      optJson("data/osm_regional_roads.json?v=4").then((orr) => {
+      optJson("data/osm_regional_roads.json?v=5").then((orr) => {
         if (orr && orr.roads && orr.roads.length) {
           this.osmRegRoads = orr;
           this.staticFrameKey = null;
