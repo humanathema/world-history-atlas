@@ -2185,7 +2185,7 @@ class AtlasApp {
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
           const gGrid = this.world.grid;
-          const drawModLayer = (list, cacheKey, lw, op, minSpan = 0.0, withGlow = false, withCasing = false) => {
+          const drawModLayer = (list, cacheKey, lw, op, withGlow = false, withCasing = false) => {
             if (!list || !list.length) return;
             let projArr = null;
             if (this.projection !== "globe") {
@@ -2210,10 +2210,6 @@ class AtlasApp {
             for (let i = 0; i < list.length; i++) {
               const pts = list[i];
               if (!pts || pts.length < 2) continue;
-              if (minSpan > 0) {
-                const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
-                if (span < minSpan) continue;
-              }
               const rp = projArr ? projArr[i] : null;
               const lastIdx = (pts.length - 1) * 2;
               const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
@@ -2228,20 +2224,6 @@ class AtlasApp {
             }
             const roadBlendM = z <= 16 ? 0.0 : Math.min(0.86, (z - 16) / 60.0);
             const physWScale = z <= 32 ? 1.0 : Math.min(2.6, 1.0 + Math.log2(z / 32.0) * 0.42);
-            const tBufM = this.terrain;
-            const cHiM = this.coastHiRes;
-            const cW4 = this.cols * 4, cH4 = this.rows * 4;
-            const isLandGrid = (lonX, latY) => {
-              if (cHiM && cHiM.length === (cW4 * cH4) / 8) {
-                const hx = Math.min(cW4 - 1, Math.max(0, Math.round((lonX - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cW4 - 1))));
-                const hy = Math.min(cH4 - 1, Math.max(0, Math.round((latY - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (cH4 - 1))));
-                return ((cHiM[(hy * cW4 + hx) >> 3] >> (7 - (hx & 7))) & 1) === 1;
-              }
-              if (!tBufM) return true;
-              const gxL = Math.min(this.cols - 1, Math.max(0, Math.round((lonX - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
-              const gyL = Math.min(this.rows - 1, Math.max(0, Math.round((latY - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
-              return tBufM[(gyL * this.cols + gxL) * 4] > 1;
-            };
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             for (const [pid, idxs] of byPid.entries()) {
@@ -2259,12 +2241,10 @@ class AtlasApp {
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   const segL = Math.hypot(xk - px, yk - py);
-                  const midLon = (pts[k - 1][0] + pts[k][0]) * 0.5;
-                  const midLat = (pts[k - 1][1] + pts[k][1]) * 0.5;
-                  if (segL > maxJump || !isLandGrid(midLon, midLat)) {
+                  if (segL > maxJump) {
                     ctx.moveTo(xk, yk);
                   } else if (k + 1 < pts.length) {
-                    // Smooth midpoint quadratic curve (eliminates all jagged 1:10m kinks & tracePixSeg noise!)
+                    // Smooth midpoint quadratic curve (100% continuous across junctions & rivers, zero jagged kinks!)
                     ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
                   } else {
                     ctx.lineTo(xk, yk);
@@ -2282,8 +2262,8 @@ class AtlasApp {
                 ctx.stroke();
               }
               if (withCasing || roadBlendM > 0.05) {
-                ctx.lineWidth = effLw + (roadBlendM > 0.05 ? 2.2 : 1.4);
-                ctx.strokeStyle = `rgba(14, 18, 22, ${(0.46 * a).toFixed(2)})`;
+                ctx.lineWidth = effLw + (roadBlendM > 0.05 ? 2.2 : (withGlow ? 1.5 : 0.95));
+                ctx.strokeStyle = `rgba(14, 18, 22, ${(0.44 * a).toFixed(2)})`;
                 ctx.stroke();
               }
               ctx.lineWidth = effLw;
@@ -2291,22 +2271,20 @@ class AtlasApp {
               ctx.stroke();
             }
           };
-          // Strong 3-tier hierarchy + zoom-gated subsidiary pruning (eliminate noisy small branches at macro/regional zooms!)
+          // Connected 3-tier dendritic hierarchy (draw finest -> boldest so main trunks sit cleanly on top of subsidiary limbs!):
+          // Tier 2: Tertiary Local Branches (hidden below z=10.5x so macro views stay crisp; fade in cleanly on deeper zoom)
+          if (curYrM >= 1885 && z >= 10.5) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 10.5) / 4.0);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.75, Math.min(1.4, 0.85 * zScale)), 0.58 * regProg, false, true);
+          }
+          // Tier 1: Secondary Regional Arteries (connected limbs branching cleanly off Tier-0 trunks from z >= 3.5x!)
+          if (curYrM >= 1920 && z >= 3.5) {
+            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 3.5) / 2.5);
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(1.15, Math.min(2.2, 1.35 * zScale)), 0.72 * hwyProg, false, true);
+          }
+          // Tier 0: Primary Continental Trunk Corridors (100% connected, bold, glowing, cased backbone!)
           const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
-          // Tier 0: Primary Continental Trunk Corridors (bold, glowing, cased — prune tiny < 0.85 deg stubs below 14x!)
-          const trunkMinSpan = z < 6.0 ? 1.5 : (z < 14.0 ? 0.85 : 0.25);
-          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.8, Math.min(3.8, 2.35 * zScale)), 0.88 * railProg, trunkMinSpan, true, true);
-          // Tier 1: Secondary Regional Arteries (spawn smoothly at z >= 5.5, clearly thinner than trunks, prune < 0.65 deg spurs!)
-          if (curYrM >= 1935 && z >= 5.5) {
-            const hwyProg = Math.min(1.0, (curYrM - 1930) / 50.0) * Math.min(1.0, (z - 5.5) / 4.5);
-            const secMinSpan = z < 14.0 ? 0.65 : 0.15;
-            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.85, Math.min(1.8, 1.05 * zScale)), 0.62 * hwyProg, secMinSpan, false, false);
-          }
-          // Tier 2: Subsidiary Local Rail/Road Branches (hidden below z=15x for clarity; fade in cleanly only on deeper zoom!)
-          if (curYrM >= 1885 && z >= 15.0) {
-            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 15.0) / 4.0);
-            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.55, Math.min(1.1, 0.65 * zScale)), 0.48 * regProg, 0.0, false, false);
-          }
+          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(2.0, Math.min(4.0, 2.45 * zScale)), 0.90 * railProg, true, true);
         }
       }
 
