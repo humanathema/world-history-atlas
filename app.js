@@ -1996,7 +1996,7 @@ class AtlasApp {
       // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) — pre-1845 macro/regional zoom ONLY (z < 48x)
       //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
-      if (this.histRoads && curYrH0 < 1845 && z >= 1.1 && z < 48.0 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1845 && z >= 0.4 && z < 48.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -2674,7 +2674,7 @@ class AtlasApp {
 
       // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: SINGLE UNIFIED network from macro (1.0x) -> regional (180x),
       //       so zooming 2x -> 6x -> 10x -> 40x is a continuous topological refinement with ZERO disappearing 8-way overlay!
-      if (this.modernTransport && z >= 1.0 && z < 180.0 && this.netWeight > 0.05) {
+      if (this.modernTransport && z >= 0.4 && z < 180.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
