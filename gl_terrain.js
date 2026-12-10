@@ -212,12 +212,12 @@
     lHash = 0.5;
 
     if (isOrganic) {
-      // Coherent 2-Tier Skeleton Street Hierarchy (Primary Long Avenues + Branching Secondary Streets + Street-Aligned Houses!)
-      vec2 bpC = bp + vec2(sin(bp.y * 0.08) * 0.35, cos(bp.x * 0.08) * 0.35);
+      // Coherent 3-Tier Skeleton Street Hierarchy (Primary Pale-Stone Boulevards -> Secondary Residential Lanes -> Street-Aligned Houses!)
+      vec2 bpC = bp + vec2(sin(bp.y * 0.06) * 0.14, cos(bp.x * 0.06) * 0.14);
       vec2 bvdF = abs(fract(bpC * 0.25) - 0.5);
       float dBvd = min(bvdF.x, bvdF.y);
       ivec2 sbId = ivec2(floor(bpC * 0.25));
-      float sbShift = (hash2(sbId.x, sbId.y, 607) - 0.5) * 0.32;
+      float sbShift = (hash2(sbId.x, sbId.y, 607) - 0.5) * 0.24;
       vec2 stP = bpC + vec2(sbShift, -sbShift * 0.65);
       vec2 stF = abs(fract(stP) - 0.5);
       float dSt = min(stF.x, stF.y);
@@ -225,9 +225,13 @@
       ivec2 bid = ivec2(floor(stP));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      float stW = mix(0.095, 0.075, dNorm);
-      if (dBvd < 0.052 || dSt < stW) {
-        mat = 3; // Street / avenue
+      float stW = mix(0.082, 0.066, dNorm);
+      if (dBvd < 0.056) {
+        mat = 4; // Primary bright pale-stone town boulevard / high street (matches regional roads!)
+        return 0.0;
+      }
+      if (dSt < stW) {
+        mat = 3; // Quieter secondary residential street
         return 0.0;
       }
       // ~14% of historic blocks are open cream piazzas / markets or terraced gardens
@@ -339,9 +343,14 @@
     float hNW2 = evalProcHfVal(gPos - d1 * 2.0, dAng, freqScale, dNorm, effSt, isAmer, isParis, isComm, curYear, mTmp, hTmp);
 
     vec3 cCol;
-    if (mat == 3) {
-      cCol = curYear >= 1900.0 ? vec3(204.0, 198.0, 184.0)
-           : (curYear < -400.0 ? vec3(198.0, 182.0, 144.0) : vec3(220.0, 208.0, 174.0));
+    if (mat == 4) {
+      // Primary pale-stone town boulevard / high street (matches Greater London & regional white-stone roads!)
+      cCol = curYear >= 1900.0 ? vec3(222.0, 218.0, 208.0)
+           : (curYear < -400.0 ? vec3(212.0, 196.0, 158.0) : vec3(226.0, 214.0, 182.0));
+    } else if (mat == 3) {
+      // Quieter secondary residential street / lane (distinctly softer than primary boulevards!)
+      cCol = curYear >= 1900.0 ? vec3(178.0, 174.0, 164.0)
+           : (curYear < -400.0 ? vec3(186.0, 170.0, 136.0) : vec3(204.0, 192.0, 162.0));
     } else if (mat == 6) {
       cCol = (hVal > 0.8) ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
     } else {
@@ -924,6 +933,20 @@
     float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 
+    // Tier-1 Corridor-Aligned Town High Street Spine (aligns with incoming regional roads & uses identical pale-stone/white curb styling!)
+    if (uPot > 0.20 && zoom >= 95.0) {
+      float spCoord = cFrame.y * 5.2 + (fbm2 - 0.5) * 0.16;
+      float dSpine = abs(fract(spCoord) - 0.5);
+      float spW = clamp(1.75 * uPixStep / max(zoom / 5.2, 1.0), 0.012, 0.036);
+      if (dSpine < spW * 1.45) {
+        bool isCurbS = dSpine > spW;
+        vec3 spCol = curYear >= 1900.0
+          ? (isCurbS ? vec3(82.0, 78.0, 70.0) : vec3(222.0, 218.0, 208.0))
+          : (isCurbS ? vec3(124.0, 112.0, 90.0) : vec3(224.0, 212.0, 180.0));
+        return mix(bgCol, spCol, 0.92);
+      }
+    }
+
     // Tier-2 Secondary Collector Boulevards (branching off Tier-1 regional spine; clearly narrower/softer than Tier-1, bolder than Tier-3!)
     float t2Grid = clamp(uMorphParams.y, 0.0, 1.0);
     if (uPot > 0.18 && zoom >= 115.0) {
@@ -933,17 +956,17 @@
         float dCol = min(colF.x, colF.y);
         float colW = clamp(1.35 * uPixStep / max(zoom / 16.0, 1.0), 0.016, 0.052);
         if (dCol < colW * 1.35) {
-          vec3 t2Col = (dCol < colW) ? vec3(186.0, 182.0, 170.0) : vec3(106.0, 104.0, 96.0);
-          return mix(bgCol, t2Col, 0.85);
+          vec3 t2Col = (dCol < colW) ? vec3(204.0, 200.0, 190.0) : vec3(98.0, 96.0, 88.0);
+          return mix(bgCol, t2Col, 0.88);
         }
       } else {
-        float skelW = clamp(0.018 + 0.014 * clamp((zoom - 180.0) / 800.0, 0.0, 1.0), 0.018, 0.034);
+        float skelW = clamp(0.016 + 0.012 * clamp((zoom - 180.0) / 800.0, 0.0, 1.0), 0.016, 0.030);
         if (dEdgeM < skelW) {
           bool isCurb = dEdgeM > skelW * 0.72;
           vec3 artCol = curYear >= 1900.0
-            ? (isCurb ? vec3(114.0, 114.0, 108.0) : vec3(186.0, 182.0, 172.0))
-            : (isCurb ? vec3(148.0, 138.0, 116.0) : vec3(204.0, 192.0, 162.0));
-          return mix(bgCol, artCol, 0.86);
+            ? (isCurb ? vec3(98.0, 96.0, 88.0) : vec3(202.0, 198.0, 188.0))
+            : (isCurb ? vec3(138.0, 128.0, 106.0) : vec3(212.0, 200.0, 170.0));
+          return mix(bgCol, artCol, 0.88);
         }
       }
     }
@@ -1004,12 +1027,14 @@
     // At street-footprint zoom (z >= 210x), lock block frequency to screen-readable octaves (~20-32px per block -> ZERO TV static!)
     if (zoom >= 210.0) {
       float fpVis = clamp((zoom - 210.0) / 140.0, 0.0, 1.0);
-      float targetFreq = clamp(zoom / 19.0, 18.0, 110.0 * blkScaleMul);
+      float targetFreq = clamp(zoom / 21.0, 18.0, 96.0 * blkScaleMul);
       float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
       bool isCommQ = (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
       vec3 hfCol = shadeProcHeightfield(gPos, dAng, freqS, uPot, regSt, isAmer, false, isCommQ, curYear);
-      return mix(bgCol, hfCol, clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis));
+      // Soft feather into countryside at town fringes (uPot < 0.28) so regional towns blend organically into pastures!
+      float fringeFade = smoothstep(0.02, 0.28, uPot);
+      return mix(bgCol, hfCol, (clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis)) * fringeFade);
     }
 
     // Decisive street layout: either razor-straight orthogonal grid (jit=0.0) OR true irregular Voronoi (jit=0.84), never wobbly middle!

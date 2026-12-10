@@ -2004,16 +2004,19 @@ class AtlasApp {
             { lw: Math.max(0.8, Math.min(1.8, 0.92 * zScale)), op: 0.70, foliageW:  5.0 * Math.min(1.5, zScale), foliageOp: 0.09, casing: false },
             { lw: Math.max(0.45, Math.min(1.1, 0.55 * zScale)), op: 0.54, foliageW: 2.5 * Math.min(1.2, zScale), foliageOp: 0.05, casing: false },
           ];
-          const landBlend = z <= 18 ? 0.0 : Math.min(0.52, (z - 18) / 90.0);
+          const landBlend = z <= 16 ? 0.0 : Math.min(1.0, (z - 16) / 94.0);
+          const roadScaleZ = z <= 36 ? 1.0 : Math.min(2.65, 1.0 + Math.log2(z / 36.0) * 0.48);
+          const isModEra = curYrH >= 1900;
+          const stoneR = isModEra ? 222 : 222, stoneG = isModEra ? 218 : 210, stoneB = isModEra ? 208 : 178;
           for (const [pid, tiers] of byPid.entries()) {
             const rgb = this.polRgb.get(pid);
             if (!rgb) continue;
             const pr = Math.min(255, Math.round(rgb[0] * 1.08));
             const pg = Math.min(255, Math.round(rgb[1] * 1.02));
             const pb = Math.min(255, Math.round(rgb[2] * 1.02));
-            const r = Math.round(pr * (1 - landBlend) + 216 * landBlend);
-            const g = Math.round(pg * (1 - landBlend) + 200 * landBlend);
-            const b = Math.round(pb * (1 - landBlend) + 160 * landBlend);
+            const r = Math.round(pr * (1 - landBlend) + stoneR * landBlend);
+            const g = Math.round(pg * (1 - landBlend) + stoneG * landBlend);
+            const b = Math.round(pb * (1 - landBlend) + stoneB * landBlend);
             for (let t = 3; t >= 0; t--) {
               const segIdxs = tiers[t];
               if (!segIdxs.length) continue;
@@ -2039,20 +2042,42 @@ class AtlasApp {
                 }
               }
               if (anyH) {
-                if (sp.foliageW > 0 && landBlend < 0.92) {
+                const roadW = sp.lw * (1 + landBlend * 0.28) * roadScaleZ;
+                if (sp.foliageW > 0 && landBlend < 0.85) {
                   ctx.lineWidth = sp.foliageW;
                   ctx.strokeStyle = `rgba(${pr},${pg},${pb},${(sp.foliageOp * baseAlpha * (1 - landBlend)).toFixed(2)})`;
                   ctx.stroke();
                 }
-                if (sp.casing || landBlend > 0.35) {
-                  ctx.lineWidth = sp.lw + (landBlend > 0.35 ? 1.4 : 1.1);
+                // Built-up roadside ribbon development (hamlets, verges & street-fronting houses clinging along regional roads at street zoom!)
+                if (z >= 65 && t <= 2) {
+                  const ribFade = Math.min(1.0, (z - 65) / 140.0);
+                  ctx.save();
+                  ctx.lineCap = "butt";
+                  // Outer soft village/suburb ribbon clusters flanking the highway
+                  ctx.setLineDash([roadW * 3.6, roadW * 2.4, roadW * 1.9, roadW * 3.2]);
+                  ctx.lineWidth = roadW * 3.8;
+                  ctx.strokeStyle = isModEra
+                    ? `rgba(148, 114, 92, ${(0.28 * ribFade).toFixed(2)})`
+                    : `rgba(162, 134, 102, ${(0.26 * ribFade).toFixed(2)})`;
+                  ctx.stroke();
+                  // Tighter roadside building-frontage pips along both shoulders
+                  ctx.setLineDash([roadW * 1.15, roadW * 0.85, roadW * 0.75, roadW * 1.45]);
+                  ctx.lineWidth = roadW * 2.3;
+                  ctx.strokeStyle = isModEra
+                    ? `rgba(174, 126, 98, ${(0.44 * ribFade).toFixed(2)})`
+                    : `rgba(184, 148, 112, ${(0.40 * ribFade).toFixed(2)})`;
+                  ctx.stroke();
+                  ctx.restore();
+                }
+                if (sp.casing || landBlend > 0.25) {
+                  ctx.lineWidth = roadW + (landBlend > 0.35 ? 2.0 : 1.1);
                   ctx.strokeStyle = landBlend > 0.35
-                    ? `rgba(36, 30, 22, ${(0.44 * Math.max(baseAlpha, 0.7)).toFixed(2)})`
+                    ? `rgba(52, 48, 40, ${(0.58 * Math.max(baseAlpha, landBlend * 0.92)).toFixed(2)})`
                     : `rgba(10, 14, 20, ${(0.38 * baseAlpha).toFixed(2)})`;
                   ctx.stroke();
                 }
-                ctx.lineWidth = sp.lw * (1 + landBlend * 0.25);
-                ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.72)).toFixed(2)})`;
+                ctx.lineWidth = roadW;
+                ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.95)).toFixed(2)})`;
                 ctx.stroke();
               }
             }
@@ -2121,15 +2146,29 @@ class AtlasApp {
             }
           }
           const lw = tierW[tier];
-          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.85);
+          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.94);
+          if (z >= 65 && tier <= 1) {
+            const ribF = Math.min(1.0, (z - 65) / 140.0);
+            ctx.save();
+            ctx.lineCap = "butt";
+            ctx.setLineDash([lw * 3.6, lw * 2.4, lw * 1.9, lw * 3.2]);
+            ctx.lineWidth = lw * 3.8;
+            ctx.strokeStyle = `rgba(148, 114, 92, ${(0.28 * ribF).toFixed(2)})`;
+            ctx.stroke();
+            ctx.setLineDash([lw * 1.15, lw * 0.85, lw * 0.75, lw * 1.45]);
+            ctx.lineWidth = lw * 2.3;
+            ctx.strokeStyle = `rgba(174, 126, 98, ${(0.44 * ribF).toFixed(2)})`;
+            ctx.stroke();
+            ctx.restore();
+          }
           if (roadBlendO > 0.15 || tier === 0) {
             ctx.lineWidth = lw + (roadBlendO > 0.2 ? 2.2 : 1.2);
-            ctx.strokeStyle = `rgba(34, 38, 30, ${(0.52 * op).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(52, 48, 40, ${(0.58 * op).toFixed(2)})`;
             ctx.stroke();
           }
-          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + 216 * roadBlendO) : 216;
-          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + 210 * roadBlendO) : 210;
-          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + 194 * roadBlendO) : 194;
+          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + 222 * roadBlendO) : 222;
+          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + 218 * roadBlendO) : 218;
+          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + 208 * roadBlendO) : 208;
           ctx.lineWidth = lw;
           ctx.strokeStyle = `rgba(${cr},${cg},${cb},${op.toFixed(2)})`;
           ctx.stroke();
