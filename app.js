@@ -137,7 +137,7 @@ class AtlasApp {
       proxies: true,
       overlap: false,
       uncertainty: true,
-      routes: false,
+      routes: true,
       trees: true,
       labels: true,
       caView: "integrated",
@@ -290,7 +290,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm, cft, phn, bme, gsi, dwb, pts, dga, aci, pms, gmd] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm, cft, phn, bme, gsi, dwb, pts, dga, aci, pms, gmd, ten] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -303,14 +303,15 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=2"),
+        optJson("data/bayesian_migrations_ensemble.json?v=3"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
         optJson("data/deep_genealogy_abc_posterior.json?v=1"),
         optJson("data/ancient_civilizations_inference.json?v=1"),
-        optJson("data/persistent_migration_substrates.json?v=1"),
-        optJson("data/global_settlement_morphology_dna.json?v=1"),
+        optJson("data/persistent_migration_substrates.json?v=2"),
+        optJson("data/global_settlement_morphology_dna.json?v=2"),
+        optJson("data/transport_economy_network.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -338,6 +339,7 @@ class AtlasApp {
         this.morphDNA = gmd;
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
+      if (ten) this.transportEcon = ten;
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -7679,26 +7681,56 @@ class AtlasApp {
     );
     ctx.save();
 
-    // 0. Persistent Settled Cultural Domains (earlier migration waves persisting as soft paleo-polities/settlements!)
+    // 0. Persistent Settled Cultural Domains (population-scaled settled areas + early farmland/crop halos!)
+    const traceSmooth = (spts) => {
+      if (!spts || spts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(spts[0][0], spts[0][1]);
+      for (let k = 1; k < spts.length; k++) {
+        if (!Number.isFinite(spts[k][0]) || !Number.isFinite(spts[k - 1][0]) ||
+            Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.40) {
+          ctx.moveTo(spts[k][0], spts[k][1]);
+        } else if (k < spts.length - 1 && Number.isFinite(spts[k + 1][0]) &&
+            Math.hypot(spts[k + 1][0] - spts[k][0], spts[k + 1][1] - spts[k][1]) <= W * 0.40) {
+          const mx = (spts[k][0] + spts[k + 1][0]) * 0.5;
+          const my = (spts[k][1] + spts[k + 1][1]) * 0.5;
+          ctx.quadraticCurveTo(spts[k][0], spts[k][1], mx, my);
+        } else {
+          ctx.lineTo(spts[k][0], spts[k][1]);
+        }
+      }
+    };
+
     if (this.opts.bayesMig && this.persistSubs && this.persistSubs.domains) {
       for (const dom of this.persistSubs.domains) {
         if (yr < dom.y_start || yr > dom.y_persist_end) continue;
-        // Fade gently during the final 350 yrs before absorption into historical states
-        const fade = yr > dom.y_persist_end - 350 ? Math.max(0.15, (dom.y_persist_end - yr) / 350) : 1.0;
-        const fillAlpha = Math.round(24 * fade).toString(16).padStart(2, "0");
-        const strAlpha = Math.round(88 * fade).toString(16).padStart(2, "0");
+        const fade = yr > dom.y_persist_end - 350 ? Math.max(0.18, (dom.y_persist_end - yr) / 350) : 1.0;
+        const isFarm = dom.subsistence && (dom.subsistence.includes("farm") || dom.subsistence.includes("hort") || dom.subsistence.includes("rice") || dom.subsistence.includes("manioc"));
+        const isForager = dom.subsistence && dom.subsistence.includes("hunter");
+        const fillAlpha = Math.round((isFarm ? 34 : (isForager ? 18 : 26)) * fade).toString(16).padStart(2, "0");
+        const strAlpha = Math.round(92 * fade).toString(16).padStart(2, "0");
         for (const z of dom.zones) {
           if (yr < z.y_born) continue;
           const [sx, sy] = this.gridToScreen(z.gx, z.gy);
-          if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
-          const r = Math.max(7, Math.min(44, (z.r_km / 24) * (0.55 + this.zoom * 0.25)));
+          if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
+          // Scale settled cluster radius by actual population level (fatter for denser farming populations!)
+          const popScale = Math.max(0.55, Math.min(2.1, 0.55 + Math.log10(Math.max(1.2, z.pop_k || 8)) * 0.65));
+          const r = Math.max(6, Math.min(48, (z.r_km / 24) * popScale * (0.55 + this.zoom * 0.24)));
           ctx.fillStyle = dom.color + fillAlpha;
           ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+          // Subtle early farmland/crop stipple ring for settled agricultural domains
+          if (isFarm && this.zoom >= 1.8) {
+            ctx.fillStyle = "rgba(190, 218, 92, 0.16)";
+            ctx.beginPath(); ctx.arc(sx, sy, r * 0.62, 0, Math.PI * 2); ctx.fill();
+          }
           ctx.strokeStyle = dom.color + strAlpha;
-          ctx.lineWidth = 1.0;
-          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = isFarm ? 1.3 : 0.9;
+          ctx.setLineDash(isForager ? [2, 4] : [5, 3]);
           ctx.beginPath(); ctx.arc(sx, sy, r * 0.85, 0, Math.PI * 2); ctx.stroke();
           ctx.setLineDash([]);
+          // Core settlement population dot
+          ctx.fillStyle = dom.color + "cc";
+          ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.8, Math.min(4.8, 1.5 + popScale * 1.1)), 0, Math.PI * 2); ctx.fill();
         }
       }
       // Dual-Color Substrate -> Incoming Wave Admixture Synthesis Zones
@@ -7711,6 +7743,45 @@ class AtlasApp {
         ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI); ctx.stroke();
         ctx.strokeStyle = tr.color_late + "cc"; ctx.lineWidth = 2.0;
         ctx.beginPath(); ctx.arc(sx, sy, r, Math.PI, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // 0b. Persistent Era-Evolving Transport Thoroughfares & Tile Resource-Extraction Hubs
+    if (this.opts.routes && this.transportEcon && this.transportEcon.corridors) {
+      for (const cor of this.transportEcon.corridors) {
+        if (yr < cor.y0 || yr > cor.y1) continue;
+        const pts = cor.pts;
+        if (!pts || pts.length < 2) continue;
+        const spts = pts.map(p => this.gridToScreen(p[0], p[1]));
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        if (cor.tier === "beaten_path") {
+          ctx.lineWidth = Math.max(1.1, Math.min(2.2, 1.0 + this.zoom * 0.14));
+          ctx.strokeStyle = "rgba(214, 185, 140, 0.58)";
+          ctx.setLineDash([3, 4]);
+        } else if (cor.tier === "rail_industrial") {
+          ctx.lineWidth = Math.max(1.8, Math.min(3.4, 1.5 + this.zoom * 0.20));
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.78)";
+          ctx.setLineDash([6, 3]);
+        } else {
+          ctx.lineWidth = Math.max(1.5, Math.min(3.0, 1.3 + this.zoom * 0.18));
+          ctx.strokeStyle = "rgba(245, 198, 108, 0.72)";
+          ctx.setLineDash([]);
+        }
+        traceSmooth(spts); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // Resource Extraction & Industrial Processing Hubs
+      if (this.zoom >= 1.3 && this.transportEcon.resource_hubs) {
+        for (const rh of this.transportEcon.resource_hubs) {
+          if (yr < rh.y0 || yr > rh.y1) continue;
+          const [sx, sy] = this.gridToScreen(rh.gx, rh.gy);
+          if (!Number.isFinite(sx) || sx < 14 || sx > W - 14 || sy < 14 || sy > H - 14) continue;
+          const cCol = rh.cat === "metal" ? "#f59e0b" : (rh.cat === "industrial" ? "#94a3b8" : (rh.cat === "grain" ? "#84cc16" : "#38bdf8"));
+          ctx.fillStyle = cCol + "32";
+          ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = cCol; ctx.lineWidth = 1.3;
+          ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.stroke();
+        }
       }
     }
 
@@ -7727,26 +7798,20 @@ class AtlasApp {
           const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
           const spts = [];
           for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
-          const trace = () => {
-            ctx.beginPath();
-            ctx.moveTo(spts[0][0], spts[0][1]);
-            for (let k = 1; k < spts.length; k++) {
-              if (!Number.isFinite(spts[k][0]) || !Number.isFinite(spts[k - 1][0]) ||
-                  Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.42) ctx.moveTo(spts[k][0], spts[k][1]);
-              else ctx.lineTo(spts[k][0], spts[k][1]);
-            }
-          };
+          const trace = () => traceSmooth(spts);
+          // Scale corridor width by population level (fatter corridors for larger migrating populations!)
+          const popW = Math.max(0.65, Math.min(2.0, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.55));
           const avgSig = pts[Math.min(maxK, pts.length - 1)][2] || wv.mean_sigma_km || 180;
-          const bandW = Math.max(8, Math.min(34, (avgSig / 55) * (0.65 + this.zoom * 0.22)));
+          const bandW = Math.max(8, Math.min(36, (avgSig / 55) * popW * (0.60 + this.zoom * 0.20)));
           ctx.lineCap = "round"; ctx.lineJoin = "round";
           ctx.setLineDash([]);
           ctx.lineWidth = bandW;
-          ctx.strokeStyle = wv.color + (active ? "24" : "10");
+          ctx.strokeStyle = wv.color + (active ? "24" : "0e");
           trace(); ctx.stroke();
 
-          ctx.lineWidth = Math.max(1.5, Math.min(3.4, (1.4 + (br.share || 0.5) * 1.4) * Math.min(1.5, 0.8 + this.zoom * 0.12)));
-          ctx.strokeStyle = wv.color + (active ? "d8" : "55");
-          ctx.setLineDash(active ? [7, 4] : [3, 5]);
+          ctx.lineWidth = Math.max(1.4, Math.min(4.2, (1.2 + (br.share || 0.5) * 1.3) * popW * Math.min(1.4, 0.8 + this.zoom * 0.10)));
+          ctx.strokeStyle = wv.color + (active ? "cc" : "38");
+          ctx.setLineDash(active ? [7, 4] : [2, 6]);
           trace(); ctx.stroke();
           ctx.setLineDash([]);
 
@@ -7772,23 +7837,16 @@ class AtlasApp {
             const oMaxK = Math.max(1, Math.min(opts.length - 1, Math.ceil(oProg * (opts.length - 1))));
             const ospts = [];
             for (let k = 0; k <= oMaxK; k++) ospts.push(this.gridToScreen(opts[k][0], opts[k][1]));
-            const traceOff = () => {
-              ctx.beginPath();
-              ctx.moveTo(ospts[0][0], ospts[0][1]);
-              for (let k = 1; k < ospts.length; k++) {
-                if (!Number.isFinite(ospts[k][0]) || !Number.isFinite(ospts[k - 1][0]) ||
-                    Math.hypot(ospts[k][0] - ospts[k - 1][0], ospts[k][1] - ospts[k - 1][1]) > W * 0.42) ctx.moveTo(ospts[k][0], ospts[k][1]);
-                else ctx.lineTo(ospts[k][0], ospts[k][1]);
-              }
-            };
+            const traceOff = () => traceSmooth(ospts);
+            const isSub = off.ord === 2;
             ctx.lineCap = "round"; ctx.lineJoin = "round";
             ctx.setLineDash([]);
-            ctx.lineWidth = Math.max(5, Math.min(14, (off.sigma_km / 65) * (0.6 + this.zoom * 0.16)));
-            ctx.strokeStyle = wv.color + (active ? "1b" : "0d");
+            ctx.lineWidth = Math.max(3, Math.min(12, (off.sigma_km / 70) * (isSub ? 0.55 : 0.9) * (0.6 + this.zoom * 0.14)));
+            ctx.strokeStyle = wv.color + (active ? "18" : "0a");
             traceOff(); ctx.stroke();
-            ctx.lineWidth = Math.max(1.0, Math.min(2.0, 1.05 + this.zoom * 0.12));
-            ctx.strokeStyle = wv.color + (active ? "b8" : "48");
-            ctx.setLineDash([4, 3]);
+            ctx.lineWidth = Math.max(0.8, Math.min(2.0, (isSub ? 0.85 : 1.15) + this.zoom * 0.10));
+            ctx.strokeStyle = wv.color + (active ? (isSub ? "88" : "b8") : "38");
+            ctx.setLineDash(isSub ? [2, 3] : [4, 3]);
             traceOff(); ctx.stroke();
             ctx.setLineDash([]);
           }
@@ -9324,7 +9382,25 @@ class AtlasApp {
         if (nearDom) {
           html += `<div class="insp-badge">🏛 Persisted Cultural Domain (${formatYear(nearDom.y_start)}–${formatYear(nearDom.y_persist_end)})</div>`;
           html += `<div class="insp-row"><span class="insp-k">Substrate</span><span class="insp-v">${nearDom.name}${nearDom.dynastic_hook ? ` · ${nearDom.dynastic_hook}` : ""}</span></div>`;
+          if (nearDom.subsistence_label) {
+            html += `<div class="insp-row"><span class="insp-k">Subsistence</span><span class="insp-v">${nearDom.subsistence_label} (~${nearDom.pop_k}k regional pop)</span></div>`;
+          }
         }
+      }
+    }
+    if (this.transportEcon) {
+      if (nd && this.transportEcon.city_economy && this.transportEcon.city_economy[String(nd.id)]) {
+        const ce = this.transportEcon.city_economy[String(nd.id)];
+        html += `<div class="insp-badge">⚙ Tile Extraction &amp; City Industry</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Extracts</span><span class="insp-v">${ce.ext}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Processes</span><span class="insp-v">${ce.proc}</span></div>`;
+      }
+      const nearRh = (this.transportEcon.resource_hubs || []).find(rh =>
+        yrInsp >= rh.y0 && yrInsp <= rh.y1 && Math.hypot(rh.lat - latNum, rh.lon - lonNum) < 2.6
+      );
+      if (nearRh) {
+        html += `<div class="insp-badge">⛏ Resource Hub: ${nearRh.name}</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Commodity</span><span class="insp-v">${nearRh.resource.replace(/_/g, ", ")} -> ${nearRh.industry}</span></div>`;
       }
     }
     if (this.morphByUid && nd) {
