@@ -130,9 +130,9 @@ class AtlasApp {
       indoSinic: false,
       caInpaint: true,
       bayesMig: true,
-      globalInpaint: true,
-      darkBattles: true,
-      ancientCivs: true,
+      globalInpaint: false,
+      darkBattles: false,
+      ancientCivs: false,
       pfResid: false,
       proxies: true,
       overlap: false,
@@ -1896,7 +1896,7 @@ class AtlasApp {
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       // Render real curved archaeological & modern road polylines snapped to the pixel-art grid (100% continuous,
       // morphing from polity-highlighted regional arteries into physical stone/macadam thoroughfares on zoom!)
-      if (this.histRoads && curYrH0 < 1845 && z >= 2.2 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1845 && z >= 1.1 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -1949,20 +1949,21 @@ class AtlasApp {
             const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
             const score = span * 1.4 + dens * 0.48;
-            const tier = score >= 0.72 ? 0 : (score >= 0.45 ? 1 : (score >= 0.25 ? 2 : 3));
-            if (tier === 2 && z < 3.4) continue;
-            if (tier === 3 && z < 6.0) continue;
+            const tier = score >= 0.72 ? 0 : (score >= 0.44 ? 1 : (score >= 0.22 ? 2 : 3));
+            if (tier === 2 && z < 1.8) continue;
+            if (tier === 3 && z < 3.2) continue;
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
             rec[tier].push(i);
           }
           ctx.lineCap = usePixNet ? "square" : "round";
           ctx.lineJoin = usePixNet ? "miter" : "round";
+          // True 4-tier hierarchical weighting & space-filling dendritic canopy glow!
           const tierSpecs = [
-            { lw: Math.max(1.8, Math.min(3.8, 1.85 * zScale)), op: 0.92, foliageW: 11.0 * Math.min(1.8, zScale), foliageOp: 0.14, casing: true  },
-            { lw: Math.max(1.2, Math.min(2.6, 1.25 * zScale)), op: 0.82, foliageW:  7.0 * Math.min(1.6, zScale), foliageOp: 0.11, casing: true  },
-            { lw: Math.max(0.8, Math.min(1.7, 0.85 * zScale)), op: 0.68, foliageW:  4.2 * Math.min(1.4, zScale), foliageOp: 0.08, casing: false },
-            { lw: Math.max(0.5, Math.min(1.1, 0.55 * zScale)), op: 0.52, foliageW:  0.0,                         foliageOp: 0.00, casing: false },
+            { lw: Math.max(2.2, Math.min(4.4, 2.45 * zScale)), op: 0.94, foliageW: 14.0 * Math.min(2.0, zScale), foliageOp: 0.17, casing: true  },
+            { lw: Math.max(1.3, Math.min(2.8, 1.48 * zScale)), op: 0.84, foliageW:  8.5 * Math.min(1.7, zScale), foliageOp: 0.13, casing: true  },
+            { lw: Math.max(0.8, Math.min(1.8, 0.92 * zScale)), op: 0.70, foliageW:  5.0 * Math.min(1.5, zScale), foliageOp: 0.09, casing: false },
+            { lw: Math.max(0.45, Math.min(1.1, 0.55 * zScale)), op: 0.54, foliageW: 2.5 * Math.min(1.2, zScale), foliageOp: 0.05, casing: false },
           ];
           const landBlend = z <= 18 ? 0.0 : Math.min(0.52, (z - 18) / 90.0);
           for (const [pid, tiers] of byPid.entries()) {
@@ -2174,8 +2175,15 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Suppress abstract straight node-to-node spokes whenever real roading geometry is active (keeps polity veins unified on real roads!)
-        const spokeFade = hasRealPhysNet ? (z <= 2.4 ? 0.45 : Math.max(0.0, 0.45 * (1.0 - (z - 2.4) / 2.2))) : (z <= 6.0 ? 1.0 : Math.max(0.0, 1.0 - (z - 6.0) / 6.0));
+        // Suppress abstract straight spokes ONLY where real DARMC/al-Thurayya/modern roading actually covers this polity!
+        const netInRoadBox = net.edges && net.edges.length && (() => {
+          const e0 = net.edges[0];
+          const gx0 = e0[0], gy0 = e0[1];
+          const lo0 = this.world.grid.lon0 + (gx0 / (this.cols - 1)) * (this.world.grid.lon1 - this.world.grid.lon0);
+          const la0 = this.world.grid.lat0 + (gy0 / (this.rows - 1)) * (this.world.grid.lat1 - this.world.grid.lat0);
+          return (curYrNet >= 1845) || (lo0 >= -12 && lo0 <= 78 && la0 >= 12 && la0 <= 58);
+        })();
+        const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 5.5 ? 0.85 : Math.max(0.0, 0.85 * (1.0 - (z - 5.5) / 5.5)));
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
@@ -6503,8 +6511,8 @@ class AtlasApp {
     if (this.opts.polities && this.historicalLayers && this.mode !== "plague" && !this.isPrehistActive()) {
       const hl = this.historicalLayers;
       const maxJumpHL = 160 * this.zoom;
-      // A. Prehistoric & Stateless Migration Waves (soft sweeping currents + arrowheads, zero road grids!)
-      if (hl.migrations) {
+      // A. Legacy hardcoded migration arrows disabled when unified Bayesian migration system is active (zero duplicate arrows!)
+      if (hl.migrations && !this.bayesMig) {
         ctx.save();
         for (const mg of hl.migrations) {
           if (curYrRoute < mg.y0 || curYrRoute > mg.y1) continue;
@@ -7636,8 +7644,8 @@ class AtlasApp {
     );
 
     ctx.save();
-    // 1. Computational Terrain-Aware Branching Migration & Sahara Pump Network WITH Uncertainty Envelopes!
-    if (this.prehistNet && this.prehistNet.edges) {
+    // 1. Legacy prehistory_network edges disabled when unified Bayesian dendritic waves are loaded (zero duplicate lines!)
+    if (this.prehistNet && this.prehistNet.edges && !this.bayesMig) {
       for (const ed of this.prehistNet.edges) {
         if (yr < ed.y0 - 2000 || yr > ed.y1 + 6000) continue;
         const pts = ed.pts;
@@ -7706,7 +7714,7 @@ class AtlasApp {
         ctx.beginPath(); ctx.arc(sx, sy, 2.8, 0, Math.PI * 2); ctx.fill();
 
         if (this.opts.labels) {
-          if (placed.some(([px, py]) => Math.abs(px - sx) < 95 && Math.abs(py - sy) < 22)) continue;
+          if (placed.some(([px, py]) => Math.abs(px - sx) < 138 && Math.abs(py - sy) < 26)) continue;
           placed.push([sx, sy]);
           const fSz = Math.round(Math.max(9.5, Math.min(13.5, 9.5 + Math.log2(Math.max(1, this.zoom)) * 1.1)));
           ctx.font = `700 ${fSz}px Inter, system-ui, sans-serif`;
@@ -7785,41 +7793,20 @@ class AtlasApp {
       }
     };
 
-    // 0b. Persistent Era-Evolving Transport Thoroughfares & Zoom-Gated Resource Hubs
-    if (this.opts.routes && this.transportEcon && this.transportEcon.corridors) {
+    // 0b. Prehistoric Beaten Footpaths ONLY (< -1500 BCE where real DARMC/al-Thurayya/modern roads don't exist yet!)
+    //     Historical roads are unified directly into drawPolityNetwork's real DARMC/al-Thurayya/modern road polylines!
+    if (this.opts.routes && this.transportEcon && this.transportEcon.corridors && yr < -1200) {
       for (const cor of this.transportEcon.corridors) {
-        if (yr < cor.y0 || yr > cor.y1) continue;
+        if (cor.tier !== "beaten_path" || yr < cor.y0 || yr > cor.y1) continue;
         const pts = cor.pts;
         if (!pts || pts.length < 2) continue;
         const spts = pts.map(p => this.gridToScreen(p[0], p[1]));
         ctx.lineCap = "round"; ctx.lineJoin = "round";
-        if (cor.tier === "beaten_path") {
-          ctx.lineWidth = Math.max(1.0, Math.min(2.0, 0.95 + this.zoom * 0.12));
-          ctx.strokeStyle = "rgba(214, 185, 140, 0.48)";
-          ctx.setLineDash([3, 4]);
-        } else if (cor.tier === "rail_industrial") {
-          ctx.lineWidth = Math.max(1.6, Math.min(3.0, 1.3 + this.zoom * 0.16));
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.72)";
-          ctx.setLineDash([6, 3]);
-        } else {
-          ctx.lineWidth = Math.max(1.3, Math.min(2.6, 1.15 + this.zoom * 0.15));
-          ctx.strokeStyle = "rgba(245, 198, 108, 0.62)";
-          ctx.setLineDash([]);
-        }
+        ctx.lineWidth = Math.max(1.0, Math.min(2.0, 0.95 + this.zoom * 0.12));
+        ctx.strokeStyle = "rgba(214, 185, 140, 0.52)";
+        ctx.setLineDash([3, 4]);
         traceSmooth(spts); ctx.stroke();
         ctx.setLineDash([]);
-      }
-      if (this.zoom >= 2.6 && this.transportEcon.resource_hubs) {
-        for (const rh of this.transportEcon.resource_hubs) {
-          if (yr < rh.y0 || yr > rh.y1) continue;
-          const [sx, sy] = this.gridToScreen(rh.gx, rh.gy);
-          if (!Number.isFinite(sx) || sx < 14 || sx > W - 14 || sy < 14 || sy > H - 14) continue;
-          const cCol = rh.cat === "metal" ? "#f59e0b" : (rh.cat === "industrial" ? "#94a3b8" : (rh.cat === "grain" ? "#84cc16" : "#38bdf8"));
-          ctx.fillStyle = cCol + "32";
-          ctx.beginPath(); ctx.arc(sx, sy, 6.0, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = cCol; ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.stroke();
-        }
       }
     }
 
