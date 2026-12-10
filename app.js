@@ -206,7 +206,7 @@ class AtlasApp {
       this.fetchRetry("data/hyde_clear.json"),
       this.fetchRetry("data/hist_roads.json?v=2"),
       this.fetchRetry("data/corridor_weights.json"),
-      this.fetchRetry("data/modern_transport.json"),
+      this.fetchRetry("data/modern_transport.json?v=2"),
     ]);
     this.world = await worldRes.json();
     // Fix Qin/Han CHGIS county seats (ending in 'Xian'/'Houguo') that had placeholder fy=-2500,
@@ -8068,91 +8068,57 @@ class AtlasApp {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // A. CONTINUOUS FERTILE CRESCENT -> MEDITERRANEAN CIVILIZATION EXPANSION (-6500 BCE -> 450 CE)
-    //    Shows the birth of urban civilization radiating organically from Mesopotamia/Levant/Nile across Anatolia, Aegean & Mediterranean!
-    if (yr >= -6500 && yr <= 450) {
-      const civArcs = [
-        // [y0, y1, pts[[lat,lon]...], color, label]
-        [-6500, -1800, [[37.2,38.9],[36.3,43.1],[32.5,44.4],[31.3,45.6],[30.9,46.1]], "#fbbf24", "Fertile Crescent Hearth"],
-        [-5800, -1400, [[37.2,38.9],[37.7,32.8],[39.9,26.2],[38.0,23.7],[35.3,25.1]], "#f59e0b", "Anatolian → Aegean Arc"],
-        [-4200, -1200, [[32.0,35.4],[31.2,29.9],[29.8,31.2],[25.7,32.6]], "#fbbf24", "Nile Valley"],
-        [-2200, -350,  [[33.3,35.2],[34.9,33.6],[35.3,25.1],[36.8,10.2],[36.5,-6.3]], "#38bdf8", "Phoenician Mediterranean Ring"],
-        [-1100,  250,  [[38.0,23.7],[37.1,15.3],[41.9,12.5],[43.3,5.4],[41.1,1.2],[45.8,4.8],[51.5,-0.1]], "#60a5fa", "Classical Mediterranean → Europe"],
-        [-3200, -1400, [[31.3,45.6],[29.9,52.9],[27.3,68.1],[30.6,72.9]], "#f59e0b", "Mesopotamia → Indus"],
-      ];
-      for (const [y0, y1, pts, col] of civArcs) {
-        if (yr < y0) continue;
-        const prog = Math.min(1.0, (yr - y0) / Math.max(400, y1 - y0));
-        const fade = yr > y1 ? Math.max(0.18, 1.0 - (yr - y1) / 900.0) : 1.0;
-        const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
-        const spts = [];
-        for (let k = 0; k <= maxK; k++) {
-          const p = ll2s(pts[k][0], pts[k][1]);
-          if (Number.isFinite(p[0])) spts.push(p);
-        }
-        if (spts.length < 2) continue;
-        ctx.beginPath();
-        ctx.moveTo(spts[0][0], spts[0][1]);
-        for (let k = 1; k < spts.length; k++) {
-          if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.4) ctx.moveTo(spts[k][0], spts[k][1]);
-          else if (k + 1 < spts.length) ctx.quadraticCurveTo(spts[k][0], spts[k][1], (spts[k][0] + spts[k + 1][0]) * 0.5, (spts[k][1] + spts[k + 1][1]) * 0.5);
-          else ctx.lineTo(spts[k][0], spts[k][1]);
-        }
-        ctx.globalAlpha = 0.24 * fade * zoomFade;
-        ctx.lineWidth = Math.max(5.0, 7.5 * Math.min(1.8, this.zoom * 0.45));
-        ctx.strokeStyle = col;
-        ctx.stroke();
-        ctx.globalAlpha = 0.72 * fade * zoomFade;
-        ctx.lineWidth = Math.max(1.4, 2.0 * Math.min(1.6, this.zoom * 0.4));
-        ctx.strokeStyle = col;
-        ctx.stroke();
-        // Travelling bioluminescent civilization pulse along the expansion arc
-        ctx.globalAlpha = 0.85 * fade * zoomFade;
-        ctx.setLineDash([8, 22]);
-        ctx.lineDashOffset = -phase * 30;
-        ctx.lineWidth = Math.max(1.8, 2.4 * Math.min(1.5, this.zoom * 0.4));
-        ctx.strokeStyle = "#fef3c7";
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.globalAlpha = 1.0;
-    }
-
-    // B. PERSISTENT MEDITERRANEAN MARITIME SPINE (-1200 BCE -> 2020 CE)
-    //    Enduring sea-lane ring around the Mediterranean whose flow brightens toward active centers!
-    if (yr >= -1200) {
-      const medRing = [
-        [[31.2,29.9],[33.9,35.5],[36.2,36.1],[36.4,28.2],[38.0,23.7],[41.0,29.0]],
-        [[38.0,23.7],[37.1,15.3],[41.9,12.5],[44.4,8.9],[43.3,5.4],[41.4,2.2],[36.5,-6.3]],
-        [[31.2,29.9],[32.9,13.2],[36.8,10.2],[37.1,15.3]],
-        [[41.9,12.5],[45.4,12.3],[38.0,23.7]],
-      ];
-      const medAlpha = Math.min(1.0, (yr + 1200) / 600.0) * zoomFade;
+    // A. POINTS OF CONFLICT / CONTESTED FRONTIER EDGES RIGHT ON THE REAL NETWORK
+    //    Where two rival real polities meet along an active corridor (e.g. Rome vs Carthage, Rome vs Parthia,
+    //    Byzantium vs Caliphate, Cold War frontier), pulse a subtle warm ember tension spark on that exact edge!
+    const polPix = this.curPolGrid;
+    if (polPix && this.world && this.world.edges && this.world.nodes && this.zoom >= 1.6) {
+      const nodes = this.world.nodes;
+      const edges = this.world.edges;
+      const maxJ = 95 * this.zoom;
+      const pulseF = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
+      const getNodePid = (n) => {
+        const gx = Math.max(0, Math.min(this.cols - 1, Math.round(n.gx)));
+        const gy = Math.max(0, Math.min(this.rows - 1, Math.round(n.gy)));
+        return polPix[gy * this.cols + gx];
+      };
       ctx.beginPath();
-      for (const leg of medRing) {
-        const p0 = ll2s(leg[0][0], leg[0][1]);
-        if (!Number.isFinite(p0[0])) continue;
-        ctx.moveTo(p0[0], p0[1]);
-        for (let k = 1; k < leg.length; k++) {
-          const pk = ll2s(leg[k][0], leg[k][1]);
-          if (Number.isFinite(pk[0]) && Math.hypot(pk[0] - p0[0], pk[1] - p0[1]) < W * 0.45) ctx.lineTo(pk[0], pk[1]);
-        }
+      const sparks = [];
+      for (let i = 0; i < edges.length; i++) {
+        const e = edges[i];
+        const nu = nodes[e[0]], nv = nodes[e[1]];
+        if (!nu || !nv) continue;
+        const pu = getNodePid(nu), pv = getNodePid(nv);
+        if (pu <= 0 || pv <= 0 || pu >= 9000 || pv >= 9000 || pu === pv) continue;
+        // Skip intra-lineage friendly neighbors at modern peace/EU scale; highlight genuine rival frontiers!
+        const [x0, y0] = this.gridToScreen(nu.gx, nu.gy);
+        const [x1, y1] = this.gridToScreen(nv.gx, nv.gy);
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) continue;
+        const d = Math.hypot(x1 - x0, y1 - y0);
+        if (d > maxJ || d < 4) continue;
+        const linU = this.getLineageColor(pu, this.world.polities[pu]?.name || "", nu.lon, nu.lat);
+        const linV = this.getLineageColor(pv, this.world.polities[pv]?.name || "", nv.lon, nv.lat);
+        const colorDiff = Math.abs(linU[0] - linV[0]) + Math.abs(linU[1] - linV[1]) + Math.abs(linU[2] - linV[2]);
+        if (colorDiff < 85 && yr >= 1950) continue; // Only show major rival-bloc frontiers in modern era
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        if (sparks.length < 28) sparks.push([(x0 + x1) * 0.5, (y0 + y1) * 0.5]);
       }
-      ctx.lineWidth = Math.max(2.6, 3.8 * Math.min(1.5, this.zoom * 0.38));
-      ctx.strokeStyle = `rgba(244, 212, 146, ${(0.12 * medAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, 1.5 * Math.min(1.4, this.zoom * 0.35));
+      ctx.strokeStyle = `rgba(251, 146, 60, ${((0.22 + 0.16 * pulseF) * zoomFade).toFixed(3)})`;
       ctx.stroke();
-      ctx.lineWidth = Math.max(0.9, 1.25 * Math.min(1.4, this.zoom * 0.35));
-      ctx.strokeStyle = `rgba(248, 226, 174, ${(0.34 * medAlpha).toFixed(3)})`;
-      ctx.stroke();
-      ctx.setLineDash([6, 26]);
-      ctx.lineDashOffset = -phase * 32;
-      ctx.strokeStyle = `rgba(255, 246, 214, ${(0.58 * medAlpha).toFixed(3)})`;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      for (let i = 0; i < sparks.length; i++) {
+        const [mx, my] = sparks[i];
+        ctx.fillStyle = `rgba(249, 115, 22, ${((0.28 + 0.22 * pulseF) * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 3.2 + pulseF * 1.6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(254, 215, 170, ${(0.78 * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 1.3, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
-    // C. BREATHING SHIFTING HEGEMONIC CENTERS OF GRAVITY (Slime-Mold Metabolic Cores!)
-    //    [name, lat, lon, y0, yPeak0, yPeak1, y1, rgb]
+    // B. SHIFTING HEGEMONIC CENTERS OF POWER — LIGHTING UP THE CENTRAL NODES OF THE EXISTING NETWORK
+    //    No extra floating arrows or colliding ✦ text labels: purely luminous metabolic cores right on the hub cities!
     const centers = [
       ["Uruk & Babylon",  32.5,  44.4, -3600, -3000,  -550,  -300, [244,188, 92]],
       ["Memphis & Thebes",29.8,  31.2, -3100, -2600,  -525,  -200, [244,188, 92]],
@@ -8180,40 +8146,28 @@ class AtlasApp {
       ["Tokyo",           35.7, 139.7,  1603,  1880,  2020,  2030, [238,116, 98]],
     ];
     const pulse = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
-    for (const [nm, lat, lon, y0, yp0, yp1, y1, rgb] of centers) {
+    for (const [, lat, lon, y0, yp0, yp1, y1, rgb] of centers) {
       if (yr < y0 || yr > y1) continue;
       let w = 1.0;
       if (yr < yp0) w = Math.max(0.15, (yr - y0) / Math.max(1, yp0 - y0));
       else if (yr > yp1) w = Math.max(0.15, (y1 - yr) / Math.max(1, y1 - yp1));
       const [sx, sy] = ll2s(lat, lon);
       if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-      const baseR = Math.max(7, Math.min(26, (9.0 + w * 11.0) * Math.min(1.4, 0.72 + this.zoom * 0.14)));
-      const rHalo = baseR * (1.15 + 0.18 * pulse);
-      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.9);
-      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.42 * w * zoomFade).toFixed(3)})`);
+      const baseR = Math.max(8, Math.min(28, (10.0 + w * 12.0) * Math.min(1.4, 0.72 + this.zoom * 0.14)));
+      const rHalo = baseR * (1.12 + 0.16 * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.85);
+      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.46 * w * zoomFade).toFixed(3)})`);
       grad.addColorStop(0.45, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.16 * w * zoomFade).toFixed(3)})`);
       grad.addColorStop(1.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.0)`);
       ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.9, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.85, 0, Math.PI * 2); ctx.fill();
 
-      // Crisp metabolic core ring
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)},${Math.min(255, rgb[1] + 55)},${Math.min(255, rgb[2] + 55)},${(0.78 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3.2, baseR * 0.36 + pulse * 1.4), 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 65)},${Math.min(255, rgb[1] + 65)},${Math.min(255, rgb[2] + 65)},${(0.82 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3.4, baseR * 0.34 + pulse * 1.4), 0, Math.PI * 2); ctx.stroke();
 
-      ctx.fillStyle = `rgba(255, 250, 232, ${(0.92 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, Math.PI * 2); ctx.fill();
-
-      if (this.opts.labels && w >= 0.45) {
-        ctx.font = "700 10.5px Inter, system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.lineWidth = 3.2;
-        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * w * zoomFade).toFixed(3)})`;
-        ctx.strokeText("✦ " + nm, sx, sy - Math.max(9, baseR * 0.55));
-        ctx.fillStyle = `rgba(255, 248, 224, ${(0.94 * w * zoomFade).toFixed(3)})`;
-        ctx.fillText("✦ " + nm, sx, sy - Math.max(9, baseR * 0.55));
-        ctx.textAlign = "left";
-      }
+      ctx.fillStyle = `rgba(255, 250, 232, ${(0.95 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 2.3, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
