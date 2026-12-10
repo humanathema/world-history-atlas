@@ -333,7 +333,7 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=6"),
+        optJson("data/bayesian_migrations_ensemble.json?v=7"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
@@ -8269,6 +8269,30 @@ class AtlasApp {
     if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
       return [222, 110, 92, 0.70];
     }
+    // 8b. Austronesian / Melanesian / Polynesian Parallel Ancestry Strands (Mainland East Asian + Austronesian + Papuan!)
+    if (/(srivijaya|majapahit|mataram|sunda|brunei|philippin|malay|indones)/.test(nm) || (lon >= 95 && lon <= 135 && lat >= -11 && lat <= 23 && yr >= -1500)) {
+      return [218, 98, 84, 0.42]; // Mainland East Asian / Taiwanese heritage paired with maritime Austronesian
+    }
+    if (/(tonga|samoa|tahiti|hawai|maori|fiji|polynes|melanes|lapita|papua|new guinea|solomon|vanuatu)/.test(nm) || (lon >= 135 && lat <= 5 && lat >= -48)) {
+      return [132, 204, 22, lon < 168 ? 0.72 : 0.46]; // Papuan/Sahul green strand (stronger in Melanesia, ~25% in Polynesia!)
+    }
+    // 8c. Pre-Islamic Iranic World (Western Iranic gold + Eastern Iranic / Steppe bronze parallel synthesis)
+    if (yr >= -900 && yr <= 900 && /(parth|kushan|saka|scyth|sarmat|sogd|bactr|hephthal|khwarazm|alan|gandhar|indo-scyth|indo-parth)/.test(nm)) {
+      return [224, 174, 86, 0.72]; // Enduring Iranic/Persianate gold fused with Eastern Iranic / Steppe bronze
+    }
+    // 8d. Indian Subcontinent & Pakistan North-to-South Ancestry Concentration Gradient (Zagros/Iranic + Steppe NW -> AASI South!)
+    if (lon >= 61.0 && lon <= 89.0 && lat >= 7.0 && lat <= 36.0 && yr >= -2500) {
+      if (lon <= 75.5 && lat >= 24.5) {
+        // Pakistan / Balochistan / Indus / Gandhara: Zagros-Iranic + Harappan + Steppe/Indo-Iranic multi-layered frontier
+        return [224, 174, 86, 0.66];
+      } else if (lat <= 20.5) {
+        // Deccan & South India: strong AASI (Southern Coastal dispersal) + Dravidian-Zagros gradient
+        return [82, 184, 212, 0.62];
+      } else if (lon >= 83.0 && lat >= 19.0 && lat <= 27.0) {
+        // Eastern India / Bengal / Chota Nagpur: Austroasiatic (Munda) + Indic gradient
+        return [45, 212, 191, 0.50];
+      }
+    }
     // 9. UNIVERSAL GEOGRAPHIC-CIVILIZATIONAL SUBSTRATE FALLBACK (100% independent of Cliopatria polity names!):
     //    Whenever ANY external ruling lineage governs a region with a distinct enduring substrate
     //    (e.g., Caliphates in Iran/Central Asia -> Iranic Persianate gold; Delhi/Mughals/British in India -> Indic saffron;
@@ -8478,10 +8502,22 @@ class AtlasApp {
     //    Covers Europe (Anatolian Neolithic -> Yamnaya admixture -> Nordic/Germanic/Slavic/Celtic),
     //    Green Sahara -> North/East/South African dispersal + Bantu seeded settlements, and East Asian Neolithic hearths!
     const hinterlands = [
-      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -1600 BCE; persists & intermixes with Yamnaya rather than vanishing!)
-      ["Anatolian / Aegean Neolithic", -6800, -1800, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [202,174,104], 3,  null, null],
-      ["Starčevo / Vinča Farmers",     -6200, -1600, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [198,172,108], 5,  null, [-3200, -2000, "admixture", [244,63,94]]],
-      ["LBK & Cardial Farmers",        -5600, -1600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [192,170,112], 7,  null, [-2900, -1900, "admixture", [244,63,94]]],
+      // Deep Prehistory Seeded Populations from Out-of-Africa Southern Coastal & Inland Dispersals (-64,000 -> -2,200 BCE)
+      ["S. Yemen & Arabian Coast Foragers", -64000, -9000, 13.5, 44.5, 16.5, 53.5, 1.8, 4.2,  8, 18, [92,186,224], 211, null, null],
+      ["AASI South & Deccan India",         -56000, -2200, 10.5, 76.5, 22.5, 81.5, 3.8, 4.6, 10, 26, [82,184,212], 213, null, [-5400, -2600, "admixture", [226,180,88]]],
+      ["Paleo East Asia (Yellow/Yangtze)",  -48000, -5400, 27.5,108.0, 36.5,116.5, 3.6, 5.2, 10, 24, [110,188,218],217, null, null],
+      ["Amur / NE Siberia -> Beringia",     -40000,-15000, 48.0,130.0, 62.5,164.0, 3.8, 7.5,  8, 18, [96,198,192], 219, ["beringia_amer", 0], null],
+      ["Sahul & New Guinea Foragers",       -50000, -7000,-12.5,133.0, -5.5,144.0, 3.6, 5.5,  8, 18, [112,196,152],221, null, null],
+      // South Asia, Pakistan & Pre-Islamic Iranic Substrates (Zagros -> Mehrgarh/Baloch/Indus -> Gandhara/Iranic)
+      ["Mehrgarh / Baloch / Brahui",         -7000, -1500, 29.4, 66.8, 26.8, 63.5, 2.0, 3.6, 10, 22, [226,180,88], 223, null, [-5200, -2600, "admixture", [82,184,212]]],
+      ["Indus / Harappan & Punjab-Sindh",    -3300, -1300, 27.3, 68.1, 31.2, 73.5, 2.4, 3.6, 12, 28, [224,168,84], 227, null, [-1900, -1200, "admixture", [251,113,133]]],
+      ["Gandhara / Dardic / Pashtun",        -1800,   600, 34.2, 71.8, 33.5, 68.5, 1.8, 3.2, 10, 22, [216,154,96], 229, null, [-150, 450, "admixture", [202,138,80]]],
+      ["Western Iranic (Media/Persis)",      -2200,  -550, 34.8, 48.5, 30.0, 52.8, 2.4, 4.0, 12, 24, [228,176,84], 233, null, [-1600, -900, "admixture", [251,113,133]]],
+      ["Eastern Iranic (Sogdia/Bactria/Saka)",-1600,  750, 37.5, 67.0, 41.0, 65.5, 2.6, 5.2, 12, 26, [216,158,84], 239, null, [-200, 500, "elite_dominance", [202,138,80]]],
+      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -1600 BCE; GREENED to match the Anatolian Neolithic wave!)
+      ["Anatolian / Aegean Neolithic", -6800, -1800, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [152,222,74], 3,  null, null],
+      ["Starčevo / Vinča Farmers",     -6200, -1600, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [148,218,72], 5,  null, [-3200, -2000, "admixture", [244,63,94]]],
+      ["LBK & Cardial Farmers",        -5600, -1600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [144,214,72], 7,  null, [-2900, -1900, "admixture", [244,63,94]]],
       // Green Sahara Pastoral Hubs & Full Radial Dispersal (North -> Maghreb/Amazigh, East -> Nile/Kush, South -> Sahel/Mali/Nok!)
       ["Green Sahara (Takarkori/Fezzan)",-8500,-3000, 24.8, 10.5, 26.5, 14.5, 2.8, 6.5, 10, 24, [156,192,126], 161, ["sahara_pump_nile", 0], null],
       ["Mega-Lake Chad & Wadi Howar",  -8000, -2400, 15.5, 15.5, 17.2, 24.5, 2.6, 6.5, 10, 22, [148,188,134], 163, ["sahara_pump_nile", 1], null],
@@ -8557,11 +8593,11 @@ class AtlasApp {
       }
       if (pts.length < 3) continue;
 
-      // 1a. Subtle cleared agricultural/pasture footprint nestled into the forest around each settlement pocket
+      // 1a. Subtle cleared agricultural/pasture footprint tinted with the settlement's own founding wave/lineage color!
       for (let i = 0; i < pts.length; i++) {
         const [sx, sy, sz] = pts[i];
         const clrR = Math.max(4.5, (5.5 + sz * 5.0 + t * 2.5) * Math.min(1.8, 0.65 + this.zoom * 0.14));
-        ctx.fillStyle = `rgba(156, 152, 98, ${(0.085 * fade * zoomFade).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.115 * fade * zoomFade).toFixed(3)})`;
         ctx.beginPath(); ctx.arc(sx, sy, clrR, 0, Math.PI * 2); ctx.fill();
       }
 
@@ -8854,6 +8890,93 @@ class AtlasApp {
         ctx.beginPath(); ctx.arc(sx, sy, 1.7, 0, Math.PI * 2); ctx.fill();
       }
     }
+
+    // 3. TURCHIN STEPPE-ADJACENCY PRESSURE -> WALLED-TOWN CONSOLIDATION -> IMPERIAL STATE FORMATION:
+    //    Mounted steppe warfare exerts directional existential pressure on agrarian frontiers,
+    //    driving scattered villages to consolidate into fortified walled towns and mega-states
+    //    (Northern China, Iranian Plateau & Fertile Crescent, NW India/Gandhara, Pontic-Danubian frontier).
+    const steppeFrontiers = [
+      // [y0, y1, steppeSrc[lat,lon], frontierTowns[[lat,lon]...], rgb]
+      [-1000,  220, [43.5, 108.0], [[39.9,116.4],[34.7,112.4],[34.3,108.9]], [214,148,84]], // Ordos/Xiongnu -> Warring States / Qin / Han
+      [ -750,  650, [41.5,  58.5], [[37.6, 62.2],[34.8, 48.5],[36.4, 43.1],[33.3, 44.4]], [214,148,84]], // Cimmerian/Scythian/Parthian -> Iran & Fertile Crescent
+      [ 1040, 1275, [43.5,  64.5], [[39.7, 66.9],[37.6, 62.2],[35.7, 51.4],[33.3, 44.4]], [222,138,76]], // Seljuk & Mongol pressure -> Iran & Mesopotamia
+      [ -200,  550, [39.5,  67.0], [[33.7, 72.8],[31.5, 74.3],[28.6, 77.2]], [218,144,82]], // Saka/Kushan/Hephthalite -> Gandhara/Punjab/North India
+      [  980, 1220, [39.0,  66.5], [[33.7, 72.8],[31.5, 74.3],[28.6, 77.2]], [222,138,76]], // Ghaznavid/Ghurid steppe pressure -> N. India
+      [ -400,  600, [47.2,  35.5], [[45.0, 19.6],[48.1, 16.9],[43.2, 27.6]], [214,148,84]], // Scythian/Sarmatian/Hunnic/Avar -> Danubian Limes
+    ];
+    for (const [y0, y1, srcLL, towns, rgb] of steppeFrontiers) {
+      if (yr < y0 || yr > y1) continue;
+      const fade = Math.min(1.0, (yr - y0) / 50.0, (y1 - yr) / 50.0) * zoomFade;
+      const [sx0, sy0] = ll2s(srcLL[0], srcLL[1]);
+      if (!Number.isFinite(sx0)) continue;
+      for (let ti = 0; ti < towns.length; ti++) {
+        const [tx, ty] = ll2s(towns[ti][0], towns[ti][1]);
+        if (!Number.isFinite(tx) || tx < -20 || tx > W + 20 || ty < -20 || ty > H + 20) continue;
+        const dist = Math.hypot(tx - sx0, ty - sy0);
+        if (dist > W * 0.45 || dist < 6) continue;
+        // Subtle steppe pressure pulse arc moving from steppe toward agrarian frontier
+        const mx = (sx0 + tx) * 0.5 - (ty - sy0) * 0.12;
+        const my = (sy0 + ty) * 0.5 + (tx - sx0) * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(sx0, sy0);
+        ctx.quadraticCurveTo(mx, my, tx, ty);
+        ctx.setLineDash([3, 16]);
+        ctx.lineDashOffset = -((phase + ti * 0.27) % 1.0) * 19;
+        ctx.lineWidth = 1.15;
+        ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.38 * fade).toFixed(3)})`;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Fortified walled-town rampart square (4 bastions) symbolizing defensive consolidation into polity nodes!
+        const rWall = Math.max(3.2, Math.min(5.8, 3.2 + this.zoom * 0.28));
+        ctx.strokeStyle = `rgba(242, 224, 178, ${(0.72 * fade).toFixed(3)})`;
+        ctx.lineWidth = 1.15;
+        ctx.strokeRect(tx - rWall, ty - rWall, rWall * 2, rWall * 2);
+        // 4 tiny corner bastion dots
+        ctx.fillStyle = `rgba(248, 232, 186, ${(0.85 * fade).toFixed(3)})`;
+        for (const [bx, by] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
+          ctx.fillRect(tx + bx * rWall - 1, ty + by * rWall - 1, 2, 2);
+        }
+      }
+    }
+
+    // 4. MIGRATION PERIOD STEPPE DOMINO PUSH (355 -> 455 CE):
+    //    Hunnic westward steppe shockwave impacts Pontic/Danubian & Wielbark/Przeworsk/Elbe-Germanic hinterland webs,
+    //    visually displacing settled populations into the converging Völkerwanderung migration wavefronts!
+    if (yr >= 355 && yr <= 455) {
+      const hFade = Math.min(1.0, (yr - 355) / 22.0, (455 - yr) / 25.0) * zoomFade;
+      const hunProg = Math.max(0.0, Math.min(1.0, (yr - 355) / 70.0));
+      const hunLon = 45.0 - hunProg * 24.0; // Volga (45E) -> Pontic (32E) -> Pannonia (21E)
+      const [hx, hy] = ll2s(47.4, hunLon);
+      const targets = [
+        [51.4, 19.2], // Wielbark / Przeworsk (Goths / Vandals)
+        [50.8, 10.8], // Elbe-Germanic & Suebi
+        [46.8, 26.5], // Tervingi / Greuthungi Danubian frontier
+      ];
+      if (Number.isFinite(hx)) {
+        for (let i = 0; i < targets.length; i++) {
+          const [tx, ty] = ll2s(targets[i][0], targets[i][1]);
+          if (!Number.isFinite(tx) || tx < -20 || tx > W + 20 || ty < -20 || ty > H + 20) continue;
+          const dist = Math.hypot(tx - hx, ty - hy);
+          if (dist > W * 0.45) continue;
+          // Crimson-bronze steppe shockwave arc hitting the hinterland cluster
+          ctx.beginPath();
+          ctx.moveTo(hx, hy);
+          ctx.quadraticCurveTo((hx + tx) * 0.5, (hy + ty) * 0.5 - 12, tx, ty);
+          ctx.setLineDash([5, 11]);
+          ctx.lineDashOffset = -((phase * 1.4 + i * 0.3) % 1.0) * 16;
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = `rgba(244, 92, 86, ${(0.62 * hFade).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // Expanding displacement pressure ripple on the impacted hinterland cluster
+          const ripR = 6 + ((phase * 1.4 + i * 0.33) % 1.0) * 16;
+          const ripA = (1.0 - ((phase * 1.4 + i * 0.33) % 1.0)) * 0.55 * hFade;
+          ctx.strokeStyle = `rgba(249, 134, 62, ${ripA.toFixed(3)})`;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath(); ctx.arc(tx, ty, ripR, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+    }
     ctx.restore();
   }
 
@@ -8916,7 +9039,7 @@ class AtlasApp {
       for (const wv of this.bayesMig.waves) {
         const isHist = wv.era === "historical";
         const isDeepPrehist = wv.id === "ooa_south" || wv.id === "beringia_amer" || wv.id === "trans_new_guinea";
-        const seedPersistYrs = isHist ? 320 : (isDeepPrehist ? 55000 : 2800);
+        const seedPersistYrs = isHist ? 380 : (wv.id === "ooa_south" ? 58000 : (isDeepPrehist ? 18000 : 3400));
         if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1 + seedPersistYrs) continue;
         const inWave = yr <= wv.y1;
         const prog = Math.max(0.12, Math.min(1.0, (yr - wv.y0) / Math.max(100, wv.y1 - wv.y0)));
@@ -8952,9 +9075,30 @@ class AtlasApp {
             ctx.lineWidth = Math.max(3.5, Math.min(10, 4.5 * popW));
             ctx.strokeStyle = wv.color + "22";
             trace(); ctx.stroke();
-            ctx.lineWidth = Math.max(1.2, Math.min(2.6, 1.3 * popW));
+            const lwMain = Math.max(1.2, Math.min(2.6, 1.3 * popW));
+            ctx.lineWidth = lwMain;
             ctx.strokeStyle = wv.color + "c8";
             trace(); ctx.stroke();
+
+            // Parallel-banded ancestry strands for Austronesian / Melanesian (Lapita) / Polynesian admixture:
+            // Taiwan/ISEA: Mainland East Asian (#e06254) + Austronesian (#06b6d4)
+            // Melanesia (Lapita) -> Polynesia: Austronesian (#06b6d4) + Papuan (#84cc16) parallel band!
+            if (wv.id === "austronesian_lapita" && spts.length >= 2) {
+              const isLapita = br.id === "lapita_polynesia";
+              const secCol = isLapita ? (bProg > 0.34 ? "#84cc16" : "#e06254") : "#e06254";
+              const secFrac = isLapita ? (bProg > 0.34 && bProg < 0.65 ? 0.85 : 0.52) : 0.45;
+              const offPx = lwMain * 0.95;
+              const parPts = [];
+              for (let k = 0; k < spts.length; k++) {
+                const prev = spts[Math.max(0, k - 1)], next = spts[Math.min(spts.length - 1, k + 1)];
+                const dx = next[0] - prev[0], dy = next[1] - prev[1];
+                const d = Math.hypot(dx, dy) || 1;
+                parPts.push([spts[k][0] - (dy / d) * offPx, spts[k][1] + (dx / d) * offPx]);
+              }
+              ctx.lineWidth = Math.max(0.85, lwMain * secFrac);
+              ctx.strokeStyle = secCol + "cc";
+              traceSmooth(parPts); ctx.stroke();
+            }
 
             if (spts.length >= 2) {
               const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
@@ -8997,30 +9141,54 @@ class AtlasApp {
             traceSmooth(ospts); ctx.stroke();
           }
         }
-        // Persistent faintly wave-colored seeded settlements left behind after trunk & twigs dissolve!
+        // Persistent faintly wave-colored seeded settlements left behind as trunk & twigs visibly dissolve into them!
         // Where a wave passes through an existing polity, render a parallel wave-color absorption band on that node/corridor!
         if (wv.seeds && wv.seeds.length && postFade > 0.04) {
-          for (const sd of wv.seeds) {
-            if (inWave && prog < sd.t0) continue;
-            const [sx, sy] = this.gridToScreen(sd.gx, sd.gy);
+          for (let si = 0; si < wv.seeds.length; si++) {
+            const sd = wv.seeds[si];
+            const sdGx = Array.isArray(sd) ? sd[0] : sd.gx;
+            const sdGy = Array.isArray(sd) ? sd[1] : sd.gy;
+            const sdT0 = Array.isArray(sd) ? (sd[3] ?? 0) : (sd.t0 ?? 0);
+            const sdPop = Array.isArray(sd) ? (sd[4] ?? 4) : (sd.pop_k ?? 4);
+            if (!Number.isFinite(sdGx) || !Number.isFinite(sdGy)) continue;
+            if (inWave && prog < sdT0) continue;
+            const [sx, sy] = this.gridToScreen(sdGx, sdGy);
             if (!Number.isFinite(sx) || sx < -15 || sx > W + 15 || sy < -15 || sy > H + 15) continue;
-            const gxI = Math.max(0, Math.min(this.cols - 1, Math.round(sd.gx)));
-            const gyI = Math.max(0, Math.min(this.rows - 1, Math.round(sd.gy)));
+            const gxI = Math.max(0, Math.min(this.cols - 1, Math.round(sdGx)));
+            const gyI = Math.max(0, Math.min(this.rows - 1, Math.round(sdGy)));
             const cellPid = polPixM ? polPixM[gyI * this.cols + gxI] : 0;
-            const rSeed = Math.max(1.4, Math.min(3.2, (1.4 + Math.log10(Math.max(1, sd.pop_k || 3)) * 0.75) * Math.min(1.4, 0.7 + this.zoom * 0.12)));
+            const rSeed = Math.max(1.7, Math.min(3.8, (1.7 + Math.log10(Math.max(1, sdPop)) * 0.85) * Math.min(1.45, 0.78 + this.zoom * 0.12)));
+            const ageSeed = inWave ? Math.max(0, prog - sdT0) : 1.0;
+            const bloomF = (inWave && ageSeed < 0.22) ? (1.0 - ageSeed / 0.22) : 0.0;
             if (cellPid > 0 && cellPid < 9000) {
-              // Passed through an established polity: subtle wave-colored parallel ring/band absorbed into the polity node!
-              ctx.globalAlpha = 0.58 * postFade;
+              // Passed through an established polity: wave-colored absorption ring integrated into the polity node!
+              ctx.globalAlpha = 0.62 * postFade;
               ctx.strokeStyle = wv.color;
-              ctx.lineWidth = 1.3;
-              ctx.beginPath(); ctx.arc(sx, sy, rSeed + 1.4, 0, Math.PI * 2); ctx.stroke();
+              ctx.lineWidth = 1.4;
+              ctx.beginPath(); ctx.arc(sx, sy, rSeed + 1.5, 0, Math.PI * 2); ctx.stroke();
             } else {
-              // Open hinterland: faintly wave-colored persistent seeded settlement + subtle agricultural clearing!
-              ctx.globalAlpha = 0.12 * postFade;
+              // Open hinterland: wave visibly breaks up into faintly wave-colored seeded settlement + clearing halo!
+              ctx.globalAlpha = (0.16 + 0.14 * bloomF) * postFade;
               ctx.fillStyle = wv.color;
-              ctx.beginPath(); ctx.arc(sx, sy, rSeed * 2.8, 0, Math.PI * 2); ctx.fill();
-              ctx.globalAlpha = 0.44 * postFade;
+              ctx.beginPath(); ctx.arc(sx, sy, rSeed * (3.1 + bloomF * 1.4), 0, Math.PI * 2); ctx.fill();
+              if (bloomF > 0.05) {
+                // Active breakup ripple right as the twig dissolves into this settlement!
+                ctx.globalAlpha = 0.55 * bloomF;
+                ctx.strokeStyle = wv.color;
+                ctx.lineWidth = 1.1;
+                ctx.beginPath(); ctx.arc(sx, sy, rSeed * (1.8 + (1.0 - bloomF) * 2.2), 0, Math.PI * 2); ctx.stroke();
+              }
+              ctx.globalAlpha = (0.64 + 0.24 * bloomF) * postFade;
+              ctx.fillStyle = wv.color;
               ctx.beginPath(); ctx.arc(sx, sy, rSeed, 0, Math.PI * 2); ctx.fill();
+              // Tiny satellite hamlet dot for larger seeded basins so it reads as a genuine population cluster!
+              if (sdPop >= 4.0) {
+                const angS = (si * 2.39996) % (Math.PI * 2);
+                ctx.globalAlpha = 0.45 * postFade;
+                ctx.beginPath();
+                ctx.arc(sx + Math.cos(angS) * rSeed * 2.1, sy + Math.sin(angS) * rSeed * 2.1, rSeed * 0.55, 0, Math.PI * 2);
+                ctx.fill();
+              }
             }
           }
         }
