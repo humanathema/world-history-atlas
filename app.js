@@ -2141,10 +2141,12 @@ class AtlasApp {
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-1. Real World-Locked Regional OSM Motorways / Trunks / Primary Roads (>= 1845 CE):
-      //       100% persistent across ALL zooms (2x -> 4000x), zero screen-space wiggle, zero river-bridge gaps!
+      // 0a-1. Real World-Locked Regional OSM Motorways / Trunks / Primary / Secondary City Skeletons (>= 1845 CE):
+      //       100% persistent across ALL zooms & projections (including 3D Globe!), zero wiggle, zero river-bridge gaps!
       if (this.osmRegRoads && curYrH0 >= 1845 && z >= 1.8 && this.netWeight > 0.05) {
-        if (!this._osmRegProj || this._osmRegProjKey !== this.projection) {
+        const isGlobeO = this.projection === "globe";
+        const gG = this.world.grid;
+        if (!isGlobeO && (!this._osmRegProj || this._osmRegProjKey !== this.projection)) {
           this._osmRegProjKey = this.projection;
           this._osmRegProj = this.osmRegRoads.roads.map(([tier, flat]) => {
             const n = flat.length >> 1;
@@ -2157,30 +2159,48 @@ class AtlasApp {
               if (py < minY) minY = py; if (py > maxY) maxY = py;
             }
             const mid = (n >> 1) * 2;
-            const gG = this.world.grid;
             const gx = Math.min(this.cols - 1, Math.max(0, Math.round((flat[mid] - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
             const gy = Math.min(this.rows - 1, Math.max(0, Math.round((flat[mid + 1] - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
             return { tier, pts: out, minX, maxX, minY, maxY, cellIdx: gy * this.cols + gx };
           });
         }
         const polPixO = this.curPolGrid;
-        const roadBlendO = z <= 14 ? 0.0 : Math.min(0.92, (z - 14) / 48.0);
-        const wScaleO = z <= 28 ? zScale : Math.min(3.2, 1.0 + Math.log2(z / 28.0) * 0.45);
-        const tierW = [Math.max(1.5, 1.9 * wScaleO), Math.max(1.0, 1.25 * wScaleO), Math.max(0.75, 0.9 * wScaleO)];
-        const tierOp = [0.92, 0.78, 0.64];
+        const roadBlendO = z <= 14 ? 0.0 : Math.min(1.0, (z - 14) / 48.0);
+        const wScaleO = z <= 28 ? zScale : Math.min(3.4, 1.0 + Math.log2(z / 28.0) * 0.52);
+        const tierW = [Math.max(1.8, 2.2 * wScaleO), Math.max(1.2, 1.45 * wScaleO), Math.max(0.85, 1.05 * wScaleO)];
+        const tierOp = [0.95, 0.86, 0.76];
         const byPidTier = new Map();
-        for (let i = 0; i < this._osmRegProj.length; i++) {
-          const r = this._osmRegProj[i];
-          if (r.tier === 1 && z < 3.2) continue;
-          if (r.tier === 2 && z < 8.0) continue;
-          const [sx0, sy0] = this.projToScreen(r.minX, r.minY);
-          const [sx1, sy1] = this.projToScreen(r.maxX, r.maxY);
-          if (Math.max(sx0, sx1) < -40 || Math.min(sx0, sx1) > W + 40 || Math.max(sy0, sy1) < -40 || Math.min(sy0, sy1) > H + 40) continue;
-          const pid = polPixO ? polPixO[r.cellIdx] : 0;
-          const key = pid * 4 + r.tier;
-          let arr = byPidTier.get(key);
-          if (!arr) { arr = []; byPidTier.set(key, arr); }
-          arr.push(r.pts);
+        const rawList = this.osmRegRoads.roads;
+        for (let i = 0; i < rawList.length; i++) {
+          const tier = rawList[i][0];
+          if (tier === 1 && z < 3.2) continue;
+          if (tier === 2 && z < 8.0) continue;
+          if (isGlobeO) {
+            const flat = rawList[i][1];
+            const n = flat.length >> 1;
+            const [sx0, sy0] = this.projToScreen(...this.latLonToProj(flat[1], flat[0]));
+            const [sx1, sy1] = this.projToScreen(...this.latLonToProj(flat[(n - 1) * 2 + 1], flat[(n - 1) * 2]));
+            if (!Number.isFinite(sx0) && !Number.isFinite(sx1)) continue;
+            if ((sx0 < -80 && sx1 < -80) || (sx0 > W + 80 && sx1 > W + 80) || (sy0 < -80 && sy1 < -80) || (sy0 > H + 80 && sy1 > H + 80)) continue;
+            const mid = (n >> 1) * 2;
+            const gx = Math.min(this.cols - 1, Math.max(0, Math.round((flat[mid] - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
+            const gy = Math.min(this.rows - 1, Math.max(0, Math.round((flat[mid + 1] - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
+            const pid = polPixO ? polPixO[gy * this.cols + gx] : 0;
+            const key = pid * 4 + tier;
+            let arr = byPidTier.get(key);
+            if (!arr) { arr = []; byPidTier.set(key, arr); }
+            arr.push(flat);
+          } else {
+            const r = this._osmRegProj[i];
+            const [sx0, sy0] = this.projToScreen(r.minX, r.minY);
+            const [sx1, sy1] = this.projToScreen(r.maxX, r.maxY);
+            if (Math.max(sx0, sx1) < -60 || Math.min(sx0, sx1) > W + 60 || Math.max(sy0, sy1) < -60 || Math.min(sy0, sy1) > H + 60) continue;
+            const pid = polPixO ? polPixO[r.cellIdx] : 0;
+            const key = pid * 4 + tier;
+            let arr = byPidTier.get(key);
+            if (!arr) { arr = []; byPidTier.set(key, arr); }
+            arr.push(r.pts);
+          }
         }
         ctx.lineCap = "round"; ctx.lineJoin = "round";
         for (const [key, list] of byPidTier.entries()) {
@@ -2189,12 +2209,12 @@ class AtlasApp {
           ctx.beginPath();
           for (let i = 0; i < list.length; i++) {
             const p = list[i];
-            const [x0, y0] = this.projToScreen(p[0], p[1]);
+            const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[1], p[0])) : this.projToScreen(p[0], p[1]);
             ctx.moveTo(x0, y0);
             let px = x0, py = y0;
             for (let k = 2; k < p.length; k += 2) {
-              const [xk, yk] = this.projToScreen(p[k], p[k + 1]);
-              if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
+              const [xk, yk] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k + 1], p[k])) : this.projToScreen(p[k], p[k + 1]);
+              if (!Number.isFinite(xk) || Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
               else ctx.lineTo(xk, yk);
               px = xk; py = yk;
             }
@@ -2229,9 +2249,9 @@ class AtlasApp {
         }
       }
 
-      // 0a-2. Coarse Natural Earth 10m Railroads/Highways: macro/continental scale ONLY (z < 20x) so coarse 20km chords NEVER draw wire spokes at regional/city zoom!
-      //       At regional/city zoom, real 190m OSM metro_density corridors + dense DARMC roads provide authentic curved roads!
-      if (this.modernTransport && z >= 2.0 && z < 20.0 && this.netWeight > 0.05) {
+      // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: persistent from continental zoom (2x) up into regional/metro zoom (180x),
+      //       morphing seamlessly from lineage-colored continental trunks into pale-stone regional highways with roadside ribbons!
+      if (this.modernTransport && z >= 2.0 && z < 180.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
