@@ -1479,8 +1479,14 @@ class AtlasApp {
       const [e, , empW] = globalBackbone[i];
       const u = e[0], v = e[1], days = e[2];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu <= 0 && pv <= 0) {
+        // Never spawn a road web across empty stateless regions before any polity or major urban center exists!
+        if (this.getCityUrbanK(u, yr) >= 4.0 && this.getCityUrbanK(v, yr) >= 4.0) persistentBase.push(e);
+        continue;
+      }
       if (pu <= 0 || pv <= 0) {
-        persistentBase.push(e);
+        // Frontier spur extending out from an active polity into an adjacent settled city
+        if (this.getCityUrbanK(pu <= 0 ? u : v, yr) >= 2.0) persistentBase.push(e);
         continue;
       }
       if (pu !== pv) {
