@@ -340,6 +340,27 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
+      Promise.all([
+        optJson("data/migration_polities_meta.json?v=1"),
+        this.fetchRetry("data/migration_polities_rle.bin?v=1", 2).then((r) => r && r.ok ? r.arrayBuffer() : null),
+      ]).then(([mpm, mpb]) => {
+        if (!mpm || !mpb) return;
+        this.migPolMeta = mpm;
+        this.migPolRle = new Uint16Array(mpb);
+        for (const [id, info] of Object.entries(mpm.palette || {})) {
+          const numId = Number(id);
+          this.world.polities[id] = { name: info.name, color: info.color, preUrban: true, subsistence: info.subsistence };
+          const rgb = hexToRgb(info.color);
+          this.polRgb.set(numId, rgb);
+          if (numId >= 0 && numId < this.polR.length) {
+            this.polR[numId] = rgb[0]; this.polG[numId] = rgb[1]; this.polB[numId] = rgb[2]; this.polHas[numId] = 1;
+          }
+        }
+        this.decodedPolIdx = -999;
+        this.overlayDirty = true;
+        this.staticFrameKey = null;
+        this.render();
+      }).catch(() => {});
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -445,15 +466,15 @@ class AtlasApp {
     });
 
     this.polRgb = new Map();
-    this.polR = new Uint8Array(8192);
-    this.polG = new Uint8Array(8192);
-    this.polB = new Uint8Array(8192);
-    this.polHas = new Uint8Array(8192);
+    this.polR = new Uint8Array(10000);
+    this.polG = new Uint8Array(10000);
+    this.polB = new Uint8Array(10000);
+    this.polHas = new Uint8Array(10000);
     for (const [id, info] of Object.entries(this.world.polities)) {
       const numId = Number(id);
       const rgb = hexToRgb(info.color);
       this.polRgb.set(numId, rgb);
-      if (numId >= 0 && numId < 8192) {
+      if (numId >= 0 && numId < 10000) {
         this.polR[numId] = rgb[0];
         this.polG[numId] = rgb[1];
         this.polB[numId] = rgb[2];
@@ -846,14 +867,60 @@ class AtlasApp {
     return this.mode === "polities" && this.timeIdx < this.prehistCount;
   }
 
+  overlayMigPolInto(yr, targetArr, overwriteAll) {
+    if (!this.migPolMeta || !this.migPolRle || !this.opts.bayesMig) return;
+    const kfs = this.migPolMeta.keyframes;
+    if (yr < kfs[0] - 2000 || yr > kfs[kfs.length - 1] + 100) return;
+    let bestI = 0, bestD = 1e12;
+    for (let i = 0; i < kfs.length; i++) {
+      const d = Math.abs(kfs[i] - yr);
+      if (d < bestD) { bestD = d; bestI = i; }
+    }
+    const [off, len] = this.migPolMeta.rle_offsets[bestI];
+    const rle = this.migPolRle;
+    const sr = this.migPolMeta.rows, sc = this.migPolMeta.cols, scale = this.migPolMeta.scale || 5;
+    const cols = this.cols;
+    let p = 0;
+    for (let k = off, end = off + len; k < end; k += 2) {
+      const val = rle[k], cnt = rle[k + 1];
+      if (val > 0) {
+        for (let m = 0; m < cnt; m++) {
+          const idx5 = p + m;
+          const r5 = (idx5 / sc) | 0, c5 = idx5 - r5 * sc;
+          const rBase = r5 * scale, cBase = c5 * scale;
+          for (let dr = 0; dr < scale; dr++) {
+            const rowOff = (rBase + dr) * cols + cBase;
+            for (let dc = 0; dc < scale; dc++) {
+              const gi = rowOff + dc;
+              if (overwriteAll || targetArr[gi] === 0) targetArr[gi] = val;
+            }
+          }
+        }
+      }
+      p += cnt;
+    }
+  }
+
   decodePolityFrame(tIdx) {
-    const decIdx = Math.max(0, Math.min(this.world.decades.length - 1, tIdx - this.prehistCount));
-    tIdx = decIdx;
-    if (this.decodedPolIdx === tIdx) return;
-    this.decodeRleInto(tIdx, this.curPolGrid);
-    const nextIdx = Math.min(tIdx + 1, this.world.rle_offsets.length - 1);
-    this.decodeRleInto(nextIdx, this.nextPolGrid);
-    this.decodedPolIdx = tIdx;
+    const isPre = tIdx < this.prehistCount;
+    const cacheKey = isPre ? (-1000 - tIdx) : Math.max(0, Math.min(this.world.decades.length - 1, tIdx - this.prehistCount));
+    if (this.decodedPolIdx === cacheKey) return;
+    const yr = isPre ? this.prehistYears[tIdx] : this.world.decades[cacheKey];
+    if (isPre) {
+      this.curPolGrid.fill(0);
+      this.nextPolGrid.fill(0);
+      this.overlayMigPolInto(yr, this.curPolGrid, true);
+      const nextYr = tIdx + 1 < this.prehistCount ? this.prehistYears[tIdx + 1] : this.world.decades[0];
+      this.overlayMigPolInto(nextYr, this.nextPolGrid, true);
+    } else {
+      this.decodeRleInto(cacheKey, this.curPolGrid);
+      const nextIdx = Math.min(cacheKey + 1, this.world.rle_offsets.length - 1);
+      this.decodeRleInto(nextIdx, this.nextPolGrid);
+      // Fill ONLY stateless/pre-urban (pid===0) cells so formal polities cleanly subsume earlier populations!
+      this.overlayMigPolInto(yr, this.curPolGrid, false);
+      this.overlayMigPolInto(this.world.decades[nextIdx], this.nextPolGrid, false);
+    }
+    this.decodedPolIdx = cacheKey;
     this.orgCacheIdx = -1;
   }
 
@@ -7699,7 +7766,8 @@ class AtlasApp {
     );
     ctx.save();
 
-    // 0. Persistent Settled Cultural Domains (population-scaled settled areas + early farmland/crop halos!)
+    // 0. Unified Visual Language: Pre-urban migration territories now render natively inside curPolGrid
+    //    (same land-masked watercolor polity shader as Cliopatria, auto-subsumed by conquering states -> ZERO circle clutter!)
     const traceSmooth = (spts) => {
       if (!spts || spts.length < 2) return;
       ctx.beginPath();
@@ -7719,69 +7787,7 @@ class AtlasApp {
       }
     };
 
-    if (this.opts.bayesMig && this.persistSubs && this.persistSubs.domains) {
-      for (const dom of this.persistSubs.domains) {
-        if (yr < dom.y_start || yr > dom.y_persist_end) continue;
-        const fade = yr > dom.y_persist_end - 350 ? Math.max(0.18, (dom.y_persist_end - yr) / 350) : 1.0;
-        const isFarm = dom.subsistence && (dom.subsistence.includes("farm") || dom.subsistence.includes("hort") || dom.subsistence.includes("rice") || dom.subsistence.includes("manioc"));
-        const isForager = dom.subsistence && dom.subsistence.includes("hunter");
-        const fillAlpha = Math.round((isFarm ? 34 : (isForager ? 18 : 26)) * fade).toString(16).padStart(2, "0");
-        const strAlpha = Math.round(92 * fade).toString(16).padStart(2, "0");
-        for (const z of dom.zones) {
-          if (yr < z.y_born) continue;
-          const [sx, sy] = this.gridToScreen(z.gx, z.gy);
-          if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-          // Scale settled cluster radius by actual population level (fatter for denser farming populations!)
-          const popScale = Math.max(0.55, Math.min(2.1, 0.55 + Math.log10(Math.max(1.2, z.pop_k || 8)) * 0.65));
-          const r = Math.max(6, Math.min(48, (z.r_km / 24) * popScale * (0.55 + this.zoom * 0.24)));
-          ctx.fillStyle = dom.color + fillAlpha;
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
-          // Subtle early farmland/crop stipple ring for settled agricultural domains
-          if (isFarm && this.zoom >= 1.8) {
-            ctx.fillStyle = "rgba(190, 218, 92, 0.16)";
-            ctx.beginPath(); ctx.arc(sx, sy, r * 0.62, 0, Math.PI * 2); ctx.fill();
-          }
-          ctx.strokeStyle = dom.color + strAlpha;
-          ctx.lineWidth = isFarm ? 1.3 : 0.9;
-          ctx.setLineDash(isForager ? [2, 4] : [5, 3]);
-          ctx.beginPath(); ctx.arc(sx, sy, r * 0.85, 0, Math.PI * 2); ctx.stroke();
-          ctx.setLineDash([]);
-          // Core settlement population dot
-          ctx.fillStyle = dom.color + "cc";
-          ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.8, Math.min(4.8, 1.5 + popScale * 1.1)), 0, Math.PI * 2); ctx.fill();
-        }
-      }
-      // Lineage Color-Blended Contact Zones: visually distinguish Elite Dominance vs. Balanced Admixture vs. Mass Replacement!
-      for (const tr of (this.persistSubs.transitions || [])) {
-        if (yr < tr.y0 || yr > tr.y1) continue;
-        const [sx, sy] = this.gridToScreen(tr.gx, tr.gy);
-        if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
-        const r = Math.max(9, Math.min(26, 9 + this.zoom * 1.5));
-        if (tr.mode === "elite_dominance") {
-          // Substrate color fills the territory (persistent majority), while incoming elite color crowns the outer rim!
-          ctx.fillStyle = tr.color_early + "44";
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = tr.color_late + "ee"; ctx.lineWidth = 2.6;
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
-        } else if (tr.mode === "mass_replacement") {
-          // Incoming color fills solidly with a tiny fading inner remnant of the older substrate
-          ctx.fillStyle = tr.color_late + "55";
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = tr.color_early + "88";
-          ctx.beginPath(); ctx.arc(sx, sy, r * 0.28, 0, Math.PI * 2); ctx.fill();
-        } else {
-          // Balanced Admixture: TRUE RGB blended fill + dual-color split outer ring!
-          ctx.fillStyle = (tr.color_blend || tr.color_late) + "4c";
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = tr.color_early + "bb"; ctx.lineWidth = 2.0;
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI); ctx.stroke();
-          ctx.strokeStyle = tr.color_late + "dd"; ctx.lineWidth = 2.0;
-          ctx.beginPath(); ctx.arc(sx, sy, r, Math.PI, Math.PI * 2); ctx.stroke();
-        }
-      }
-    }
-
-    // 0b. Persistent Era-Evolving Transport Thoroughfares & Tile Resource-Extraction Hubs
+    // 0b. Persistent Era-Evolving Transport Thoroughfares & Zoom-Gated Resource Hubs
     if (this.opts.routes && this.transportEcon && this.transportEcon.corridors) {
       for (const cor of this.transportEcon.corridors) {
         if (yr < cor.y0 || yr > cor.y1) continue;
@@ -7790,41 +7796,40 @@ class AtlasApp {
         const spts = pts.map(p => this.gridToScreen(p[0], p[1]));
         ctx.lineCap = "round"; ctx.lineJoin = "round";
         if (cor.tier === "beaten_path") {
-          ctx.lineWidth = Math.max(1.1, Math.min(2.2, 1.0 + this.zoom * 0.14));
-          ctx.strokeStyle = "rgba(214, 185, 140, 0.58)";
+          ctx.lineWidth = Math.max(1.0, Math.min(2.0, 0.95 + this.zoom * 0.12));
+          ctx.strokeStyle = "rgba(214, 185, 140, 0.48)";
           ctx.setLineDash([3, 4]);
         } else if (cor.tier === "rail_industrial") {
-          ctx.lineWidth = Math.max(1.8, Math.min(3.4, 1.5 + this.zoom * 0.20));
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.78)";
+          ctx.lineWidth = Math.max(1.6, Math.min(3.0, 1.3 + this.zoom * 0.16));
+          ctx.strokeStyle = "rgba(226, 232, 240, 0.72)";
           ctx.setLineDash([6, 3]);
         } else {
-          ctx.lineWidth = Math.max(1.5, Math.min(3.0, 1.3 + this.zoom * 0.18));
-          ctx.strokeStyle = "rgba(245, 198, 108, 0.72)";
+          ctx.lineWidth = Math.max(1.3, Math.min(2.6, 1.15 + this.zoom * 0.15));
+          ctx.strokeStyle = "rgba(245, 198, 108, 0.62)";
           ctx.setLineDash([]);
         }
         traceSmooth(spts); ctx.stroke();
         ctx.setLineDash([]);
       }
-      // Resource Extraction & Industrial Processing Hubs
-      if (this.zoom >= 1.3 && this.transportEcon.resource_hubs) {
+      if (this.zoom >= 2.6 && this.transportEcon.resource_hubs) {
         for (const rh of this.transportEcon.resource_hubs) {
           if (yr < rh.y0 || yr > rh.y1) continue;
           const [sx, sy] = this.gridToScreen(rh.gx, rh.gy);
           if (!Number.isFinite(sx) || sx < 14 || sx > W - 14 || sy < 14 || sy > H - 14) continue;
           const cCol = rh.cat === "metal" ? "#f59e0b" : (rh.cat === "industrial" ? "#94a3b8" : (rh.cat === "grain" ? "#84cc16" : "#38bdf8"));
           ctx.fillStyle = cCol + "32";
-          ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = cCol; ctx.lineWidth = 1.3;
-          ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(sx, sy, 6.0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = cCol; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.stroke();
         }
       }
     }
 
-    // 1. 22-Wave Multi-Branch Bayesian Migration Envelopes & Hypothesis Probes
+    // 1. Active Pre-Urban Migration Network Veins (ONLY while actively moving y0..y1 — dissolves cleanly into curPolGrid once settled!)
     if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
       for (const wv of this.bayesMig.waves) {
-        if (yr < wv.y0 - 250 || yr > wv.y1 + 450) continue;
-        const active = yr >= wv.y0 && yr <= wv.y1;
+        if (yr < wv.y0 || yr > wv.y1) continue;
+        const active = true;
         const prog = Math.max(0.15, Math.min(1.0, (yr - wv.y0) / Math.max(120, wv.y1 - wv.y0)));
         const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
         for (const br of branches) {
@@ -7834,36 +7839,31 @@ class AtlasApp {
           const spts = [];
           for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
           const trace = () => traceSmooth(spts);
-          // Scale corridor width by population level (fatter corridors for larger migrating populations!)
-          const popW = Math.max(0.65, Math.min(2.0, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.55));
-          const avgSig = pts[Math.min(maxK, pts.length - 1)][2] || wv.mean_sigma_km || 180;
-          const bandW = Math.max(8, Math.min(36, (avgSig / 55) * popW * (0.60 + this.zoom * 0.20)));
+          const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
           ctx.lineCap = "round"; ctx.lineJoin = "round";
           ctx.setLineDash([]);
-          ctx.lineWidth = bandW;
-          ctx.strokeStyle = wv.color + (active ? "24" : "0e");
+          // Clean polity-vein style glow + fine core filament (no bloated uncertainty smudge!)
+          ctx.lineWidth = Math.max(3.5, Math.min(10, 4.5 * popW));
+          ctx.strokeStyle = wv.color + "22";
+          trace(); ctx.stroke();
+          ctx.lineWidth = Math.max(1.2, Math.min(2.6, 1.3 * popW));
+          ctx.strokeStyle = wv.color + "c8";
           trace(); ctx.stroke();
 
-          ctx.lineWidth = Math.max(1.4, Math.min(4.2, (1.2 + (br.share || 0.5) * 1.3) * popW * Math.min(1.4, 0.8 + this.zoom * 0.10)));
-          ctx.strokeStyle = wv.color + (active ? "cc" : "38");
-          ctx.setLineDash(active ? [7, 4] : [2, 6]);
-          trace(); ctx.stroke();
-          ctx.setLineDash([]);
-
-          if (active && spts.length >= 2) {
+          if (spts.length >= 2) {
             const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
             if (Number.isFinite(pB[0]) && pB[0] > 10 && pB[0] < W - 10 && pB[1] > 10 && pB[1] < H - 10) {
               const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
               ctx.fillStyle = wv.color;
               ctx.beginPath();
               ctx.moveTo(pB[0], pB[1]);
-              ctx.lineTo(pB[0] - 8.5 * Math.cos(ang - 0.44), pB[1] - 8.5 * Math.sin(ang - 0.44));
-              ctx.lineTo(pB[0] - 8.5 * Math.cos(ang + 0.44), pB[1] - 8.5 * Math.sin(ang + 0.44));
+              ctx.lineTo(pB[0] - 7.5 * Math.cos(ang - 0.42), pB[1] - 7.5 * Math.sin(ang - 0.42));
+              ctx.lineTo(pB[0] - 7.5 * Math.cos(ang + 0.42), pB[1] - 7.5 * Math.sin(ang + 0.42));
               ctx.closePath(); ctx.fill();
             }
           }
         }
-        // Dendritic Lateral Offshoots (branching into adjacent valleys, coasts, & oases as the wave advances!)
+        // Subtle dendritic camp-to-camp twigs (same fine silk-vein language as polities!)
         if (wv.offshoots && wv.offshoots.length) {
           for (const off of wv.offshoots) {
             if (prog < off.t0) continue;
@@ -7872,69 +7872,29 @@ class AtlasApp {
             const oMaxK = Math.max(1, Math.min(opts.length - 1, Math.ceil(oProg * (opts.length - 1))));
             const ospts = [];
             for (let k = 0; k <= oMaxK; k++) ospts.push(this.gridToScreen(opts[k][0], opts[k][1]));
-            const traceOff = () => traceSmooth(ospts);
             const isSub = off.ord === 2;
             ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.lineWidth = isSub ? 0.8 : 1.15;
+            ctx.strokeStyle = wv.color + (isSub ? "66" : "99");
             ctx.setLineDash([]);
-            ctx.lineWidth = Math.max(3, Math.min(12, (off.sigma_km / 70) * (isSub ? 0.55 : 0.9) * (0.6 + this.zoom * 0.14)));
-            ctx.strokeStyle = wv.color + (active ? "18" : "0a");
-            traceOff(); ctx.stroke();
-            ctx.lineWidth = Math.max(0.8, Math.min(2.0, (isSub ? 0.85 : 1.15) + this.zoom * 0.10));
-            ctx.strokeStyle = wv.color + (active ? (isSub ? "88" : "b8") : "38");
-            ctx.setLineDash(isSub ? [2, 3] : [4, 3]);
-            traceOff(); ctx.stroke();
-            ctx.setLineDash([]);
+            traceSmooth(ospts); ctx.stroke();
           }
         }
-        // Seeded Adjacent Settlement Blooms (expanding population fans left behind along the route!)
-        if (wv.seeds && wv.seeds.length) {
-          for (const sd of wv.seeds) {
-            if (prog < sd[3]) continue;
-            const [sx, sy] = this.gridToScreen(sd[0], sd[1]);
-            if (!Number.isFinite(sx) || sx < 10 || sx > W - 10 || sy < 10 || sy > H - 10) continue;
-            const bloom = Math.min(1.0, (prog - sd[3]) / 0.25);
-            const r = Math.max(3.5, Math.min(18, (sd[2] / 28) * (0.65 + this.zoom * 0.22) * bloom));
-            ctx.fillStyle = wv.color + (active ? "26" : "15");
-            ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = wv.color + (active ? "99" : "44");
-            ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.5, r * 0.26), 0, Math.PI * 2); ctx.fill();
-          }
-        }
-        // Hypothesis Posterior Probes (upweighted vs downweighted sites)
-        if (this.zoom >= 1.5 && wv.hypotheses) {
+        // Hypothesis Posterior Probes (zoom-gated >= 2.6 so world view stays crisp!)
+        if (this.zoom >= 2.6 && wv.hypotheses) {
           for (const h of wv.hypotheses) {
             const [sx, sy] = ll2s(h.lat, h.lon);
             if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
             const col = h.delta >= 0 ? "#4ade80" : "#fb7185";
-            ctx.fillStyle = col + "30";
-            ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.fill();
-            ctx.strokeStyle = col; ctx.lineWidth = 1.3;
-            ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.stroke();
+            ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+            ctx.beginPath(); ctx.arc(sx, sy, 3.5, 0, Math.PI * 2); ctx.stroke();
           }
-        }
-      }
-      // Emergent Cross-Branch & Same-Source Re-Contact / Admixture Nexuses
-      if (this.bayesMig.interactions && this.bayesMig.interactions.length) {
-        for (const ix of this.bayesMig.interactions) {
-          if (yr < ix.y0 || yr > ix.y1) continue;
-          const [sx, sy] = this.gridToScreen(ix.gx, ix.gy);
-          if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
-          const r = 5.5 + ix.intensity * 4.5;
-          ctx.fillStyle = ix.color + "28";
-          ctx.beginPath(); ctx.arc(sx, sy, r * 1.8, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = ix.color;
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([3, 2]);
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = "#ffffff";
-          ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, Math.PI * 2); ctx.fill();
         }
       }
     }
 
-    // 2. Global Settlement In-Painting (109 Global + 35 Late Antique Europe) & 29 Autonomous / Uncontacted Ethnolinguistic Groups
-    if (this.opts.globalInpaint && this.globalInpaint && yr >= -1800 && yr <= 1750) {
+    // 2. Global Settlement In-Painting & Autonomous Groups (zoom-gated >= 2.6 to eliminate macro clutter!)
+    if (this.opts.globalInpaint && this.globalInpaint && this.zoom >= 2.6 && yr >= -1800 && yr <= 1750) {
       // Autonomous & uncontacted peoples subtle dotted territory rings (PNG, Amazonia, Andaman, Kalahari, Congo, etc.)
       if (this.zoom >= 1.4 && this.globalInpaint.ethnolinguistic_groups) {
         for (const eg of this.globalInpaint.ethnolinguistic_groups) {
@@ -7977,8 +7937,8 @@ class AtlasApp {
       }
     }
 
-    // 3. 74 Chronicle-Attrition Dark-Window Battles (active within +/- 160 yrs)
-    if (this.opts.darkBattles && this.darkBattles && this.darkBattles.inpainted_battles) {
+    // 3. 74 Chronicle-Attrition Dark-Window Battles (zoom-gated >= 2.6 so macro overview stays clean!)
+    if (this.opts.darkBattles && this.darkBattles && this.zoom >= 2.6 && this.darkBattles.inpainted_battles) {
       for (const db of this.darkBattles.inpainted_battles) {
         if (Math.abs(yr - db.year) > 160) continue;
         const [sx, sy] = this.gridToScreen(db.gx, db.gy);
