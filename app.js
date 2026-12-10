@@ -1996,6 +1996,7 @@ class AtlasApp {
       // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) — pre-1845 macro/regional zoom ONLY (z < 48x)
       //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
+      this._activeRoadGrowth = []; // 60fps growing real-road segments (DARMC, Al-Thurayya, modernTransport, OSM) animated in drawConquestTendrils!
       if (this.histRoads && curYrH0 < 1845 && z >= 0.4 && z < 48.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
@@ -2087,7 +2088,22 @@ class AtlasApp {
             if (tier === 2 && z < 0.4) continue;
             if (tier === 3 && z < 2.5) continue;
             const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
-            if (curYrH < yBuilt) continue;
+            if (curYrH < yBuilt) {
+              // Newly constructing road arriving on next decade -> animate 0% -> 100% at 60fps in drawConquestTendrils!
+              if (curYrH + 10 >= yBuilt && this._activeRoadGrowth.length < 360) {
+                const rawR = this.polRgb.get(pid);
+                if (rawR) this._activeRoadGrowth.push([pts, getStyleRgb(pid, rawR, mid[0], mid[1]) || rawR, Math.max(1.1, 1.5 * zScale)]);
+              }
+              continue;
+            }
+            // Newly conquered road segment whose cell flips to a new polity on next decade -> animate its takeover at 60fps!
+            if (this.nextPolGrid && this._activeRoadGrowth.length < 360) {
+              const nextPidH = this.nextPolGrid[pixIdx];
+              if (nextPidH > 0 && nextPidH < 9000 && nextPidH !== pid) {
+                const rawR = this.polRgb.get(nextPidH);
+                if (rawR) this._activeRoadGrowth.push([pts, getStyleRgb(nextPidH, rawR, mid[0], mid[1]) || rawR, Math.max(1.1, 1.5 * zScale)]);
+              }
+            }
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
             rec[tier].push(i);
@@ -2632,43 +2648,16 @@ class AtlasApp {
             ctx.restore();
           }
         }
-        // Third: smoothly render actively constructing roads growing mile-by-mile along their real OSM polylines!
-        for (let gi = 0; gi < growingChains.length; gi++) {
-          const [p, gF, tier, pid] = growingChains[gi];
+        // Third: queue actively constructing OSM roads into 60fps _activeRoadGrowth so they extend smoothly at 60fps during playback!
+        for (let gi = 0; gi < growingChains.length && this._activeRoadGrowth.length < 480; gi++) {
+          const [p, , tier, pid] = growingChains[gi];
           const nPts = p.length >> 1;
-          if (nPts < 2 || gF <= 0.02) continue;
+          if (nPts < 2) continue;
           const rawRgbG = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
           const rgbG = getStyleRgb(pid, rawRgbG, -1.2, 51.4) || rawRgbG || eraRoadRgb;
-          const fEnd = gF * (nPts - 1);
-          const kEnd = Math.floor(fEnd), rem = fEnd - kEnd;
-          ctx.beginPath();
-          const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[1], p[0])) : this.projToScreen(p[0], p[1]);
-          ctx.moveTo(x0, y0);
-          let tipX = x0, tipY = y0;
-          for (let k = 1; k <= kEnd && k < nPts; k++) {
-            const [xk, yk] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k * 2 + 1], p[k * 2])) : this.projToScreen(p[k * 2], p[k * 2 + 1]);
-            if (Math.hypot(xk - tipX, yk - tipY) > maxJump) ctx.moveTo(xk, yk);
-            else ctx.lineTo(xk, yk);
-            tipX = xk; tipY = yk;
-          }
-          if (kEnd + 1 < nPts && rem > 0.01) {
-            const [xn, yn] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[(kEnd + 1) * 2 + 1], p[(kEnd + 1) * 2])) : this.projToScreen(p[(kEnd + 1) * 2], p[(kEnd + 1) * 2 + 1]);
-            if (Math.hypot(xn - tipX, yn - tipY) <= maxJump) {
-              tipX = tipX + (xn - tipX) * rem;
-              tipY = tipY + (yn - tipY) * rem;
-              ctx.lineTo(tipX, tipY);
-            }
-          }
-          const lwG = tierW[tier];
-          ctx.lineWidth = lwG + 1.4;
-          ctx.strokeStyle = "rgba(18, 22, 28, 0.58)";
-          ctx.stroke();
-          ctx.lineWidth = lwG;
-          ctx.strokeStyle = `rgba(${Math.min(255, rgbG[0] + 35)},${Math.min(255, rgbG[1] + 35)},${Math.min(255, rgbG[2] + 35)},0.92)`;
-          ctx.stroke();
-          // Subtle glowing construction frontier tip
-          ctx.fillStyle = "rgba(255, 244, 200, 0.90)";
-          ctx.beginPath(); ctx.arc(tipX, tipY, Math.max(1.5, lwG * 0.9), 0, Math.PI * 2); ctx.fill();
+          const ptsPair = [];
+          for (let k = 0; k < nPts; k++) ptsPair.push([p[k * 2], p[k * 2 + 1]]);
+          this._activeRoadGrowth.push([ptsPair, rgbG, tierW[tier]]);
         }
       }
 
@@ -2726,7 +2715,17 @@ class AtlasApp {
               const pts = list[i];
               if (!pts || pts.length < 2) continue;
               const mid = pts[pts.length >> 1];
-              if (curYrM < getModBuiltYear(cacheKey, mid[0], mid[1])) continue;
+              const yModBuilt = getModBuiltYear(cacheKey, mid[0], mid[1]);
+              if (curYrM < yModBuilt) {
+                if (curYrM + 10 >= yModBuilt && this._activeRoadGrowth && this._activeRoadGrowth.length < 480) {
+                  const gxM = Math.min(this.cols - 1, Math.max(0, Math.round((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
+                  const gyM = Math.min(this.rows - 1, Math.max(0, Math.round((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
+                  const pM = polPixM ? polPixM[gyM * this.cols + gxM] : 0;
+                  const rawRM = (pM > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pM) : [218, 214, 204];
+                  this._activeRoadGrowth.push([pts, getStyleRgb(pM, rawRM, mid[0], mid[1]) || rawRM, Math.max(1.0, lw)]);
+                }
+                continue;
+              }
               const rp = projArr ? projArr[i] : null;
               const lastIdx = (pts.length - 1) * 2;
               const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
@@ -6562,7 +6561,9 @@ class AtlasApp {
   drawConquestTendrils(ctx, W, H) {
     // Smooth along-network overland frontier growth ONLY (never sea chords or long starbursts!)
     if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
-    if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
+    const hasConq = !!(this.polNetCache && this.polNetCache.conquests && this.polNetCache.conquests.length);
+    const hasRoadG = !!(this._activeRoadGrowth && this._activeRoadGrowth.length);
+    if (!hasConq && !hasRoadG) return;
     const isCentersC = this.visualStyle === "centers";
     const cache = this.polNetCache;
     const z = this.zoom;
@@ -6577,8 +6578,9 @@ class AtlasApp {
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    for (let i = 0; i < cache.conquests.length; i++) {
-      const [e, pid, rev, hop = 1] = cache.conquests[i];
+    const conqList = (this.polNetCache && this.polNetCache.conquests) ? this.polNetCache.conquests : [];
+    for (let i = 0; i < conqList.length; i++) {
+      const [e, pid, rev, hop = 1] = conqList[i];
       const hopGrow = Math.max(0.0, Math.min(1.0, growFrac * 1.42 - (hop - 1) * 0.24));
       if (hopGrow <= 0.02) continue;
       const isSeaE = Boolean(e[3] === "sea" || e[3] === 1 || e[4] === 1);
@@ -6634,6 +6636,46 @@ class AtlasApp {
       const tipR = Math.max(1.8, lwG * 0.95);
       ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 105)}, ${Math.min(255, rgb[1] + 105)}, ${Math.min(255, rgb[2] + 105)}, ${(0.96 * baseAlpha).toFixed(2)})`;
       ctx.beginPath(); ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2); ctx.fill();
+    }
+    // 60fps smooth growth of newly constructing/conquered real-road segments (DARMC, Al-Thurayya, modernTransport, OSM)!
+    if (this._activeRoadGrowth && this._activeRoadGrowth.length) {
+      for (let i = 0; i < this._activeRoadGrowth.length; i++) {
+        const [rawPts, rgb, lwR] = this._activeRoadGrowth[i];
+        if (!rawPts || rawPts.length < 2) continue;
+        const pts = [];
+        for (let k = 0; k < rawPts.length; k++) pts.push(this.projToScreen(...this.latLonToProj(rawPts[k][1], rawPts[k][0])));
+        const p0 = pts[0], pEnd = pts[pts.length - 1];
+        if (!Number.isFinite(p0[0]) || (p0[0] < -60 && pEnd[0] < -60) || (p0[0] > W + 60 && pEnd[0] > W + 60) || (p0[1] < -60 && pEnd[1] < -60) || (p0[1] > H + 60 && pEnd[1] > H + 60)) continue;
+        let totalLen = 0;
+        for (let k = 1; k < pts.length; k++) totalLen += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+        if (totalLen > maxJump * 1.5 || totalLen < 1.5) continue;
+        const targetLen = totalLen * growFrac;
+        let acc = 0, tipX = p0[0], tipY = p0[1];
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]);
+        for (let k = 1; k < pts.length; k++) {
+          const seg = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+          if (seg > maxJump) break;
+          if (acc + seg >= targetLen) {
+            const f = seg > 0 ? (targetLen - acc) / seg : 0;
+            tipX = pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * f;
+            tipY = pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * f;
+            ctx.lineTo(tipX, tipY);
+            break;
+          }
+          ctx.lineTo(pts[k][0], pts[k][1]);
+          tipX = pts[k][0]; tipY = pts[k][1];
+          acc += seg;
+        }
+        ctx.lineWidth = lwR + 1.5;
+        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.58 * baseCaseA).toFixed(2)})`;
+        ctx.stroke();
+        ctx.lineWidth = lwR;
+        ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 45)}, ${Math.min(255, rgb[1] + 45)}, ${Math.min(255, rgb[2] + 45)}, ${(0.94 * baseAlpha).toFixed(2)})`;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 100)}, ${Math.min(255, rgb[1] + 100)}, ${Math.min(255, rgb[2] + 100)}, ${(0.95 * baseAlpha).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(tipX, tipY, Math.max(1.6, lwR * 0.85), 0, Math.PI * 2); ctx.fill();
+      }
     }
     ctx.restore();
   }
