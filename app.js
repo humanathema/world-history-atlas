@@ -327,7 +327,7 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=4"),
+        optJson("data/bayesian_migrations_ensemble.json?v=5"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
@@ -7991,20 +7991,27 @@ class AtlasApp {
         const tailFade = isHist && prog > 0.80 ? Math.max(0.16, (1.0 - prog) / 0.20) : 1.0;
         const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
         let lblPt = null;
-        ctx.save();
-        ctx.globalAlpha = tailFade;
         for (let bi = 0; bi < branches.length; bi++) {
           const br = branches[bi];
           const pts = br.pts;
           if (!pts || pts.length < 2) continue;
-          const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+          const bY0 = br.y0 ?? wv.y0;
+          const bY1 = br.y1 ?? wv.y1;
+          if (yr < bY0 || (isHist && yr > bY1 + 8)) continue;
+          const bProg = Math.max(0.12, Math.min(1.0, (yr - bY0) / Math.max(80, bY1 - bY0)));
+          const bFade = isHist && yr > bY1 - Math.max(15, (bY1 - bY0) * 0.16)
+            ? Math.max(0.14, (bY1 + 8 - yr) / Math.max(20, (bY1 - bY0) * 0.16 + 8))
+            : 1.0;
+          const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(bProg * (pts.length - 1))));
           const tailLen = isHist ? Math.max(5, Math.floor(pts.length * 0.34)) : pts.length;
           const minK = isHist ? Math.max(0, maxK - tailLen) : 0;
           const spts = [];
           for (let k = minK; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
-          if (bi === 0 && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.72)];
+          if (!lblPt && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.72)];
           const trace = () => traceSmooth(spts);
           const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
+          ctx.save();
+          ctx.globalAlpha = bFade;
           ctx.lineCap = "round"; ctx.lineJoin = "round";
           ctx.setLineDash([]);
           // Clean polity-vein style glow + fine core filament (no bloated uncertainty smudge!)
@@ -8027,7 +8034,10 @@ class AtlasApp {
               ctx.closePath(); ctx.fill();
             }
           }
+          ctx.restore();
         }
+        ctx.save();
+        ctx.globalAlpha = tailFade;
         // Subtle dendritic camp-to-camp twigs (in historical eras, only near the active wavefront so rear dissolves!)
         if (wv.offshoots && wv.offshoots.length) {
           for (const off of wv.offshoots) {
