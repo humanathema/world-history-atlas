@@ -99,7 +99,19 @@ class AtlasApp {
     this.globeLon = 28.0;            // 3D rotatable globe center longitude (deg)
     this.globeLat = 26.0;            // 3D rotatable globe center latitude (deg)
     this.globeRoll = 0.0;            // Shift+drag heading rotation (deg)
-    this.tiltDeg = 90;               // Stage 1: Discrete 2.5D tilt angle (90, 60, 45, 30)
+    this.mapRoll = 0.0;              // Shift+drag heading rotation on flat/2.5D map (deg)
+    this.tiltDeg = 90;               // Stage 1: 2.5D tilt angle (90 top-down .. 30 oblique, works on Globe too!)
+    // Gentler, finely graded 85-tick logarithmic prehistory keyframes prepended to the main Atlas slider (70,000 BCE -> 3,100 BCE, then 3,000 BCE -> 2,020 CE!)
+    this.prehistYears = [
+      -70000,-68000,-66000,-64000,-62000,-60000,-58000,-56000,-54000,-52000,-50000,
+      -48500,-47000,-45500,-44000,-42500,-41000,-39500,-38000,-36500,-35000,-33500,-32000,-30500,-29000,-27500,-26000,-25000,
+      -24250,-23500,-22750,-22000,-21250,-20500,-19750,-19000,-18250,-17500,-16750,-16000,-15250,-14500,
+      -14000,-13500,-13000,-12500,-12000,-11500,-11000,-10500,-10000,
+      -9750,-9500,-9250,-9000,-8750,-8500,-8250,-8000,-7750,-7500,-7250,-7000,
+      -6800,-6600,-6400,-6200,-6000,-5800,-5600,-5400,-5200,-5000,
+      -4850,-4700,-4550,-4400,-4250,-4100,-3950,-3800,-3650,-3500,-3300,-3100
+    ];
+    this.prehistCount = this.prehistYears.length;
     this.camX = 600;
     this.camY = 225;
     this.zoom = 1.1;        // screen pixels per projected cell
@@ -117,6 +129,10 @@ class AtlasApp {
       hydraulic: false,
       indoSinic: false,
       caInpaint: true,
+      bayesMig: true,
+      globalInpaint: true,
+      darkBattles: true,
+      ancientCivs: true,
       pfResid: false,
       proxies: true,
       overlap: false,
@@ -270,7 +286,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm, cft, phn, bme, gsi, dwb, pts, dga, aci] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -281,6 +297,14 @@ class AtlasApp {
         optJson("data/region_hf/index.json?v=1"),
         optJson("data/metro_density/index.json?v=4"),
         optJson("data/world_city_morphology.json?v=1"),
+        optJson("data/city_features.json?v=1"),
+        optJson("data/prehistory_network.json?v=1"),
+        optJson("data/bayesian_migrations_ensemble.json?v=1"),
+        optJson("data/global_settlement_inpainting.json?v=1"),
+        optJson("data/dark_window_battles.json?v=1"),
+        optJson("data/prosopography_timeline_scenarios.json?v=1"),
+        optJson("data/deep_genealogy_abc_posterior.json?v=1"),
+        optJson("data/ancient_civilizations_inference.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -292,6 +316,17 @@ class AtlasApp {
       if (rhi) this.regionHfIndex = rhi;
       if (mdi) this.metroDensIndex = mdi;
       if (wcm && Array.isArray(wcm)) this.worldCityMorph = wcm;
+      if (cft) this.cityFeatures = cft;
+      if (phn) this.prehistNet = phn;
+      if (bme) this.bayesMig = bme;
+      if (gsi) {
+        this.globalInpaint = gsi;
+        this.caInpaintById = new Map((gsi.central_asia_inpaint || []).map(c => [c.node_id, c]));
+      }
+      if (dwb) this.darkBattles = dwb;
+      if (pts) this.prosoScenarios = pts;
+      if (dga) this.deepGenealogyABC = dga;
+      if (aci) this.ancientCivs = aci;
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -787,7 +822,20 @@ class AtlasApp {
     }
   }
 
+  getCurrentYear() {
+    if (this.mode === "sim") return this.sim.year;
+    if (this.mode === "plague") return this.world.plague.years[Math.min(this.timeIdx, this.world.plague.years.length - 1)];
+    if (this.timeIdx < this.prehistCount) return this.prehistYears[this.timeIdx];
+    return this.world.decades[Math.min(this.world.decades.length - 1, this.timeIdx - this.prehistCount)];
+  }
+
+  isPrehistActive() {
+    return this.mode === "polities" && this.timeIdx < this.prehistCount;
+  }
+
   decodePolityFrame(tIdx) {
+    const decIdx = Math.max(0, Math.min(this.world.decades.length - 1, tIdx - this.prehistCount));
+    tIdx = decIdx;
     if (this.decodedPolIdx === tIdx) return;
     this.decodeRleInto(tIdx, this.curPolGrid);
     const nextIdx = Math.min(tIdx + 1, this.world.rle_offsets.length - 1);
@@ -823,7 +871,7 @@ class AtlasApp {
     const key = this.mode === "sim" ? `sim_${this.sim.year}` : `pol_${this.timeIdx}`;
     if (this.orgCacheIdx === key) return;
     this.orgCacheIdx = key;
-    const yr = this.mode === "sim" ? this.sim.year : this.world.decades[this.timeIdx];
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
     const polNodes = new Map();
     for (const nd of this.world.nodes) {
       let p = 0, pNext = 0;
@@ -1171,7 +1219,7 @@ class AtlasApp {
     this.ensurePersistentSubstrate();
     this.updateOrganismState();
 
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const polPix = this.curPolGrid;
     const cols = this.cols, rows = this.rows;
     const byPol = new Map();
@@ -1626,7 +1674,7 @@ class AtlasApp {
   }
 
   drawPolityNetwork(ctx, W, H) {
-    if (!this.opts.polities || this.mode === "plague") return;
+    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive()) return;
     const cache = this.buildPolityNetworkCache();
     const isNet = this.visualStyle === "network";
     const maxJump = 125 * this.zoom;
@@ -1765,7 +1813,7 @@ class AtlasApp {
       //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
       // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) in pre-modern eras (< 1845 CE),
       //     rendered cleanly in pixel-art polity-tinted ribbons up to z < 160x (replacing abstract graph spokes!)
-      const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+      const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       // Render real curved archaeological & modern road polylines snapped to the pixel-art grid (100% continuous,
       // morphing from polity-highlighted regional arteries into physical stone/macadam thoroughfares on zoom!)
       if (this.histRoads && curYrH0 < 1845 && z >= 2.2 && this.netWeight > 0.05) {
@@ -1898,7 +1946,7 @@ class AtlasApp {
 
       // 0a-2. Real curved Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), pixel-snapped & polity-highlighted!
       if (this.modernTransport && z >= 2.0 && this.netWeight > 0.05) {
-        const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+        const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
           const gGrid = this.world.grid;
@@ -2041,7 +2089,7 @@ class AtlasApp {
         ctx.stroke();
       }
 
-      const curYrNet = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+      const curYrNet = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       const hasRealPhysNet = (curYrNet >= 1845 && !!this.modernTransport) || (curYrNet >= -250 && curYrNet < 1845 && !!this.histRoads);
       for (let ni = 0; ni < cache.networks.length; ni++) {
         const net = cache.networks[ni];
@@ -2443,7 +2491,7 @@ class AtlasApp {
 
   drawMigrationVoyages(ctx, W, H) {
     if (this.mode !== "polities" || this.zoom > 24.0) return;
-    const yr = this.world.decades[this.timeIdx];
+    const yr = this.getCurrentYear();
     if (yr < -3000 || yr > 1880) return;
     const g = this.world.grid;
     const ll2s = (lat, lon) => this.gridToScreen(
@@ -2801,7 +2849,7 @@ class AtlasApp {
     const N = this.rows * this.cols;
     if (this.mode === "polities") this.decodePolityFrame(this.timeIdx);
     const polPix = this.curPolGrid;
-    const curYear = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    const curYear = this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx];
     const ca = this.world.ca;
     const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (ca.max_year ?? 790);
     const caT = Math.max(0, Math.min(ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
@@ -3293,11 +3341,34 @@ class AtlasApp {
   }
 
   projToScreen(px, py) {
-    return [this.canvas.width * 0.5 + (px - this.camX) * this.zoom, this.canvas.height * 0.5 + (py - this.camY) * this.zoom];
+    const cx = this.canvas.width * 0.5, cy = this.canvas.height * 0.5;
+    let sx = cx + (px - this.camX) * this.zoom;
+    let sy = cy + (py - this.camY) * this.zoom;
+    if (this.projection !== "globe" && this.mapRoll) {
+      const rRad = this.mapRoll * Math.PI / 180;
+      const dx = sx - cx, dy = sy - cy;
+      sx = cx + dx * Math.cos(rRad) - dy * Math.sin(rRad);
+      sy = cy + dx * Math.sin(rRad) + dy * Math.cos(rRad);
+    }
+    if (this.tiltDeg && this.tiltDeg < 89) {
+      sy = cy + (sy - cy) * Math.sin(this.tiltDeg * Math.PI / 180);
+    }
+    return [sx, sy];
   }
 
   screenToProj(sx, sy) {
-    return [this.camX + (sx - this.canvas.width * 0.5) / this.zoom, this.camY + (sy - this.canvas.height * 0.5) / this.zoom];
+    const cx = this.canvas.width * 0.5, cy = this.canvas.height * 0.5;
+    let sxAdj = sx, syAdj = sy;
+    if (this.tiltDeg && this.tiltDeg < 89) {
+      syAdj = cy + (syAdj - cy) / Math.sin(this.tiltDeg * Math.PI / 180);
+    }
+    if (this.projection !== "globe" && this.mapRoll) {
+      const rRad = -(this.mapRoll * Math.PI / 180);
+      const dx = sxAdj - cx, dy = syAdj - cy;
+      sxAdj = cx + dx * Math.cos(rRad) - dy * Math.sin(rRad);
+      syAdj = cy + dx * Math.sin(rRad) + dy * Math.cos(rRad);
+    }
+    return [this.camX + (sxAdj - cx) / this.zoom, this.camY + (syAdj - cy) / this.zoom];
   }
 
   gridToProj(gx, gy) {
@@ -3308,14 +3379,9 @@ class AtlasApp {
     return this.latLonToProj(lat, lon);
   }
 
-  // Convert screen <-> source lat/lon grid coordinates (with discrete 2.5D orthographic tilt foreshortening!)
+  // Convert screen <-> source lat/lon grid coordinates (inherits unified 2.5D tilt + roll from screenToProj / projToScreen!)
   screenToGrid(sx, sy) {
-    let syAdj = sy;
-    if (this.tiltDeg && this.tiltDeg < 89 && this.projection !== "globe") {
-      const cy = (this.H || this.canvas.clientHeight || 760) * 0.5;
-      syAdj = cy + (sy - cy) / Math.sin(this.tiltDeg * Math.PI / 180);
-    }
-    const [px, py] = this.screenToProj(sx, syAdj);
+    const [px, py] = this.screenToProj(sx, sy);
     if (this.projection === "equirect") return [px, py];
     const ll = this.projToLatLon(px, py);
     if (!ll) return [-9999, -9999];
@@ -3328,12 +3394,7 @@ class AtlasApp {
 
   gridToScreen(gx, gy) {
     const [px, py] = this.gridToProj(gx, gy);
-    const [sx, sy] = this.projToScreen(px, py);
-    if (this.tiltDeg && this.tiltDeg < 89 && this.projection !== "globe") {
-      const cy = (this.H || this.canvas.clientHeight || 760) * 0.5;
-      return [sx, cy + (sy - cy) * Math.sin(this.tiltDeg * Math.PI / 180)];
-    }
-    return [sx, sy];
+    return this.projToScreen(px, py);
   }
 
   getNodeName(nd, year) {
@@ -3974,7 +4035,7 @@ class AtlasApp {
     const cellPx = this.zoom / sub;
     const polPix = this.curPolGrid;
     const ca = this.world.ca;
-    const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
+    const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1501);
     const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (ca.max_year ?? 790);
     const caT = Math.max(0, Math.min(ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
 
@@ -4109,7 +4170,7 @@ class AtlasApp {
     // automatically converging to crisp 3px pixel-art detail 140ms after interaction stops!
     renderFractalSatelliteTerrain(ctx, W, H) {
       const isGlobe = this.projection === "globe";
-      const curYear = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1501);
+      const curYear = this.getCurrentYear();
       const camSig = `${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}`;
       const nowTs = performance.now();
       if (this._lastSatCamSig !== camSig) {
@@ -4445,7 +4506,34 @@ class AtlasApp {
           if (buf) {
             if (dist < bestDist) {
               bestDist = dist;
-              metroDensForGl = { key: mkey, meta, buf, w: meta.w, h: meta.h, fy: meta.fy ?? -3000 };
+              // Compute true historical population ratio & historical peak ratio from Chandler/Modelski/HYDE data
+              // so ancient cities NEVER jump to 2020 mega-sprawl immediately & shrink into ruins when declining!
+              let curFrac = -1, peakFrac = -1, coreGx = (meta.gx0 + meta.gx1) * 0.5, coreGy = (meta.gy0 + meta.gy1) * 0.5;
+              if (this.world && this.world.nodes) {
+                let bestNd = null, bestNdD = 1.6;
+                for (let ni = 0; ni < this.world.nodes.length; ni++) {
+                  const nd = this.world.nodes[ni];
+                  const dN = Math.hypot(nd.lat - mLat, (((nd.lon - mLon + 540) % 360) - 180) * Math.cos(mLat * Math.PI / 180));
+                  if (dN < bestNdD) { bestNdD = dN; bestNd = nd; }
+                }
+                if (bestNd) {
+                  coreGx = (bestNd.lon - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+                  coreGy = (bestNd.lat - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+                  const curK = this.getCityUrbanK(bestNd.id, curYear);
+                  const modK = Math.max(80, this.getCityUrbanK(bestNd.id, 2020));
+                  let pkK = curK;
+                  const chkYrs = [-2500, -1500, -500, -100, 100, 300, 500, 800, 1000, 1200, 1400, 1500, 1650, 1800, 1850, 1900, 1950, 1990];
+                  for (const cy of chkYrs) {
+                    if (cy < curYear) {
+                      const k = this.getCityUrbanK(bestNd.id, cy);
+                      if (k > pkK) pkK = k;
+                    }
+                  }
+                  curFrac  = curK < 1.5 ? 0.0 : Math.min(1.0, Math.pow(curK / modK, 0.56));
+                  peakFrac = pkK  < 1.5 ? 0.0 : Math.min(1.0, Math.pow(pkK  / modK, 0.56));
+                }
+              }
+              metroDensForGl = { key: mkey, meta, buf, w: meta.w, h: meta.h, fy: meta.fy ?? -3000, curFrac, peakFrac, coreGx, coreGy };
             }
           } else if (!this.metroDensLoading.has(mkey)) {
             this.metroDensLoading.add(mkey);
@@ -5721,7 +5809,7 @@ class AtlasApp {
     const W = this.canvas.width;
     const H = this.canvas.height;
     const o = this.opts;
-    const staticKey = `${W}x${H}|${this.projection}|${this.tiltDeg}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
+    const staticKey = `${W}x${H}|${this.projection}|${Math.round(this.tiltDeg)}|${Math.round(this.globeRoll || 0)}|${Math.round(this.mapRoll || 0)}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
       // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
@@ -5753,7 +5841,7 @@ class AtlasApp {
       ctx.fillStyle = atmo;
       ctx.beginPath(); ctx.arc(gcx, gcy, gRad * 1.07, 0, Math.PI * 2); ctx.fill();
       this.renderFractalSatelliteTerrain(ctx, W, H);
-    } else if (this.zoom >= 4.0 && this.mode !== "plague") {
+    } else if ((this.zoom >= 4.0 || this.isPrehistActive() || (this.tiltDeg && this.tiltDeg < 89)) && this.mode !== "plague") {
       // Crisp high-res Tactile Fractal Earth at regional/local/city zoom (zero 23x blurry upscaling!)
       this.renderFractalSatelliteTerrain(ctx, W, H);
     } else {
@@ -5762,7 +5850,7 @@ class AtlasApp {
       ctx.drawImage(this.baseCanvas, Math.floor(sx0), Math.floor(sy0), Math.ceil(this.cols * this.zoom), Math.ceil(this.rows * this.zoom));
     }
 
-    const curYrRoute = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const curYrRoute = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
 
     // Real Priority-Flood D8 dendritic rivers + historical avulsions (Yellow River shifts, Ghaggar-Hakra, Uzboy)
     // Rendered like Sentinel-2 satellite composites: lush riparian green alluvial valleys + deep navy tapered water!
@@ -6282,7 +6370,7 @@ class AtlasApp {
     }
 
     // ALWAYS-ON Historical Layers: Prehistoric Migration Waves + Bronze Age -> Med Trade Web + Yamato/Kofun Japan
-    if (this.opts.polities && this.historicalLayers && this.mode !== "plague") {
+    if (this.opts.polities && this.historicalLayers && this.mode !== "plague" && !this.isPrehistActive()) {
       const hl = this.historicalLayers;
       const maxJumpHL = 160 * this.zoom;
       // A. Prehistoric & Stateless Migration Waves (soft sweeping currents + arrowheads, zero road grids!)
@@ -6295,6 +6383,7 @@ class AtlasApp {
           const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
           const spts = [];
           for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+          if (spts.length < 2) continue;
           ctx.setLineDash([]);
           ctx.lineWidth = Math.max(5.5, Math.min(16, 4.5 + this.zoom * 2.2));
           ctx.strokeStyle = mg.color + "30";
@@ -6400,7 +6489,7 @@ class AtlasApp {
     const polPix = this.curPolGrid;
     const pl = this.world.plague;
     const plT = Math.min(this.timeIdx, pl.obs.length - 1);
-    const curYear = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    const curYear = this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx];
     const caActive = this.mode === "polities" && curYear >= -200 && curYear <= (this.world.ca.max_year ?? 790);
     const caT = Math.max(0, Math.min(this.world.ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
 
@@ -6434,6 +6523,7 @@ class AtlasApp {
         }
       }
 
+      if (this.isPrehistActive()) continue;
       if (this.mode === "plague") {
         const pIdx = this.plaguePosById.get(nd.id);
         if (pIdx === undefined) continue;
@@ -6697,7 +6787,7 @@ class AtlasApp {
     if (this.opts.meso && this.livePosterior && this.livePosterior.best_world) {
       const bw = this.livePosterior.best_world;
       const g = this.world.grid;
-      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
       const toGxGy = (lat, lon) => [
         ((lon - g.lon0) / (g.lon1 - g.lon0)) * (g.cols - 1),
         ((lat - g.lat0) / (g.lat1 - g.lat0)) * (g.rows - 1),
@@ -6760,7 +6850,7 @@ class AtlasApp {
 
     // Legacy partial terrainRoads vector overlay removed (superseded by unified real-OSM cities, pixel roads & drawFortificationsAndWalls!)
     if (false && this.opts.meso && this.zoom >= 10 && this.terrainRoads) {
-      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      const yrShow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
       ctx.save();
       ctx.lineWidth = Math.max(1.1, Math.min(2.4, this.zoom * 0.035));
       ctx.strokeStyle = "rgba(214, 194, 152, 0.72)";
@@ -6802,9 +6892,14 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. True-Scale World Monuments (Giza Pyramids, Saqqara, Memphis, Colosseum, Angkor Wat, Forbidden City, Teotihuacan...) & Paris Arrondissements
-    if (this.zoom >= 95 && this.mode !== "plague") {
-      this.drawGreatMonuments(ctx, W, H, true);
+    if (this.isPrehistActive()) {
+      this.drawPrehistoryWaves(ctx, W, H);
+    }
+    this.drawBayesianOverlays(ctx, W, H);
+    // 6f. Crisp Monument Name Labels & Paris Arrondissements (all genuine monument & outer-city feature footprints render
+    //     as true world-aligned 3D pixel-art heightfields inside gl_terrain.js, never clashing with city_hf!)
+    if (this.zoom >= 95 && this.mode !== "plague" && !this.isPrehistActive()) {
+      this.drawGreatMonuments(ctx, W, H, false);
     }
 
     // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
@@ -6820,7 +6915,7 @@ class AtlasApp {
   drawNadirLandscapeTiles(ctx, W, H) {
     const ls = this.landscapeSheet;
     if (!ls) return;
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const hm = this.hydeMeta;
     const hRows = hm ? (hm.rows || 135) : 135;
     const hCols = hm ? (hm.cols || 360) : 360;
@@ -6893,7 +6988,7 @@ class AtlasApp {
   }
 
   drawCityLandmarkSprites(ctx, W, H) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const eurS = this.citiesEurSheet;
     const gloS = this.citiesGlobalSheet;
     // Smooth fade-out above 75x zoom as true-scale OSM street plans take over
@@ -6959,7 +7054,7 @@ class AtlasApp {
   }
 
   drawTimeEvolvingHinterland(ctx, W, H) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const g = this.world.grid;
     const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
     const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1); // negative
@@ -7144,7 +7239,7 @@ class AtlasApp {
   drawRealCityPlans(ctx, W, H) {
     const idx = this.cityPlanIndex;
     if (!idx || !idx.cities) return;
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const z = this.zoom;
     const [vgx0, vgy0] = this.screenToGrid(0, 0);
     const [vgx1, vgy1] = this.screenToGrid(W, H);
@@ -7330,11 +7425,6 @@ class AtlasApp {
         }
       }
     }
-    // 6. Render Great Monuments directly onto the SAME step=2 pixel-art buffer so they NEVER clash with the pixel city!
-    if (z >= 320) {
-      this.drawGreatMonuments(pctx, W, H, true);
-      drewAny = true;
-    }
     pctx.restore();
 
     if (drewAny) {
@@ -7343,7 +7433,7 @@ class AtlasApp {
       ctx.drawImage(this._cityPixCanvas, 0, 0, W, H);
       ctx.restore();
     }
-    // Crisp crisp-font monument labels drawn at full resolution on top
+    // Crisp monument labels drawn at full resolution on top (shapes live in city_hf / WebGL pixel-art heightfields!)
     if (z >= 320) {
       this.drawGreatMonuments(ctx, W, H, false);
     }
@@ -7351,7 +7441,7 @@ class AtlasApp {
 
   // Real ground-truth OSM historic street layout anchored directly onto the fractal pixel-art fabric (ZERO city plate!)
   drawRealHistoricStreets(ctx, W, H) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const g = this.world.grid;
     const degPerCol = Math.abs((g.lon1 - g.lon0) / (g.cols - 1));
     const degPerRow = Math.abs((g.lat1 - g.lat0) / (g.rows - 1));
@@ -7391,8 +7481,502 @@ class AtlasApp {
     ctx.restore();
   }
 
-  drawGreatMonuments(ctx, W, H, drawShapes = true) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+  getPrehistParams(yr) {
+    if (yr >= -3000) return [0.0, 0.0];
+    // Ice Age sea-level / ice-sheet curve: peaks at 1.0 during Last Glacial Maximum (-22,000 BCE), melts -15,000 -> -7,500 BCE
+    let ice = 0.0;
+    if (yr <= -22000) ice = 0.58 + 0.42 * Math.max(0, 1.0 - (-22000 - yr) / 48000);
+    else if (yr < -7500) ice = Math.max(0.0, (-7500 - yr) / 14500);
+    // African Humid Period (Green Sahara + Mega-Lake Chad): -11,500 -> -3,200 BCE, peaks around -8,000 BCE
+    let sah = 0.0;
+    if (yr >= -11500 && yr <= -3200) {
+      sah = yr <= -8000 ? (yr + 11500) / 3500 : (-3200 - yr) / 4800;
+    }
+    return [Math.max(0, Math.min(1, ice)), Math.max(0, Math.min(1, sah))];
+  }
+
+  drawPrehistoryWaves(ctx, W, H) {
+    const yr = this.getCurrentYear();
+    if (yr >= -3000) return;
+    const [ice, sah] = this.getPrehistParams(yr);
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+
+    ctx.save();
+    // 1. Computational Terrain-Aware Branching Migration & Sahara Pump Network WITH Uncertainty Envelopes!
+    if (this.prehistNet && this.prehistNet.edges) {
+      for (const ed of this.prehistNet.edges) {
+        if (yr < ed.y0 - 2000 || yr > ed.y1 + 6000) continue;
+        const pts = ed.pts;
+        if (!pts || pts.length < 2) continue;
+        const active = yr >= ed.y0 && yr <= ed.y1;
+        const prog = Math.max(0.18, Math.min(1.0, (yr - ed.y0) / Math.max(800, ed.y1 - ed.y0)));
+        const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+        const spts = [];
+        for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+
+        const tracePath = () => {
+          ctx.beginPath();
+          ctx.moveTo(spts[0][0], spts[0][1]);
+          for (let k = 1; k < spts.length; k++) {
+            if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.42) ctx.moveTo(spts[k][0], spts[k][1]);
+            else ctx.lineTo(spts[k][0], spts[k][1]);
+          }
+        };
+
+        // Soft Uncertainty Band / Corridor Envelope (wider for deep Pleistocene uncertainty, tighter for Holocene!)
+        const uncW = (yr < -15000 ? 18 : 11) * Math.min(2.2, 0.7 + this.zoom * 0.25);
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.setLineDash([]);
+        ctx.lineWidth = uncW;
+        ctx.strokeStyle = ed.c + (active ? "26" : "14");
+        tracePath(); ctx.stroke();
+
+        // Crisp Core Branching Trajectory (solid for exchange/pump, dashed for migration/admixture)
+        ctx.lineWidth = Math.max(1.8, Math.min(3.6, 1.5 + this.zoom * 0.35));
+        ctx.strokeStyle = ed.c + (active ? "dd" : "66");
+        ctx.setLineDash(ed.m === "exch" ? [3, 4] : (ed.m === "pump" ? [8, 3] : [6, 4]));
+        tracePath(); ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Frontier arrowhead on active waves
+        if (active && spts.length >= 2) {
+          const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
+          if (Number.isFinite(pB[0]) && pB[0] > 10 && pB[0] < W - 10 && pB[1] > 10 && pB[1] < H - 10) {
+            const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
+            ctx.fillStyle = ed.c;
+            ctx.beginPath();
+            ctx.moveTo(pB[0], pB[1]);
+            ctx.lineTo(pB[0] - 9 * Math.cos(ang - 0.45), pB[1] - 9 * Math.sin(ang - 0.45));
+            ctx.lineTo(pB[0] - 9 * Math.cos(ang + 0.45), pB[1] - 9 * Math.sin(ang + 0.45));
+            ctx.closePath(); ctx.fill();
+          }
+        }
+      }
+
+      // 2. Paleo-Settlement, Cultural Cradle & Admixture Hubs (with uncertainty rings!)
+      const placed = [];
+      for (const h of (this.prehistNet.hubs || [])) {
+        if (yr < h.y0 || yr > h.y1) continue;
+        const [sx, sy] = this.gridToScreen(h.gx, h.gy);
+        if (!Number.isFinite(sx) || sx < 24 || sx > W - 24 || sy < 24 || sy > H - 24) continue;
+        const r = Math.min(18, (h.k === "admix" || h.k === "cradle" ? 7 : 5) + this.zoom * 1.1);
+        // Translucent distribution uncertainty halo around cultural hub
+        ctx.fillStyle = h.c + "28";
+        ctx.beginPath(); ctx.arc(sx, sy, r * 2.1, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = h.c + "cc";
+        ctx.lineWidth = h.k === "admix" ? 2.0 : 1.4;
+        if (h.k === "admix") ctx.setLineDash([3, 2]);
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = h.c;
+        ctx.beginPath(); ctx.arc(sx, sy, 2.8, 0, Math.PI * 2); ctx.fill();
+
+        if (this.opts.labels) {
+          if (placed.some(([px, py]) => Math.abs(px - sx) < 95 && Math.abs(py - sy) < 22)) continue;
+          placed.push([sx, sy]);
+          const fSz = Math.round(Math.max(9.5, Math.min(13.5, 9.5 + Math.log2(Math.max(1, this.zoom)) * 1.1)));
+          ctx.font = `700 ${fSz}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3.0; ctx.strokeStyle = "rgba(6, 10, 16, 0.90)";
+          ctx.strokeText(h.n, sx, sy - r - 5);
+          ctx.fillStyle = h.c;
+          ctx.fillText(h.n, sx, sy - r - 5);
+          if (this.zoom >= 2.2) {
+            ctx.font = `600 ${Math.max(8, fSz - 2)}px Inter, system-ui, sans-serif`;
+            ctx.lineWidth = 2.4;
+            ctx.strokeText(h.d, sx, sy + r + 10);
+            ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
+            ctx.fillText(h.d, sx, sy + r + 10);
+          }
+        }
+      }
+      ctx.textAlign = "left";
+    }
+
+    // 3. Paleogeographic Ice Age / Green Sahara Labels
+    if (this.opts.labels) {
+      const paleos = [
+        ["SUNDALAND (-120m Shelf)", 1.0, 108.0, ice > 0.35],
+        ["SAHUL (Aus + New Guinea)", -11.0, 135.0, ice > 0.35],
+        ["DOGGERLAND", 54.5, 3.0, ice > 0.35],
+        ["BERINGIA LAND BRIDGE", 64.5, -172.0, ice > 0.35],
+        ["LAURENTIDE ICE SHEET", 58.0, -95.0, ice > 0.45],
+        ["FENNOSCANDIAN ICE SHEET", 63.0, 20.0, ice > 0.45],
+        ["GREEN SAHARA (African Humid Period)", 22.0, 12.0, sah > 0.35],
+      ];
+      ctx.font = "700 10.5px Inter, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      for (const [nm, la, lo, show] of paleos) {
+        if (!show) continue;
+        const [sx, sy] = ll2s(la, lo);
+        if (!Number.isFinite(sx) || sx < 40 || sx > W - 40 || sy < 30 || sy > H - 30) continue;
+        ctx.lineWidth = 3.0; ctx.strokeStyle = "rgba(6, 10, 16, 0.88)";
+        ctx.strokeText(nm, sx, sy);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.fillText(nm, sx, sy);
+      }
+      ctx.textAlign = "left";
+    }
+    ctx.restore();
+  }
+
+  drawBayesianOverlays(ctx, W, H) {
+    if (this.mode === "plague" || this.zoom >= 70) return;
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+    ctx.save();
+
+    // 1. 22-Wave Multi-Branch Bayesian Migration Envelopes & Hypothesis Probes
+    if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
+      for (const wv of this.bayesMig.waves) {
+        if (yr < wv.y0 - 250 || yr > wv.y1 + 450) continue;
+        const active = yr >= wv.y0 && yr <= wv.y1;
+        const prog = Math.max(0.15, Math.min(1.0, (yr - wv.y0) / Math.max(120, wv.y1 - wv.y0)));
+        const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
+        for (const br of branches) {
+          const pts = br.pts;
+          if (!pts || pts.length < 2) continue;
+          const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+          const spts = [];
+          for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+          const trace = () => {
+            ctx.beginPath();
+            ctx.moveTo(spts[0][0], spts[0][1]);
+            for (let k = 1; k < spts.length; k++) {
+              if (!Number.isFinite(spts[k][0]) || !Number.isFinite(spts[k - 1][0]) ||
+                  Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.42) ctx.moveTo(spts[k][0], spts[k][1]);
+              else ctx.lineTo(spts[k][0], spts[k][1]);
+            }
+          };
+          const avgSig = pts[Math.min(maxK, pts.length - 1)][2] || wv.mean_sigma_km || 180;
+          const bandW = Math.max(8, Math.min(34, (avgSig / 55) * (0.65 + this.zoom * 0.22)));
+          ctx.lineCap = "round"; ctx.lineJoin = "round";
+          ctx.setLineDash([]);
+          ctx.lineWidth = bandW;
+          ctx.strokeStyle = wv.color + (active ? "24" : "10");
+          trace(); ctx.stroke();
+
+          ctx.lineWidth = Math.max(1.5, Math.min(3.4, (1.4 + (br.share || 0.5) * 1.4) * Math.min(1.5, 0.8 + this.zoom * 0.12)));
+          ctx.strokeStyle = wv.color + (active ? "d8" : "55");
+          ctx.setLineDash(active ? [7, 4] : [3, 5]);
+          trace(); ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (active && spts.length >= 2) {
+            const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
+            if (Number.isFinite(pB[0]) && pB[0] > 10 && pB[0] < W - 10 && pB[1] > 10 && pB[1] < H - 10) {
+              const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
+              ctx.fillStyle = wv.color;
+              ctx.beginPath();
+              ctx.moveTo(pB[0], pB[1]);
+              ctx.lineTo(pB[0] - 8.5 * Math.cos(ang - 0.44), pB[1] - 8.5 * Math.sin(ang - 0.44));
+              ctx.lineTo(pB[0] - 8.5 * Math.cos(ang + 0.44), pB[1] - 8.5 * Math.sin(ang + 0.44));
+              ctx.closePath(); ctx.fill();
+            }
+          }
+        }
+        // Hypothesis Posterior Probes (upweighted vs downweighted sites)
+        if (this.zoom >= 1.5 && wv.hypotheses) {
+          for (const h of wv.hypotheses) {
+            const [sx, sy] = ll2s(h.lat, h.lon);
+            if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
+            const col = h.delta >= 0 ? "#4ade80" : "#fb7185";
+            ctx.fillStyle = col + "30";
+            ctx.beginPath(); ctx.arc(sx, sy, 6.5, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = col; ctx.lineWidth = 1.3;
+            ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 2. Global Settlement In-Painting (109 Global + 35 Late Antique Europe) & 29 Autonomous / Uncontacted Ethnolinguistic Groups
+    if (this.opts.globalInpaint && this.globalInpaint && yr >= -1800 && yr <= 1750) {
+      // Autonomous & uncontacted peoples subtle dotted territory rings (PNG, Amazonia, Andaman, Kalahari, Congo, etc.)
+      if (this.zoom >= 1.4 && this.globalInpaint.ethnolinguistic_groups) {
+        for (const eg of this.globalInpaint.ethnolinguistic_groups) {
+          const isUncont = eg.contact_status.includes("uncontacted") || eg.contact_status.includes("low_contact") || eg.region === "PNG";
+          if (!isUncont && this.zoom < 2.8) continue;
+          const [sx, sy] = this.gridToScreen(eg.gx, eg.gy);
+          if (!Number.isFinite(sx) || sx < 18 || sx > W - 18 || sy < 18 || sy > H - 18) continue;
+          const rad = Math.max(7, Math.min(28, (eg.radius_km / 180) * (0.9 + this.zoom * 0.45)));
+          ctx.strokeStyle = isUncont ? "rgba(52, 211, 153, 0.52)" : "rgba(148, 163, 184, 0.30)";
+          ctx.lineWidth = isUncont ? 1.4 : 1.0;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+          if (this.opts.labels && this.zoom >= 2.2 && isUncont) {
+            ctx.font = "600 9px Inter, system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 2.5; ctx.strokeStyle = "rgba(6, 10, 16, 0.88)";
+            const lbl = eg.name.split("(")[0].trim().slice(0, 26);
+            ctx.strokeText(lbl, sx, sy - rad - 3);
+            ctx.fillStyle = "#6ee7b7";
+            ctx.fillText(lbl, sx, sy - rad - 3);
+          }
+        }
+        ctx.textAlign = "left";
+      }
+      // In-painted HYDE+Terrain settlements (Global + Late Antique Europe 300-900 CE)
+      const inpList = [...(this.globalInpaint.inpainted_settlements || [])];
+      if (this.ancientCivs && this.ancientCivs.europe_late_antique_settlements && yr >= 250 && yr <= 950) {
+        inpList.push(...this.ancientCivs.europe_late_antique_settlements);
+      }
+      for (const s of inpList) {
+        const [sx, sy] = this.gridToScreen(s.gx, s.gy);
+        if (!Number.isFinite(sx) || sx < 10 || sx > W - 10 || sy < 10 || sy > H - 10) continue;
+        const r = Math.max(2.2, Math.min(5.5, 1.8 + Math.log10(Math.max(1, s.pop_k)) * 1.4));
+        ctx.fillStyle = "rgba(251, 191, 36, 0.25)";
+        ctx.beginPath(); ctx.arc(sx, sy, r * 1.9, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // 3. 74 Chronicle-Attrition Dark-Window Battles (active within +/- 160 yrs)
+    if (this.opts.darkBattles && this.darkBattles && this.darkBattles.inpainted_battles) {
+      for (const db of this.darkBattles.inpainted_battles) {
+        if (Math.abs(yr - db.year) > 160) continue;
+        const [sx, sy] = this.gridToScreen(db.gx, db.gy);
+        if (!Number.isFinite(sx) || sx < 14 || sx > W - 14 || sy < 14 || sy > H - 14) continue;
+        ctx.fillStyle = "rgba(244, 63, 94, 0.28)";
+        ctx.beginPath(); ctx.arc(sx, sy, 8.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fb7185";
+        ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 5); ctx.lineTo(sx + 5, sy); ctx.lineTo(sx, sy + 5); ctx.lineTo(sx - 5, sy);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    }
+
+    // 4. 9 Enigmatic & Partially Recorded Ancient Civilizations (Boundary-Constrained Horizons)
+    if (this.opts.ancientCivs && this.ancientCivs && this.ancientCivs.civilizations) {
+      for (const civ of this.ancientCivs.civilizations) {
+        if (yr < civ.y0 - 300 || yr > civ.y1 + 300) continue;
+        const [sx, sy] = ll2s(civ.lat, civ.lon);
+        if (!Number.isFinite(sx) || sx < 20 || sx > W - 20 || sy < 20 || sy > H - 20) continue;
+        ctx.fillStyle = "rgba(250, 204, 21, 0.26)";
+        ctx.beginPath(); ctx.arc(sx, sy, 12, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#facc15"; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(sx, sy, 6.2, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#fef08a";
+        ctx.beginPath(); ctx.arc(sx, sy, 2.8, 0, Math.PI * 2); ctx.fill();
+        if (this.opts.labels) {
+          ctx.font = "700 10px Inter, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 3.0; ctx.strokeStyle = "rgba(6, 10, 16, 0.90)";
+          ctx.strokeText("✦ " + civ.name.split("(")[0].trim(), sx, sy - 11);
+          ctx.fillStyle = "#fef08a";
+          ctx.fillText("✦ " + civ.name.split("(")[0].trim(), sx, sy - 11);
+          ctx.textAlign = "left";
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  drawCityAnchors(ctx, W, H) {
+    if (!this.cityFeatures || this.zoom < 95) return;
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
+    const llToScr = (lat, lon) => this.gridToScreen((lon - g.lon0) / degPerCol, (lat - g.lat0) / degPerRow);
+    const tiltSin = (this.tiltDeg && this.tiltDeg < 89 && this.projection !== "globe") ? Math.sin(this.tiltDeg * Math.PI / 180) : 1.0;
+
+    ctx.save();
+    for (const cm of Object.values(this.cityFeatures)) {
+      const [cxS, cyS] = llToScr(cm.lat, cm.lon);
+      if (!Number.isFinite(cxS) || cxS < -900 || cxS > W + 900 || cyS < -900 || cyS > H + 900) continue;
+      const mPerLon = 111320 * Math.cos(cm.lat * Math.PI / 180);
+      const [pxE] = llToScr(cm.lat, cm.lon + 100 / mPerLon);
+      const pxPer100m = Math.abs(pxE - cxS);
+      if (pxPer100m < 1.2) continue;
+
+      for (const f of (cm.f || [])) {
+        const [ft, dx100, dy100, angDeg, rad100, fy] = f;
+        if (yr < fy) continue;
+        const fLat = cm.lat + (dy100 * 100) / 111320;
+        const fLon = cm.lon + (dx100 * 100) / mPerLon;
+        const [sx, sy] = llToScr(fLat, fLon);
+        if (!Number.isFinite(sx) || sx < -220 || sx > W + 220 || sy < -220 || sy > H + 220) continue;
+        const rPx = Math.max(3, rad100 * pxPer100m);
+
+        ctx.save();
+        ctx.translate(Math.round(sx), Math.round(sy));
+        ctx.scale(1, tiltSin);
+        ctx.rotate(-angDeg * Math.PI / 180);
+
+        if (ft === 0) {
+          // Real Airport Runway at exact heading & length!
+          const rw = Math.max(4, Math.min(12, rPx * 0.12));
+          ctx.fillStyle = "rgba(68, 102, 54, 0.72)";
+          ctx.fillRect(-rPx * 1.06, -rw * 2.8, rPx * 2.12, rw * 5.6);
+          ctx.fillStyle = "#3f464e";
+          ctx.fillRect(-rPx, -rw * 0.5, rPx * 2, rw);
+          // Pale centerline & threshold stripes
+          ctx.strokeStyle = "rgba(235, 235, 228, 0.85)";
+          ctx.lineWidth = Math.max(1, rw * 0.16);
+          ctx.setLineDash([Math.max(3, rPx * 0.08), Math.max(3, rPx * 0.08)]);
+          ctx.beginPath(); ctx.moveTo(-rPx * 0.92, 0); ctx.lineTo(rPx * 0.92, 0); ctx.stroke();
+          ctx.setLineDash([]);
+          // Terminal concourse building beside runway
+          ctx.fillStyle = "#dad8d0";
+          ctx.fillRect(-rPx * 0.25, rw * 1.1, rPx * 0.5, rw * 1.1);
+        } else if (ft === 1 || ft === 9) {
+          // Real Industrial Estate / Rail Yard (asphalt apron + bright flat-roofed warehouse sheds!)
+          ctx.fillStyle = ft === 9 ? "rgba(134, 114, 88, 0.78)" : "rgba(116, 120, 116, 0.78)";
+          ctx.fillRect(-rPx * 0.9, -rPx * 0.65, rPx * 1.8, rPx * 1.3);
+          ctx.fillStyle = "#dcdbd4";
+          const cols = Math.max(2, Math.min(4, Math.round(rPx / 12)));
+          const sw = (rPx * 1.5) / cols;
+          for (let i = 0; i < cols; i++) {
+            ctx.fillRect(-rPx * 0.75 + i * sw + 1.5, -rPx * 0.45, sw - 3, rPx * 0.36);
+            ctx.fillRect(-rPx * 0.75 + i * sw + 1.5, rPx * 0.08, sw - 3, rPx * 0.36);
+          }
+        } else if (ft === 3 || ft === 7 || ft === 8) {
+          // Real Major Park / Botanical Garden / Golf Course / Cemetery
+          ctx.fillStyle = ft === 7 ? "rgba(68, 126, 58, 0.82)" : (ft === 8 ? "rgba(86, 110, 74, 0.78)" : "rgba(44, 92, 42, 0.82)");
+          ctx.beginPath(); ctx.ellipse(0, 0, rPx, rPx * 0.74, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "rgba(30, 68, 30, 0.72)";
+          ctx.beginPath(); ctx.ellipse(-rPx * 0.28, -rPx * 0.14, rPx * 0.36, rPx * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+        } else if (ft === 4) {
+          // Real Oval Stadium / Sports Complex / Racecourse
+          ctx.fillStyle = "#d4d2ca";
+          ctx.beginPath(); ctx.ellipse(0, 0, rPx, rPx * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#3c9844";
+          ctx.beginPath(); ctx.ellipse(0, 0, rPx * 0.64, rPx * 0.44, 0, 0, Math.PI * 2); ctx.fill();
+        } else if (ft === 5 || ft === 6) {
+          // Real University Campus / Major Hospital (green quadrangle + institutional blocks)
+          ctx.fillStyle = "rgba(74, 110, 64, 0.78)";
+          ctx.fillRect(-rPx * 0.85, -rPx * 0.68, rPx * 1.7, rPx * 1.36);
+          ctx.fillStyle = ft === 6 ? "#e8e6e0" : "#cfc4ac";
+          ctx.fillRect(-rPx * 0.62, -rPx * 0.44, rPx * 0.50, rPx * 0.88);
+          ctx.fillRect(rPx * 0.12, -rPx * 0.44, rPx * 0.50, rPx * 0.88);
+        } else if (ft === 2) {
+          // Real Commercial / Retail Hub
+          ctx.fillStyle = "rgba(218, 216, 208, 0.76)";
+          ctx.fillRect(-rPx * 0.8, -rPx * 0.6, rPx * 1.6, rPx * 1.2);
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Returns true if (gx, gy) falls inside any flagship city_hf core tile (so genuine additions never clash with city_hf!)
+  isInsideCityHfGrid(gx, gy) {
+    if (!this.cityHfIndex || !this.cityHfIndex.cities) return false;
+    for (const meta of Object.values(this.cityHfIndex.cities)) {
+      if (gx >= meta.gx0 && gx <= meta.gx1 && gy >= meta.gy0 && gy <= meta.gy1) return true;
+    }
+    return false;
+  }
+
+  // Collect up to 8 nearest visible genuine world monuments & outer-city OSM features (STRICTLY outside city_hf cores!)
+  // Passed to gl_terrain.js so they render on the exact same world-aligned pixel-art heightfield grid with 3D extrusion!
+  getActivePixelFeatures(yr, W, H) {
+    if (this.zoom < 90 || !this.world || !this.world.grid) return [];
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
+    const llToGrid = (lat, lon) => [(lon - g.lon0) / degPerCol, (lat - g.lat0) / degPerRow];
+
+    // Genuine world monuments outside flagship city_hf tiles (Rome/London/Paris/Athens/Constantinople/Beijing live in city_hf!)
+    if (!this._genuinePixelMonuments) {
+      this._genuinePixelMonuments = [
+        // EGYPT (GIZA, SAQQARA, DAHSHUR, MEMPHIS, KARNAK)
+        { lat: 29.9792, lon: 31.1342, fy: -2560, rM: 115, rot: 0.0, kindId: 1, styleId: 1 },
+        { lat: 29.9760, lon: 31.1308, fy: -2530, rM: 108, rot: 0.0, kindId: 1, styleId: 1 },
+        { lat: 29.9725, lon: 31.1283, fy: -2510, rM: 54,  rot: 0.0, kindId: 1, styleId: 1 },
+        { lat: 29.9753, lon: 31.1376, fy: -2530, rM: 38,  rot: 0.0, kindId: 8, styleId: 1 },
+        { lat: 29.8713, lon: 31.2165, fy: -2670, rM: 68,  rot: 0.0, kindId: 2, styleId: 0 },
+        { lat: 29.8088, lon: 31.2061, fy: -2590, rM: 110, rot: 0.0, kindId: 1, styleId: 2 },
+        { lat: 29.7903, lon: 31.2092, fy: -2600, rM: 94,  rot: 0.0, kindId: 1, styleId: 1 },
+        { lat: 29.8490, lon: 31.2530, fy: -3000, rM: 145, rot: 0.08, kindId: 4, styleId: 0 },
+        { lat: 25.7188, lon: 32.6573, fy: -2000, rM: 165, rot: -0.35, kindId: 4, styleId: 0 },
+        // MESOPOTAMIA & NEAR EAST
+        { lat: 30.9627, lon: 46.1031, fy: -2100, rM: 62,  rot: 0.55, kindId: 3, styleId: 0, eraFlag: 0 },
+        { lat: 32.5363, lon: 44.4209, fy: -1800, rM: 92,  rot: 0.18, kindId: 3, styleId: 0, eraFlag: 1 },
+        { lat: 29.9352, lon: 52.8915, fy: -518,  rM: 165, rot: 0.25, kindId: 4, styleId: 1 },
+        { lat: 31.7781, lon: 35.2354, fy: -950,  rM: 135, rot: 0.12, kindId: 4, styleId: 2, domeYr: 691 },
+        // EUROPE (outside city_hf)
+        { lat: 51.1789, lon: -1.8262, fy: -2500, rM: 52,  rot: 0.0,  kindId: 7, styleId: 0 },
+        { lat: 37.1761, lon: -3.5881, fy: 1238,  rM: 130, rot: -0.22, kindId: 4, styleId: 3 },
+        // ASIA (outside city_hf)
+        { lat: 13.4125, lon: 103.8670, fy: 1150, rM: 460, rot: 0.0,  kindId: 5, styleId: 0 },
+        { lat: 27.1751, lon: 78.0421,  fy: 1648, rM: 165, rot: 0.0,  kindId: 6, styleId: 0 },
+        { lat: -7.6079, lon: 110.2038, fy: 800,  rM: 64,  rot: 0.0,  kindId: 2, styleId: 2 },
+        // AMERICAS
+        { lat: 19.6923, lon: -98.8435, fy: 200,  rM: 112, rot: 0.27, kindId: 2, styleId: 1 },
+        { lat: 19.6997, lon: -98.8437, fy: 200,  rM: 74,  rot: 0.27, kindId: 2, styleId: 1 },
+        { lat: 20.6830, lon: -88.5686, fy: 800,  rM: 48,  rot: 0.30, kindId: 2, styleId: 1 },
+        { lat: 19.4350, lon: -99.1313, fy: 1325, rM: 88,  rot: 0.12, kindId: 2, styleId: 1 },
+        { lat: 38.6606, lon: -90.0621, fy: 1050, rM: 140, rot: 0.0,  kindId: 3, styleId: 1 },
+      ];
+    }
+
+    const out = [];
+    const cx = W * 0.5, cy = H * 0.5;
+    for (const m of this._genuinePixelMonuments) {
+      if (yr < m.fy) continue;
+      const [gx, gy] = llToGrid(m.lat, m.lon);
+      if (this.isInsideCityHfGrid(gx, gy)) continue;
+      const [sx, sy] = this.gridToScreen(gx, gy);
+      if (!Number.isFinite(sx) || sx < -260 || sx > W + 260 || sy < -260 || sy > H + 260) continue;
+      const cosLat = Math.max(0.2, Math.cos(m.lat * Math.PI / 180));
+      const rGx = (m.rM / (111320 * cosLat)) / degPerCol;
+      const rGy = (m.rM / 111320) / Math.abs(degPerRow);
+      const eraFlag = m.domeYr !== undefined ? (yr >= m.domeYr ? 1.0 : 0.0) : (m.eraFlag || 0.0);
+      out.push({ gx, gy, rGx, rGy, kindId: m.kindId, rot: m.rot || 0, styleId: m.styleId || 0, eraFlag, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
+    }
+
+    // Genuine non-clashing outer-city OSM features (airports, stadiums, parks, industrial estates, campuses)
+    if (this.cityFeatures) {
+      const ftToKind = { 0: 10, 4: 11, 1: 12, 9: 12, 3: 13, 7: 13, 8: 13, 5: 14, 6: 14 };
+      for (const cm of Object.values(this.cityFeatures)) {
+        const [cmGx, cmGy] = llToGrid(cm.lat, cm.lon);
+        const [cxS, cyS] = this.gridToScreen(cmGx, cmGy);
+        if (!Number.isFinite(cxS) || cxS < -900 || cxS > W + 900 || cyS < -900 || cyS > H + 900) continue;
+        const cosLat = Math.max(0.2, Math.cos(cm.lat * Math.PI / 180));
+        const mPerLon = 111320 * cosLat;
+        for (const f of (cm.f || [])) {
+          const [ft, dx100, dy100, angDeg, rad100, fy] = f;
+          const kindId = ftToKind[ft];
+          if (!kindId || yr < fy) continue;
+          const fLat = cm.lat + (dy100 * 100) / 111320;
+          const fLon = cm.lon + (dx100 * 100) / mPerLon;
+          const [gx, gy] = llToGrid(fLat, fLon);
+          if (this.isInsideCityHfGrid(gx, gy)) continue;
+          const [sx, sy] = this.gridToScreen(gx, gy);
+          if (!Number.isFinite(sx) || sx < -220 || sx > W + 220 || sy < -220 || sy > H + 220) continue;
+          const rM = Math.max(40, rad100 * 100);
+          const rGx = (rM / mPerLon) / degPerCol;
+          const rGy = (rM / 111320) / Math.abs(degPerRow);
+          const styleId = (ft === 9 || ft === 6) ? 1 : 0;
+          out.push({ gx, gy, rGx, rGy, kindId, rot: -angDeg * Math.PI / 180, styleId, eraFlag: 0, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
+        }
+      }
+    }
+
+    if (out.length > 8) {
+      out.sort((a, b) => a.dist2 - b.dist2);
+      return out.slice(0, 8);
+    }
+    return out;
+  }
+
+  drawGreatMonuments(ctx, W, H, drawShapes = false) {
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const g = this.world.grid;
     const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
     const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
@@ -7719,7 +8303,7 @@ class AtlasApp {
   drawMetroLabelsOnly(ctx, W, H) {
     const cr = this.cityRasterIndex;
     if (!cr || !cr.cities) return;
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const z = this.zoom;
     ctx.save();
     ctx.font = "600 9.5px Inter, system-ui, sans-serif";
@@ -7762,7 +8346,7 @@ class AtlasApp {
   drawMetroCorridors(ctx, W, H) {
     const mc = this.metroCorridors;
     if (!mc || !mc.cities) return;
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const z = this.zoom;
     const lwBase = Math.max(0.9, Math.min(3.4, Math.log1p(z) * 0.42));
     const drawnKeys = new Set();
@@ -7955,7 +8539,7 @@ class AtlasApp {
   }
 
   drawTrueScaleCityPlans(ctx, W, H) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
     const g = this.world.grid;
     const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
     const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
@@ -8223,7 +8807,7 @@ class AtlasApp {
   }
 
   drawLivingTowns(ctx, W, H) {
-    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
     const tSec = performance.now() * 0.001;
     // Scale town blueprint strictly linearly with map zoom so it matches the exact dispSz urban footprint!
     const sc = this.zoom / 95.0;
@@ -8376,7 +8960,7 @@ class AtlasApp {
     const lat = (g.lat0 + (iy / (this.rows - 1)) * (g.lat1 - g.lat0)).toFixed(2);
     const lon = (g.lon0 + (ix / (this.cols - 1)) * (g.lon1 - g.lon0)).toFixed(2);
 
-    const yrInsp = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+    const yrInsp = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
     const isSynth = nd && /^(desert|steppe|forest|farmland)\s+[-0-9]/i.test(nd.name);
     const isUnbuilt = nd && this.mode === "polities" && nd.fy != null && yrInsp < nd.fy && !isSynth;
     const isRuins = nd && this.mode === "polities" && nd.ty != null && yrInsp > nd.ty;
@@ -8406,7 +8990,7 @@ class AtlasApp {
       }
     }
     if (nd) {
-      const yrNow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
+      const yrNow = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
       const urbK = this.getCityUrbanK(nd.id, yrNow);
       const urbStr = urbK >= 1000 ? `${(urbK / 1000).toFixed(2)}M` : `${Math.round(urbK)}k`;
       html += `<div class="insp-row"><span class="insp-k">Region</span><span class="insp-v">${nd.macro}</span></div>`;
@@ -8430,7 +9014,7 @@ class AtlasApp {
         if (hist.src && hist.src.length) html += `<div class="insp-row"><span class="insp-k">Sources</span><span class="insp-v">${hist.src.join(", ")}</span></div>`;
       }
       if (this.mode === "polities" && (this.opts.meso || this.opts.pfResid)) {
-        const curYear = this.world.decades[this.timeIdx];
+        const curYear = this.getCurrentYear();
         const caIdx = (curYear >= -200 && curYear <= (this.world.ca.max_year ?? 790)) ? this.caPosById.get(nd.id) : undefined;
         if (caIdx !== undefined) {
           const caT = Math.max(0, Math.min(this.world.ca.st_mu.length - 1, Math.round((curYear + 200) / 10)));
@@ -8527,6 +9111,78 @@ class AtlasApp {
       if (topRec) {
         html += `<div class="insp-row"><span class="insp-k">Next Data (EIG)</span><span class="insp-v">${topRec.name.slice(0, 32)} (${topRec.eig_score})</span></div>`;
       }
+    }
+
+    // Bayesian Enigmatic Civilizations, Global In-Painting, Ethnolinguistic Mix & Dark-Window Battle Cards
+    const latNum = parseFloat(lat), lonNum = parseFloat(lon);
+    if (this.ancientCivs && this.ancientCivs.civilizations) {
+      const nearCiv = this.ancientCivs.civilizations.find(c =>
+        yrInsp >= c.y0 - 500 && yrInsp <= c.y1 + 500 && Math.hypot(c.lat - latNum, c.lon - lonNum) < 4.5
+      );
+      if (nearCiv) {
+        const topH = nearCiv.hypotheses_posterior[0];
+        html += `<div class="insp-badge">✦ ${nearCiv.name} (${formatYear(nearCiv.y0)}–${formatYear(nearCiv.y1)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Top Posterior</span><span class="insp-v"><b>${Math.round(topH.posterior * 100)}%</b> (90% CI ${Math.round(topH.ci90[0]*100)}–${Math.round(topH.ci90[1]*100)}%) · ${topH.label}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Precursors</span><span class="insp-v">${nearCiv.precursors}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Descendants</span><span class="insp-v">${nearCiv.descendants}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Families</span><span class="insp-v">${nearCiv.daily_life.family_structure}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Daily Life</span><span class="insp-v">${nearCiv.daily_life.subsistence}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Institutions</span><span class="insp-v">${nearCiv.daily_life.institutions}</span></div>`;
+      }
+    }
+    if (this.globalInpaint) {
+      // Attested city ethnolinguistic composition & Central Asia migration-coupled posterior
+      if (nd && this.globalInpaint.attested_node_ethno_1000ce) {
+        const eth = this.globalInpaint.attested_node_ethno_1000ce[String(nd.id)];
+        if (eth && eth.mix && eth.mix.length) {
+          const mStr = eth.mix.map(m => `${m.family} ${m.pct}%`).join(" · ");
+          html += `<div class="insp-row"><span class="insp-k">Ethnolinguistic</span><span class="insp-v">${mStr}</span></div>`;
+        }
+      }
+      if (nd && this.caInpaintById && this.caInpaintById.has(nd.id)) {
+        const caObj = this.caInpaintById.get(nd.id);
+        const ep = caObj.epochs.reduce((a, b) => Math.abs(b.y - yrInsp) < Math.abs(a.y - yrInsp) ? b : a, caObj.epochs[0]);
+        if (ep) {
+          html += `<div class="insp-badge">🏔 Central Asia Migration-Coupled In-Painting</div>`;
+          html += `<div class="insp-row"><span class="insp-k">Statehood Post.</span><span class="insp-v">${Math.round(ep.st_mu*100)}% ± ${Math.round(ep.st_sd*100)}% (Conf ${Math.round(ep.conf*100)}%)</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Layer Mix (${formatYear(ep.y)})</span><span class="insp-v">${ep.mix.map(m => `${m.family} ${m.pct}%`).join(" · ")}</span></div>`;
+        }
+      }
+      // Nearby In-Painted Settlement (Global or Late Antique Europe)
+      const allInp = [...(this.globalInpaint.inpainted_settlements || []), ...((this.ancientCivs && this.ancientCivs.europe_late_antique_settlements) || [])];
+      const nearInp = allInp.find(s => Math.hypot(s.lat - latNum, s.lon - lonNum) < 1.8);
+      if (nearInp) {
+        html += `<div class="insp-badge">📍 In-Painted Settlement (${nearInp.evidence_tier.replace(/_/g, " ")})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Est. Pop (90% CI)</span><span class="insp-v">~${nearInp.pop_k}k (${nearInp.pop_ci90[0]}–${nearInp.pop_ci90[1]}k) · Conf ${Math.round(nearInp.confidence*100)}%</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Layout Grammar</span><span class="insp-v">${nearInp.layout_archetype.replace(/_/g, " ")}</span></div>`;
+        if (nearInp.mix) html += `<div class="insp-row"><span class="insp-k">Composition</span><span class="insp-v">${nearInp.mix.map(m => `${m.family} ${m.pct}%`).join(" · ")}</span></div>`;
+        else if (nearInp.ethnolinguistic) html += `<div class="insp-row"><span class="insp-k">Substrate</span><span class="insp-v">${nearInp.ethnolinguistic}</span></div>`;
+      }
+      // Nearby Autonomous / Uncontacted Ethnolinguistic Group
+      const nearEg = (this.globalInpaint.ethnolinguistic_groups || []).find(eg => Math.hypot(eg.lat - latNum, eg.lon - lonNum) < Math.min(5.0, eg.radius_km / 111.0));
+      if (nearEg) {
+        html += `<div class="insp-badge">🌿 ${nearEg.name}</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Family · Status</span><span class="insp-v">${nearEg.family} · ${nearEg.contact_status.replace(/_/g, " ")}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Context</span><span class="insp-v">${nearEg.notes}</span></div>`;
+      }
+    }
+    if (this.darkBattles && this.darkBattles.inpainted_battles) {
+      const nearDb = this.darkBattles.inpainted_battles.find(db =>
+        Math.abs(yrInsp - db.year) <= 180 && Math.hypot(db.lat - latNum, db.lon - lonNum) < 2.2
+      );
+      if (nearDb) {
+        html += `<div class="insp-badge">⚔ Dark-Window Inpainted Clash (~${formatYear(nearDb.year)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Belligerents</span><span class="insp-v">${nearDb.belligerents}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Forces (90% CI)</span><span class="insp-v">${nearDb.forces_k}k (${nearDb.forces_ci90[0]}–${nearDb.forces_ci90[1]}k) · ${nearDb.chokepoint.replace(/_/g, " ")}</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Chronicle Filter</span><span class="insp-v">P(occurred) ${Math.round(nearDb.p_occurred*100)}% · P(recorded) ${Math.round(nearDb.p_recorded*100)}%</span></div>`;
+      }
+    }
+    if (this.deepGenealogyABC && this.opts.meso) {
+      const abc = this.deepGenealogyABC.abc_posterior_2000_worlds;
+      const topSc = this.prosoScenarios && this.prosoScenarios.scenarios_ranked && this.prosoScenarios.scenarios_ranked[0];
+      html += `<div class="insp-badge">🧬 2,000-World ABC &amp; Two-Hop Milieu (48.7k People)</div>`;
+      html += `<div class="insp-row"><span class="insp-k">Mig / Elite / Sub</span><span class="insp-v">${abc.params.migration_mult.mean}× · Elite ${Math.round(abc.params.elite_dominance.mean*100)}% · Sub ${Math.round(abc.params.substrate_inertia.mean*100)}%</span></div>`;
+      if (topSc) html += `<div class="insp-row"><span class="insp-k">Top Timeline</span><span class="insp-v">${topSc.id} (P=${topSc.posterior_prob}, CN shift +${topSc.pred_china_south_shift_pp}pp)</span></div>`;
     }
 
     document.getElementById("inspContent").innerHTML = html;
@@ -8730,7 +9386,13 @@ class AtlasApp {
 
   updateLegend() {
     const el = document.getElementById("legend");
-    if (this.mode === "plague") {
+    if (this.mode === "prehistory") {
+      el.innerHTML = `
+        <span class="leg-item"><span class="leg-swatch" style="background:#d4e2f0"></span>Ice Sheets (LGM)</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:#588c48"></span>Exposed Shelf / Green Sahara</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:#38bdf8"></span>Human Migrations</span>
+      `;
+    } else if (this.mode === "plague") {
       el.innerHTML = `
         <span class="leg-item"><span class="leg-swatch" style="background:#eb303a"></span>Recorded Outbreak</span>
         <span class="leg-item"><span class="leg-swatch" style="background:#f4a261"></span>1-yr Filter Risk</span>
@@ -8813,13 +9475,14 @@ class AtlasApp {
   }
 
   setTime(idx) {
-    const maxIdx = this.mode === "polities" ? this.world.decades.length - 1 : this.world.plague.years.length - 1;
+    const maxIdx = this.mode === "polities" ? (this.prehistCount + this.world.decades.length - 1) : this.world.plague.years.length - 1;
     this.timeIdx = Math.max(0, Math.min(maxIdx, idx));
     document.getElementById("timeSlider").max = String(maxIdx);
     document.getElementById("timeSlider").value = String(this.timeIdx);
-    const yr = this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx];
+    const yr = this.getCurrentYear();
     document.getElementById("yearDisplay").textContent = formatYear(yr);
     this.overlayDirty = true;
+    this.staticFrameKey = null;
     this.render();
   }
 
@@ -8842,33 +9505,48 @@ class AtlasApp {
       this.dragging = true;
       this.dragMoved = false;
       this.dragShift = !!e.shiftKey;
-      this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat, this.globeRoll || 0];
+      this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat, this.globeRoll || 0, this.tiltDeg || 90, this.mapRoll || 0];
     });
     window.addEventListener("mousemove", (e) => {
       if (this.dragging) {
         const dx = e.clientX - this.dragStart[0];
         const dy = e.clientY - this.dragStart[1];
         if (Math.abs(dx) + Math.abs(dy) > 3) this.dragMoved = true;
-        if (this.projection === "globe") {
-          if (this.dragShift || e.shiftKey) {
-            // Shift+drag rotates globe heading/bearing smoothly (Google Earth-style!)
+        if (this.dragShift || e.shiftKey) {
+          // Google Earth-style Shift+drag EVERYWHERE (3D Globe AND Flat/2.5D):
+          // Horizontal drag rotates compass heading; vertical drag tilts smoothly between 90° and 30°!
+          if (this.projection === "globe") {
             this.globeRoll = ((this.dragStart[6] || 0) + dx * 0.35) % 360.0;
           } else {
-            // Exact 1:1 spherical drag scale rotated into current heading frame — NEVER snap camX/camY!
-            const rRad = (this.globeRoll || 0) * Math.PI / 180.0;
-            const rdx = dx * Math.cos(rRad) + dy * Math.sin(rRad);
-            const rdy = -dx * Math.sin(rRad) + dy * Math.cos(rRad);
-            const degPerPx = (180.0 / Math.PI) / Math.max(20.0, this.rows * 0.46 * this.zoom);
-            const lonScale = degPerPx / Math.max(0.25, Math.cos(this.dragStart[5] * Math.PI / 180));
-            let nLon = (this.dragStart[4] - rdx * lonScale) % 360.0;
-            if (nLon > 180.0) nLon -= 360.0;
-            if (nLon < -180.0) nLon += 360.0;
-            this.globeLon = nLon;
-            this.globeLat = Math.max(-85.0, Math.min(85.0, this.dragStart[5] + rdy * degPerPx));
+            this.mapRoll = ((this.dragStart[8] || 0) + dx * 0.35) % 360.0;
           }
+          const nextTilt = Math.max(30, Math.min(90, (this.dragStart[7] ?? 90) - dy * 0.25));
+          this.tiltDeg = Math.round(nextTilt);
+          const steps = [90, 60, 45, 30];
+          const nearest = steps.reduce((a, b) => Math.abs(b - this.tiltDeg) < Math.abs(a - this.tiltDeg) ? b : a, 90);
+          document.querySelectorAll(".btn-tilt").forEach((b) => b.classList.toggle("active", Number(b.dataset.tilt) === nearest));
+        } else if (this.projection === "globe") {
+          // Exact 1:1 spherical drag scale rotated into current heading frame — NEVER snap camX/camY!
+          const rRad = (this.globeRoll || 0) * Math.PI / 180.0;
+          const tSin = this.tiltDeg < 89 ? Math.sin(this.tiltDeg * Math.PI / 180) : 1.0;
+          const dyAdj = dy / Math.max(0.45, tSin);
+          const rdx = dx * Math.cos(rRad) + dyAdj * Math.sin(rRad);
+          const rdy = -dx * Math.sin(rRad) + dyAdj * Math.cos(rRad);
+          const degPerPx = (180.0 / Math.PI) / Math.max(20.0, this.rows * 0.46 * this.zoom);
+          const lonScale = degPerPx / Math.max(0.25, Math.cos(this.dragStart[5] * Math.PI / 180));
+          let nLon = (this.dragStart[4] - rdx * lonScale) % 360.0;
+          if (nLon > 180.0) nLon -= 360.0;
+          if (nLon < -180.0) nLon += 360.0;
+          this.globeLon = nLon;
+          this.globeLat = Math.max(-85.0, Math.min(85.0, this.dragStart[5] + rdy * degPerPx));
         } else {
-          this.camX = this.dragStart[2] - dx / this.zoom;
-          this.camY = this.dragStart[3] - dy / this.zoom;
+          const rRad = -(this.mapRoll || 0) * Math.PI / 180.0;
+          const tSin = this.tiltDeg < 89 ? Math.sin(this.tiltDeg * Math.PI / 180) : 1.0;
+          const dyAdj = dy / Math.max(0.45, tSin);
+          const rdx = dx * Math.cos(rRad) - dyAdj * Math.sin(rRad);
+          const rdy = dx * Math.sin(rRad) + dyAdj * Math.cos(rRad);
+          this.camX = this.dragStart[2] - rdx / this.zoom;
+          this.camY = this.dragStart[3] - rdy / this.zoom;
         }
         scheduleRender();
       } else if (!this.pinnedInsp) {
@@ -9039,9 +9717,9 @@ class AtlasApp {
         }
         document.getElementById("simControls").style.display = "none";
         this.mode = nextMode;
-        this.setTime(this.mode === "polities" ? 58 : 0);
+        this.setTime(this.mode === "prehistory" ? 8 : (this.mode === "polities" ? 58 : 0));
         this.updateLegend();
-        this.jumpTo(this.mode === "plague" ? "europe" : "ca");
+        this.jumpTo(this.mode === "prehistory" ? "world" : (this.mode === "plague" ? "europe" : "ca"));
       });
     });
 
@@ -9112,6 +9790,10 @@ class AtlasApp {
     bindChk("chkHydraulic", "hydraulic", true);
     bindChk("chkIndoSinic", "indoSinic", true);
     bindChk("chkCAInpaint", "caInpaint", true);
+    bindChk("chkBayesMig", "bayesMig", false);
+    bindChk("chkGlobalInpaint", "globalInpaint", false);
+    bindChk("chkDarkBattles", "darkBattles", false);
+    bindChk("chkAncientCivs", "ancientCivs", false);
     bindChk("chkPFResid", "pfResid", false);
     bindChk("chkHouses", "houses", false);
     bindChk("chkMeso", "meso", false);
@@ -9133,17 +9815,9 @@ class AtlasApp {
       this.zoom = Math.min(32000, this.zoom * 1.45);
       this.render();
     });
-    // Stage 1: Discrete 2.5D Pixel-Art Tilt Controls (90° Top-Down, 60°, 45°, 30° Oblique!)
+    // Stage 1: 2.5D Pixel-Art Tilt Controls (90° Top-Down, 60°, 45°, 30° Oblique — works on 3D Globe AND Flat maps!)
     const setTilt = (deg) => {
       this.tiltDeg = deg;
-      if (deg < 90 && this.projection === "globe") {
-        const g = this.world.grid;
-        this.projection = "equirect";
-        this.camX = ((this.globeLon - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1);
-        this.camY = ((this.globeLat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1);
-        const ps = document.getElementById("projSelect");
-        if (ps) ps.value = "equirect";
-      }
       document.querySelectorAll(".btn-tilt").forEach((b) => b.classList.toggle("active", Number(b.dataset.tilt) === deg));
       this.staticFrameKey = null;
       this.render();
