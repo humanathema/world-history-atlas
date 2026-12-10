@@ -327,7 +327,7 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=5"),
+        optJson("data/bayesian_migrations_ensemble.json?v=6"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
@@ -8068,12 +8068,28 @@ class AtlasApp {
 
   getLineageColor(pid, name, lon = 15, lat = 42) {
     const nm = (name || "").toLowerCase();
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    // Continuous zero-jump institutional lineages (no sudden snap on Cliopatria renames!):
+    // 1. Roman Republic / Roman Empire -> Eastern Roman Empire -> Byzantine Empire (gradual Greco-Roman drift 330->650 CE!)
+    if (/(^roman |eastern roman|western roman|byzant)/.test(nm)) {
+      const hellenT = yr <= 330 ? 0.0 : Math.min(1.0, (yr - 330) / 320.0);
+      return [
+        Math.round(96 + 44 * hellenT),
+        Math.round(158 - 24 * hellenT),
+        Math.round(218 - 8 * hellenT),
+      ];
+    }
+    // 2. Frankish -> Carolingian -> Kingdom/Republic of France
+    if (/(frank|meroving|caroling|france|french)/.test(nm)) return [94, 156, 214];
+    // 3. Kievan Rus' -> Muscovy -> Tsardom of Russia -> Russian Empire -> USSR -> Russia
+    if (/(kievan rus|muscov|tsardom of russia|russian |ussr|soviet)/.test(nm)) return [166, 122, 202];
+
     let base = [110, 162, 208]; // Default Mediterranean / Western steel-blue
     if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|egypt|pharaoh|kush|uruk|mitanni|median)/.test(nm)) {
       base = [224, 174, 86]; // Fertile Crescent / Ancient Near East / Iranian warm gold
     } else if (/(caliph|umayyad|abbasid|fatimid|ayyubid|mamluk|ottoman|cordoba|almohad|almoravid|ghaznav|seljuk|safavid|arab|syria|algeria|morocco|tunisia|libya|saudi|yemen|oman|iraq|jordan|palestin|aghlab|idris|tulun|rustamid)/.test(nm)) {
       base = [62, 182, 148]; // Islamic / MENA emerald-teal
-    } else if (/(byzant|eastern roman|rus|russia|ussr|muscov|novgorod|bulgar|serb|ukrain|belarus|greek|hellen|macedon|athen|sparta|achaean|georgia|armenia|romania)/.test(nm)) {
+    } else if (/(novgorod|bulgar|serb|ukrain|belarus|greek|hellen|macedon|athen|sparta|achaean|georgia|armenia|romania)/.test(nm)) {
       base = [168, 122, 204]; // Byzantine / Orthodox / Eastern Slavic plum-violet
     } else if (/(china|qin|han|tang|song|ming|qing|zhou|shang|jin|sui|yuan|korea|joseon|goryeo|japan|tokugawa|meiji|viet|dai viet)/.test(nm)) {
       base = [218, 98, 84]; // Sinosphere cinnabar-vermilion
@@ -8081,14 +8097,13 @@ class AtlasApp {
       base = [228, 152, 68]; // Indic / SE Asia saffron-ochre
     } else if (/(xiongnu|scyth|hun\b|hunnic|gokturk|turkic|mongol|khazar|kipchak|cuman|golden horde|timur|chagatai|rouran|avar|hephthal|saka|steppe)/.test(nm)) {
       base = [202, 138, 80]; // Steppe burnished bronze
-    } else if (/(roman|frank|caroling|france|french|spain|castil|aragon|portug|england|britain|united kingdom|commonwealth|germany|prussia|austria|holy roman|italy|venice|genoa|lombard|norman|norse|viking|swed|norway|denmark|netherland|dutch|belg|swiss|poland|hungar|czech|ireland|scot|usa|united states|canada|australia|new zealand)/.test(nm)) {
+    } else if (/(spain|castil|aragon|portug|england|britain|united kingdom|commonwealth|germany|prussia|austria|holy roman|italy|venice|genoa|lombard|norman|norse|viking|swed|norway|denmark|netherland|dutch|belg|swiss|poland|hungar|czech|ireland|scot|usa|united states|canada|australia|new zealand)/.test(nm)) {
       base = [94, 156, 214]; // Western / Mediterranean / Latin-Germanic Aegean blue
     } else if (lon < -30) {
       base = [118, 180, 114]; // Americas jade-green
     } else if (lat < 15 && lon > -20 && lon < 55) {
       base = [194, 142, 88]; // Sub-Saharan warm terracotta-ochre
     }
-    // Subtle deterministic +/- 14% shade shift per polity so neighbors remain quietly legible without rainbow clash!
     const h = ((pid * 2654435761) >>> 0) % 100 / 100.0 - 0.5;
     const mul = 1.0 + h * 0.22;
     return [
@@ -8107,10 +8122,7 @@ class AtlasApp {
     if (yr >= 400 && yr <= 820 && /(visigoth|ostrogoth|vandal|lombard|frank|meroving|aquitaine|burgund|caroling)/.test(nm)) {
       return [112, 172, 236]; // Enduring Roman-Mediterranean blue braided with Germanic successor
     }
-    // Byzantine Empire retaining Classical Roman institutional roots (330-900 CE)
-    if (yr >= 330 && yr <= 900 && /(byzant|eastern roman)/.test(nm)) {
-      return [112, 172, 236]; // Classical Roman blue braided with Byzantine plum-violet
-    }
+    // Byzantine Empire IS the continuous Roman state (no foreign-elite braid needed — smooth Roman->Greco-Roman color drift handles it!)
     // Umayyad / Fatimid / Ottoman Mediterranean rule over Greco-Roman / Byzantine coastal networks
     if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ottoman|ayyubid|mamluk|seljuk)/.test(nm)) {
       return yr < 1200 ? [168, 128, 206] : [182, 138, 198]; // Byzantine/Mediterranean substrate braided with Islamic emerald
@@ -8247,7 +8259,7 @@ class AtlasApp {
   drawHinterlandAndNomadClusters(ctx, W, H) {
     if (this.mode === "plague" || !this.opts.polities || this.zoom >= 15.0) return;
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
-    if (yr < -2400 || yr > 1780) return;
+    if (yr < -7200 || yr > 1780) return;
     const g = this.world.grid;
     const ll2s = (lat, lon) => this.gridToScreen(
       (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
@@ -8292,31 +8304,41 @@ class AtlasApp {
       ctx.setLineDash([]);
     }
 
-    // 1. STRUCTURED HINTERLAND SETTLEMENT NETWORKS & AGRICULTURAL CLEARINGS
-    //    - Connected local village trackway web (MST + local loops) + hillfort/oppidum centers + subtle forest clearings
-    //    - Mass-conserving tributary filaments converging directly into the EXACT live tail of launching migration waves!
-    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nMin, nMax, rgb, seed, feedWaveSpec, incomingMix]
-    //    feedWaveSpec: [waveId, branchIdx]  |  incomingMix: [yStart, yEnd, mech, inRgb]
+    // 1. ANCHORED HINTERLAND SETTLEMENT NETWORKS & AGRICULTURAL CLEARINGS (ZERO rigid sliding!)
+    //    - Each village k is permanently anchored to its own fixed geographic coordinates along the expansion gradient (la0->la1);
+    //      as archaeological population grows, earlier villages stay put while NEW frontier villages spawn outward!
+    //    - Includes Anatolian Neolithic farmers (Starčevo/Vinča/LBK/Cardial), Nordic Bronze Age -> Vendel & Old Norse Petty Kingdoms,
+    //      Germanic, Balto-Slavic & Celtic continuums, with smooth cubic mass-conserving tributaries merging into migration tails!
     const hinterlands = [
-      ["Nordic Bronze Age",        -1800,  -550, 56.0, 10.4, 55.2, 11.0, 1.8, 3.4,  8, 14, [168,158,118], 11, null, null],
-      ["Jastorf Germanic",          -600,   -50, 53.4, 10.4, 52.3, 11.0, 1.8, 3.6, 12, 22, [176,162,116], 23, null, null],
-      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.6, 50.6, 10.8, 1.7, 3.5, 16, 26, [184,158,112], 37, ["germanic_volker", 0], [350, 430, "elite_dominance", [244,114,82]]],
-      ["Wielbark / Przeworsk",       -80,   390, 52.6, 18.2, 51.0, 20.0, 1.8, 3.8, 15, 24, [188,154,108], 51, ["germanic_volker", 1], [360, 420, "elite_dominance", [244,114,82]]],
-      ["Balto-Slavic Forest",      -1600,  -250, 53.2, 25.8, 52.8, 27.0, 2.0, 4.4,  8, 14, [146,168,142], 67, null, null],
-      ["Zarubintsy / Kiev Culture", -250,   520, 51.8, 28.5, 51.3, 29.6, 1.9, 4.2, 12, 22, [140,172,146], 83, ["slavic_exp", 0], [370, 450, "admixture", [218,162,102]]],
-      ["Prague-Korchak Slavs",       420,   865, 51.0, 23.8, 52.0, 28.5, 2.2, 5.2, 16, 26, [132,174,152], 97, ["slavic_exp", 1], [820, 882, "elite_dominance", [56,189,248]]],
-      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.6, 47.9,  7.8, 1.8, 4.0, 12, 20, [154,168,128], 113, ["celtic_latene", 0], null],
-      ["La Tène Oppida",            -480,   -30, 48.1,  4.8, 48.5,  2.8, 2.0, 4.6, 15, 24, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
-      ["Finno-Ugric Taiga",        -1800,  1100, 60.0, 34.0, 59.4, 40.5, 2.2, 6.5,  7, 13, [144,158,164], 149, null, null],
+      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -2600 BCE, mixed by Yamnaya/Corded Ware admixture ~3000 BCE!)
+      ["Anatolian / Aegean Neolithic", -6800, -3000, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [186,164,104], 3,  null, null],
+      ["Starčevo / Vinča Farmers",     -6200, -3200, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [182,166,108], 5,  null, [-3300, -2600, "admixture", [244,63,94]]],
+      ["LBK & Cardial Farmers",        -5600, -2600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [176,168,112], 7,  null, [-3000, -2400, "admixture", [244,63,94]]],
+      // Nordic Continuum: Battle-Axe/Corded Ware -> Nordic Bronze Age -> Vendel & Old Norse Petty Kingdoms -> Viking/Varangian Waves!
+      ["Nordic Bronze Age",            -2100,  -550, 55.6, 11.2, 58.6, 14.5, 2.0, 4.0,  8, 18, [168,158,118], 11, null, null],
+      ["Old Norse Petty Kingdoms",      -550,   920, 56.2, 10.6, 60.2, 16.5, 2.4, 5.4, 14, 28, [148,176,204], 17, ["viking_varangian", 0], null],
+      ["West Norse Fjords",             -300,   920, 58.4,  6.5, 62.5,  8.5, 2.2, 3.6,  8, 18, [144,174,206], 19, ["viking_varangian", 1], null],
+      // Germanic Continuum: Jastorf -> Elbe-Germanic & Wielbark/Przeworsk -> Germanic Völkerwanderung
+      ["Jastorf Germanic",              -600,   -50, 53.8, 10.4, 51.8, 11.2, 1.6, 3.4, 12, 22, [176,162,116], 23, null, null],
+      ["Elbe-Germanic & Suebi",         -100,   380, 52.4, 10.4, 49.8, 11.0, 1.5, 3.4, 16, 26, [184,158,112], 37, ["germanic_volker", 0], [350, 430, "elite_dominance", [244,114,82]]],
+      ["Wielbark / Przeworsk",           -80,   390, 53.2, 18.0, 50.2, 20.5, 1.6, 3.6, 15, 24, [188,154,108], 51, ["germanic_volker", 1], [360, 420, "elite_dominance", [244,114,82]]],
+      // Balto-Slavic Continuum: Forest -> Zarubintsy/Kiev -> Prague-Korchak Early Slavs
+      ["Balto-Slavic Forest",          -1600,  -250, 53.6, 25.8, 52.4, 27.4, 1.8, 4.2,  8, 14, [146,168,142], 67, null, null],
+      ["Zarubintsy / Kiev Culture",     -250,   520, 52.2, 28.4, 50.8, 29.8, 1.8, 4.0, 12, 22, [140,172,146], 83, ["slavic_exp", 0], [370, 450, "admixture", [218,162,102]]],
+      ["Prague-Korchak Slavs",           420,   865, 51.4, 24.5, 51.8, 18.5, 2.0, 5.0, 16, 26, [132,174,152], 97, ["slavic_exp", 1], [820, 882, "elite_dominance", [56,189,248]]],
+      // Celtic Continuum: Urnfield/Hallstatt -> La Tène Oppida
+      ["Urnfield / Hallstatt",         -1300,  -450, 48.2, 10.6, 47.8,  7.6, 1.7, 3.8, 12, 20, [154,168,128], 113, ["celtic_latene", 0], null],
+      ["La Tène Oppida",                -480,   -30, 48.0,  5.2, 48.6,  2.2, 1.9, 4.4, 15, 24, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
+      ["Finno-Ugric Taiga",            -1800,  1100, 60.0, 34.0, 59.4, 40.5, 2.2, 6.5,  7, 13, [144,158,164], 149, null, null],
     ];
 
     for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed, feedSpec, inMix] of hinterlands) {
       if (yr < y0 || yr > y1) continue;
       const t = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
       const fade = Math.min(1.0, (yr - y0) / 140.0, (y1 - yr) / 140.0);
-      const cLat = la0 + (la1 - la0) * t;
-      const cLon = lo0 + (lo1 - lo0) * t;
-      const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.75));
+      const cLat = la0 + (la1 - la0) * 0.5;
+      const cLon = lo0 + (lo1 - lo0) * 0.5;
+      const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.72));
       let coreRgb = rgb, ringRgb = rgb, mixFrac = 0.0, mech = null;
       if (inMix && yr >= inMix[0] && yr <= inMix[1]) {
         mixFrac = Math.min(1.0, (yr - inMix[0]) / Math.max(1, inMix[1] - inMix[0]));
@@ -8339,11 +8361,13 @@ class AtlasApp {
       }
       const pts = [];
       for (let k = 0; k < nPockets; k++) {
+        // Permanently anchor village k to its own fixed spot along the expansion axis (k / nMax) -> ZERO sliding!
+        const fracK = nMax > 1 ? (k / (nMax - 1)) : 0.0;
         const h1 = hash2(seed, k * 7 + 1, 521) - 0.5;
         const h2 = hash2(seed, k * 7 + 2, 547) - 0.5;
         const h3 = hash2(seed, k * 7 + 3, 577);
-        const pLat = cLat + h1 * sLa * 1.7;
-        const pLon = cLon + h2 * sLo * 1.7;
+        const pLat = (la0 + (la1 - la0) * fracK) + h1 * sLa * 1.55;
+        const pLon = (lo0 + (lo1 - lo0) * fracK) + h2 * sLo * 1.55;
         if (isStateOccupied(pLat, pLon)) continue;
         const [sx, sy] = ll2s(pLat, pLon);
         if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
@@ -8410,28 +8434,37 @@ class AtlasApp {
               const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
               const waveLw = Math.max(1.2, Math.min(2.6, 1.3 * popW));
               const tribFade = Math.min(1.0, (0.42 - bProg) / 0.16);
-              // Pick the 4 settlements closest to the wave's tail so tributaries cleanly join & form the arrow!
-              const ranked = pts.map((p) => [Math.hypot(p[0] - tx, p[1] - ty), p]).sort((a, b) => a[0] - b[0]).slice(0, 4);
+              const ranked = pts.map((p) => [Math.hypot(p[0] - tx, p[1] - ty), p]).sort((a, b) => a[0] - b[0]).slice(0, 5);
               const nTrib = ranked.length;
               const tribLw = Math.max(0.45, waveLw / Math.max(1, nTrib)); // Strict mass/thickness conservation!
               const tanX = tx - nx, tanY = ty - ny;
               const tanL = Math.hypot(tanX, tanY) || 1;
+              const ux = tanX / tanL, uy = tanY / tanL;
               ctx.save();
               ctx.lineCap = "round";
               ctx.lineWidth = tribLw;
               ctx.strokeStyle = wv.color;
-              ctx.globalAlpha = 0.72 * tribFade * zoomFade;
+              ctx.globalAlpha = 0.78 * tribFade * zoomFade;
               ctx.beginPath();
+              let drawnT = 0;
               for (let i = 0; i < nTrib; i++) {
                 const [dist, p] = ranked[i];
-                if (dist > 140 * Math.min(2.0, 0.7 + this.zoom * 0.16)) continue;
-                // Smooth tangent-aligned merge into the exact tail of the migration wave!
-                const cx = tx + (tanX / tanL) * Math.min(dist * 0.45, 28);
-                const cy = ty + (tanY / tanL) * Math.min(dist * 0.45, 28);
+                if (dist > 155 * Math.min(2.0, 0.7 + this.zoom * 0.16)) continue;
+                // Smooth cubic S-curve leaving the village gently and merging tangentially into the wave tail!
+                const cp1x = p[0] + (tx - p[0]) * 0.42;
+                const cp1y = p[1] + (ty - p[1]) * 0.42;
+                const cp2x = tx + ux * Math.min(dist * 0.38, 26);
+                const cp2y = ty + uy * Math.min(dist * 0.38, 26);
                 ctx.moveTo(p[0], p[1]);
-                ctx.quadraticCurveTo(cx, cy, tx, ty);
+                ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, tx, ty);
+                drawnT++;
               }
               ctx.stroke();
+              if (drawnT > 0) {
+                ctx.fillStyle = wv.color;
+                ctx.globalAlpha = 0.65 * tribFade * zoomFade;
+                ctx.beginPath(); ctx.arc(tx, ty, Math.max(1.8, waveLw * 0.85), 0, Math.PI * 2); ctx.fill();
+              }
               ctx.restore();
             }
           }
