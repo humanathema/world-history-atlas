@@ -327,7 +327,7 @@ class AtlasApp {
         optJson("data/world_city_morphology.json?v=1"),
         optJson("data/city_features.json?v=1"),
         optJson("data/prehistory_network.json?v=1"),
-        optJson("data/bayesian_migrations_ensemble.json?v=3"),
+        optJson("data/bayesian_migrations_ensemble.json?v=4"),
         optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/dark_window_battles.json?v=1"),
         optJson("data/prosopography_timeline_scenarios.json?v=1"),
@@ -372,8 +372,8 @@ class AtlasApp {
         }
       }).catch(() => {});
       Promise.all([
-        optJson("data/migration_polities_meta.json?v=1"),
-        this.fetchRetry("data/migration_polities_rle.bin?v=1", 2).then((r) => r && r.ok ? r.arrayBuffer() : null),
+        optJson("data/migration_polities_meta.json?v=2"),
+        this.fetchRetry("data/migration_polities_rle.bin?v=2", 2).then((r) => r && r.ok ? r.arrayBuffer() : null),
       ]).then(([mpm, mpb]) => {
         if (!mpm || !mpb) return;
         this.migPolMeta = mpm;
@@ -7938,24 +7938,31 @@ class AtlasApp {
     }
 
     // 1. Active Pre-Urban & Demographic Migration Network Veins (ONLY while actively moving y0..y1;
-    //    skip redundant imperial-conquest waves like arab_exp / mongol_eurasia already shown by Cliopatria polities!)
+    //    skip redundant imperial-conquest waves like arab_exp / mongol_eurasia already shown by Cliopatria polities!
+    //    In historical eras, render as a TRAVELING WAVEFRONT whose rear tail dissolves behind the advancing front
+    //    so waves hand off cleanly to the polities they found instead of lingering over rear regions!)
     if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
       const skipEmpireDup = new Set(["arab_exp", "mongol_eurasia"]);
       const placedMigLbl = [];
       for (const wv of this.bayesMig.waves) {
         if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1) continue;
-        const active = true;
-        const prog = Math.max(0.15, Math.min(1.0, (yr - wv.y0) / Math.max(120, wv.y1 - wv.y0)));
+        const isHist = wv.era === "historical";
+        const prog = Math.max(0.12, Math.min(1.0, (yr - wv.y0) / Math.max(100, wv.y1 - wv.y0)));
+        const tailFade = isHist && prog > 0.80 ? Math.max(0.16, (1.0 - prog) / 0.20) : 1.0;
         const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
         let lblPt = null;
+        ctx.save();
+        ctx.globalAlpha = tailFade;
         for (let bi = 0; bi < branches.length; bi++) {
           const br = branches[bi];
           const pts = br.pts;
           if (!pts || pts.length < 2) continue;
           const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+          const tailLen = isHist ? Math.max(5, Math.floor(pts.length * 0.34)) : pts.length;
+          const minK = isHist ? Math.max(0, maxK - tailLen) : 0;
           const spts = [];
-          for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
-          if (bi === 0 && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.65)];
+          for (let k = minK; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+          if (bi === 0 && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.72)];
           const trace = () => traceSmooth(spts);
           const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
           ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -7981,10 +7988,11 @@ class AtlasApp {
             }
           }
         }
-        // Subtle dendritic camp-to-camp twigs (same fine silk-vein language as polities!)
+        // Subtle dendritic camp-to-camp twigs (in historical eras, only near the active wavefront so rear dissolves!)
         if (wv.offshoots && wv.offshoots.length) {
           for (const off of wv.offshoots) {
             if (prog < off.t0) continue;
+            if (isHist && (prog - off.t0) > 0.32) continue;
             const oProg = Math.min(1.0, (prog - off.t0) / 0.22);
             const opts = off.pts;
             const oMaxK = Math.max(1, Math.min(opts.length - 1, Math.ceil(oProg * (opts.length - 1))));
@@ -8012,6 +8020,7 @@ class AtlasApp {
             ctx.textAlign = "left";
           }
         }
+        ctx.restore();
         // Hypothesis Posterior Probes (zoom-gated >= 2.6 so world view stays crisp!)
         if (this.zoom >= 2.6 && wv.hypotheses) {
           for (const h of wv.hypotheses) {
