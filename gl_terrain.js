@@ -212,12 +212,8 @@
     lHash = 0.5;
 
     if (isOrganic) {
-      // Organic Voronoi historic city blocks matching city_hf's irregular streets, clustered insulae & open cream piazzas!
-      vec2 warp = vec2(
-        (sNoise(bp.x * 0.42, bp.y * 0.42, 1.0, 401) - 0.5) * 0.36,
-        (sNoise(bp.x * 0.42, bp.y * 0.42, 1.0, 419) - 0.5) * 0.36
-      );
-      vec4 vB = voronoiBlock(bp * 0.78 + warp, 0.78);
+      // Crisp piecewise-straight Voronoi historic blocks (ZERO domain-warp spaghetti -> true straight medieval facets & junctions!)
+      vec4 vB = voronoiBlock(bp * 0.82, 0.84);
       float dE = vB.x;
       ivec2 bid = ivec2(floor(vB.z + 0.5), floor(vB.w + 0.5));
       float blkSeed = hash2(bid.x, bid.y, 613);
@@ -244,7 +240,7 @@
 
       // Organic clustered building footprints inside each irregular block (street-fronting wings + clustered inner parcels)
       vec2 lotSub = blkSeed > 0.52 ? vec2(2.6, 1.9) : vec2(1.9, 2.6);
-      vec2 lotP = (bp + warp * 0.6) * lotSub;
+      vec2 lotP = bp * lotSub;
       vec2 lf = fract(lotP);
       ivec2 lid = ivec2(floor(lotP));
       lHash = hash2(lid.x, lid.y, 983);
@@ -714,8 +710,8 @@
       }
     }
 
-    // 4. INDUSTRIAL PARKS & LOGISTICS WAREHOUSES (1860+, mid-ring, huge white/grey flat roofs + asphalt yards)
-    if (curYear >= 1860.0 && dNorm >= 0.26 && dNorm <= 0.68 && hKind >= 0.16 && hKind < 0.38) {
+    // 4. INDUSTRIAL PARKS disabled as separate white-box overlay (prevents harsh white slabs clashing with street blocks!)
+    if (false && curYear >= 1860.0 && dNorm >= 0.26 && dNorm <= 0.68 && hKind >= 0.16 && hKind < 0.38) {
       vec2 ap = abs(p);
       if (ap.x < 0.34 && ap.y < 0.28) {
         hit = true;
@@ -879,11 +875,10 @@
       return mix(bgCol, rCol, clamp(0.80 + uPot * 0.14, 0.0, 0.94));
     }
 
-    // 1. AXIS-ALIGNED ARTERIAL CORRIDORS (driven by measured uMorphParams.x — ZERO wavy textile spaghetti loops!)
+    // 1. AXIS-ALIGNED ARTERIAL CORRIDORS (crisp straight geometry — ZERO wavy domain warp!)
     float cM0 = cos(uMorphParams.x), sM0 = sin(uMorphParams.x);
     vec2 gRot = vec2(gPos.x * cM0 - gPos.y * sM0, gPos.x * sM0 + gPos.y * cM0);
-    // Gentle terrain-guided deflection (0.16, never 1.15 wavy loops!)
-    vec2 corP = gRot * 4.8 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.16;
+    vec2 corP = gRot * 4.8;
     float dThruX = abs(fract(corP.x) - 0.5);
     float dThruY = abs(fract(corP.y) - 0.5);
     int idxX = int(floor(corP.x));
@@ -912,9 +907,9 @@
       }
     }
 
-    // 2. SMOOTH MACRO NEIGHBORHOOD QUILT (aligned to smooth corridor frame -> ZERO tile discontinuities!)
-    vec2 mPos = gRot * 11.5 + vec2(fbm2 - 0.5, fbm3 - 0.5) * 0.55;
-    vec4 vMac = voronoiBlock(mPos, 0.78);
+    // 2. CRISP MACRO NEIGHBORHOOD QUILT (ZERO wavy warp — clean straight facet boundaries!)
+    vec2 mPos = gRot * 11.5;
+    vec4 vMac = voronoiBlock(mPos, 0.82);
     float dEdgeM = vMac.x;
     float dCenM  = vMac.y;
     ivec2 mCid   = ivec2(floor(vMac.z + 0.5), floor(vMac.w + 0.5));
@@ -940,13 +935,11 @@
       return mix(bgCol, gCol, 0.78);
     }
 
-    // 3. LARGE BRIGHT RECTANGULAR COMMERCIAL / INDUSTRIAL / FACTORY CHUNKS
-    //    Punctuate the urban fabric near major corridor intersections & inside industrial/commercial hubs!
+    // 3. COHESIVE DISTRICT FABRIC (no clashing bright-white industrial slab mosaic over residential blocks!)
     bool nearJunction = (dMin < 0.085 && dMax < 0.16);
-    bool isIndZone = (dType >= 0.12 && dType < 0.25) || nearJunction || (uPot > 0.84 && dSeed > 0.48);
+    bool isIndZone = false;
     float cA = cos(dAng), sA = sin(dAng);
     vec2 rotG = vec2(gPos.x * cA - gPos.y * sA, gPos.x * sA + gPos.y * cA);
-    // Soften 1px micro-glitter at macro zooms (100x-240x) so suburbs read as cohesive warm Google-Earth taupe!
     float macroSoft = clamp((240.0 - zoom) / 140.0, 0.0, 1.0);
 
     if (isIndZone && curYear >= 1900.0 && uPot > 0.38) {
@@ -985,17 +978,17 @@
     vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
                 : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
 
-    // At street-footprint zoom (z >= 260x), render a true procedural city_hf heightfield with NW/SE pitched-roof relief & cast shadows!
-    if (zoom >= 260.0) {
-      float fpVis = clamp((zoom - 260.0) / 260.0, 0.0, 1.0);
+    // At street-footprint zoom (z >= 210x), switch cleanly to ONE unified procedural heightfield (ZERO grey mosaic clash!)
+    if (zoom >= 210.0) {
+      float fpVis = clamp((zoom - 210.0) / 160.0, 0.0, 1.0);
       vec2 freqS = vec2(110.0 * blkScaleMul) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
       bool isCommQ = (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
       vec3 hfCol = shadeProcHeightfield(gPos, dAng, freqS, uPot, regSt, isAmer, false, isCommQ, curYear);
-      return mix(bgCol, hfCol, clamp(0.76 + uPot * 0.18, 0.0, 0.94) * fpVis + 0.18 * (1.0 - fpVis));
+      return mix(bgCol, hfCol, clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis));
     }
 
-    float localJitter = isAmer ? (isLeafy ? 0.68 : 0.14)
-      : (regSt == 2 ? 0.26 : (regSt == 3 ? 0.90 : (regSt == 0 ? 0.76 : 0.80)));
+    // Decisive street layout: either razor-straight orthogonal grid (jit=0.0) OR true irregular Voronoi (jit=0.84), never wobbly middle!
+    float localJitter = (isAmer || gridnessG > 0.62) ? 0.0 : 0.84;
 
     vec2 bPos = rotG * blkScale * aspect;
     vec4 vMic = voronoiBlock(bPos, localJitter);
@@ -1675,8 +1668,15 @@
           pCol = m == 0 ? vec3(124.0, 132.0, 76.0) : (m == 1 ? vec3(86.0, 114.0, 62.0) : (m == 2 ? vec3(108.0, 112.0, 72.0) : (m == 3 ? vec3(78.0, 108.0, 58.0) : vec3(118.0, 124.0, 74.0))));
         }
         if (!isHedge && uZoom >= 38.0) {
+          // Suppress green rural crop striations inside urban areas so fields NEVER disrupt city blocks!
+          float urbQuiet = 1.0;
+          if (uHasUrbanEpoch == 1) {
+            uint epChk = fetchEpochByte(int(floor(gx * 4.0)), int(floor(gy * 4.0)), cols * 4, rows * 4);
+            if (float(epChk & 63u) > 4.0) urbQuiet = 0.0;
+          }
+          if (inMetroDens && mdPx.r > 0.10) urbQuiet = 0.0;
           float axis = ((plotType & 1) == 1) ? lx : ly;
-          float furrow = (((int(axis * 12.0) & 1) == 1) ? 6.0 : -6.0) + (fbm6 - 0.5) * 8.0;
+          float furrow = ((((int(axis * 12.0) & 1) == 1) ? 4.5 : -4.5) + (fbm6 - 0.5) * 6.0) * urbQuiet;
           pCol += vec3(furrow, furrow * 0.95, furrow * 0.8);
         }
         float fBlend = fieldFade * (isHedge ? (0.44 * hedgeFade) : 0.36);
@@ -1781,12 +1781,11 @@
             // mid-tier district-border avenues, commercial strip flares & street-aligned building footprints!
             if (uZoom >= 220.0) {
               float blkVis = clamp((uZoom - 220.0) / 280.0, 0.0, 1.0);
-              // Macro district cells (organically domain-warped so neighborhood boundaries curve naturally, NEVER polygonal!)
-              vec2 warpD = vec2((fbm2 - 0.5) * 0.42, (fbm3 - 0.5) * 0.42);
-              vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0 + warpD, 0.85);
+              // Crisp macro district cells (ZERO wavy domain warp!)
+              vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0, 0.84);
               float randAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
               float gridness = clamp(uMorphParams.y, 0.0, 1.0);
-              float dAng = mix(randAng, uMorphParams.x, smoothstep(0.45, 0.85, gridness));
+              float dAng = (gridness > 0.62) ? uMorphParams.x : randAng;
               float cA = cos(dAng), sA = sin(dAng);
               vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
 
@@ -1797,8 +1796,7 @@
               float roadProx = clamp((mdRoad - 0.16) / 0.55, 0.0, 1.0);
               float commFlare = max(roadProx, aveProx * 0.72) * clamp(dNorm * 1.25, 0.0, 1.0);
 
-              float jit = mix(0.80, 0.16, smoothstep(0.35, 0.82, gridness));
-              if (uCurYear < 1850.0) jit = max(jit, 0.72);
+              float jit = (gridness > 0.62 && uCurYear >= 1850.0) ? 0.0 : 0.84;
               vec2 asp = (gridness > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 2.25) : vec2(1.0, 1.0);
               float blkScale = clamp(uMorphParams.z, 0.65, 1.45);
               float sc = clamp(uZoom * 0.24 * blkScale, 95.0, 360.0);
