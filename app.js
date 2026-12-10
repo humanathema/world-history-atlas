@@ -370,7 +370,7 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
-      optJson("data/osm_regional_roads.json?v=1").then((orr) => {
+      optJson("data/osm_regional_roads.json?v=2").then((orr) => {
         if (orr && orr.roads && orr.roads.length) {
           this.osmRegRoads = orr;
           this.staticFrameKey = null;
@@ -2104,12 +2104,16 @@ class AtlasApp {
                 const idx = segIdxs[s];
                 const pts = list[idx];
                 const rp = projArr ? projArr[idx] : null;
+                const osmB = (this.osmRegRoads && this.osmRegRoads.bbox) ? this.osmRegRoads.bbox : null;
+                const inOB = (lo, la) => osmB && lo >= osmB[0] + 0.04 && lo <= osmB[2] - 0.04 && la >= osmB[1] + 0.04 && la <= osmB[3] - 0.04;
                 const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+                let prevInO = z >= 6.0 && inOB(pts[0][0], pts[0][1]);
                 ctx.moveTo(x0, y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  if (Math.hypot(xk - px, yk - py) > maxJump) {
+                  const curInO = z >= 6.0 && inOB(pts[k][0], pts[k][1]);
+                  if (Math.hypot(xk - px, yk - py) > maxJump || curInO || prevInO) {
                     ctx.moveTo(xk, yk);
                   } else if (k + 1 < pts.length) {
                     ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
@@ -2119,6 +2123,7 @@ class AtlasApp {
                     anyH = true;
                   }
                   px = xk; py = yk;
+                  prevInO = curInO;
                 }
               }
               if (anyH) {
@@ -2186,14 +2191,21 @@ class AtlasApp {
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-1. Real World-Locked Regional OSM Motorways / Trunks / Primary / Secondary City Skeletons (>= 1845 CE):
-      //       100% persistent across ALL zooms & projections (including 3D Globe!), zero wiggle, zero river-bridge gaps!
-      if (this.osmRegRoads && curYrH0 >= 1845 && z >= 1.8 && this.netWeight > 0.05) {
+      // 0a-1. Real World-Locked Historically-Hindcasted OSM Road & City Skeletons (ALL eras >= -400 CE!):
+      //       100% persistent across zooms & projections (including 3D Globe!), replaces crude Natural Earth / DARMC lines inside bbox,
+      //       models road birth/contraction/rebirth over time, and spawns hierarchical subsidiary urban streets at z >= 52x!
+      const osmBbox = (this.osmRegRoads && this.osmRegRoads.bbox) ? this.osmRegRoads.bbox : null;
+      const inOsmBbox = (lon, lat) => osmBbox && lon >= osmBbox[0] + 0.04 && lon <= osmBbox[2] - 0.04 && lat >= osmBbox[1] + 0.04 && lat <= osmBbox[3] - 0.04;
+      if (this.osmRegRoads && curYrH0 >= -400 && z >= 6.0 && this.netWeight > 0.05) {
         const isGlobeO = this.projection === "globe";
         const gG = this.world.grid;
+        const rawList = this.osmRegRoads.roads;
+        const getFlat = (item) => item.length >= 5 ? item[4] : item[1];
         if (!isGlobeO && (!this._osmRegProj || this._osmRegProjKey !== this.projection)) {
           this._osmRegProjKey = this.projection;
-          this._osmRegProj = this.osmRegRoads.roads.map(([tier, flat]) => {
+          this._osmRegProj = rawList.map((item) => {
+            const tier = item[0];
+            const flat = getFlat(item);
             const n = flat.length >> 1;
             const out = new Float32Array(flat.length);
             let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
@@ -2210,21 +2222,27 @@ class AtlasApp {
           });
         }
         const polPixO = this.curPolGrid;
-        const roadBlendO = z <= 26 ? 0.0 : Math.min(1.0, (z - 26) / 60.0);
-        // Clean, restrained road thickness & zoom gating so regional OSM county packs NEVER form bloated white tangles at 7x-84x!
-        const wScaleO = z <= 40 ? Math.max(0.55, zScale * 0.65) : Math.min(2.1, 0.72 + Math.log2(z / 40.0) * 0.35);
-        const tierW = [Math.max(1.2, 1.55 * wScaleO), Math.max(0.85, 1.05 * wScaleO), Math.max(0.6, 0.75 * wScaleO)];
-        const tierOp = [0.92, 0.82, 0.68];
-        const byPidTier = new Map();
-        const rawList = this.osmRegRoads.roads;
+        const roadBlendO = z <= 20 ? 0.0 : Math.min(1.0, (z - 20) / 52.0);
+        const wScaleO = z <= 36 ? Math.max(0.65, zScale * 0.72) : Math.min(2.35, 0.85 + Math.log2(z / 36.0) * 0.42);
+        const tierW = [Math.max(1.4, 1.85 * wScaleO), Math.max(0.95, 1.2 * wScaleO), Math.max(0.65, 0.82 * wScaleO)];
+        const tierOp = [0.95, 0.86, 0.74];
+        // Group by (pid, tier, decayFlag) so post-Roman decaying feeders render faintly while active spines stay crisp!
+        const byGroup = new Map();
+        const subStreetSeeds = [];
         for (let i = 0; i < rawList.length; i++) {
-          const tier = rawList[i][0];
-          // Gate county-level OSM arterials to regional/city zoom so they blend seamlessly instead of forming a dense blob at 7x-44x!
-          if (tier === 0 && z < 18.0) continue;
-          if (tier === 1 && z < 48.0) continue;
-          if (tier === 2 && z < 95.0) continue;
+          const item = rawList[i];
+          const tier = item[0];
+          const yBorn = item.length >= 5 ? item[1] : 1845;
+          const yReborn = item.length >= 5 ? item[2] : 0;
+          const eraCode = item.length >= 5 ? item[3] : 4;
+          if (curYrH0 < yBorn) continue;
+          const isDecayed = yReborn > 0 && curYrH0 >= 450 && curYrH0 < yReborn;
+          if (isDecayed && z < 28.0) continue;
+          // Clean hierarchical zoom gating: tier 0 (trunks/motorways) >= 6x, tier 1 (primary) >= 18x, tier 2 (secondary) >= 45x
+          if (tier === 1 && z < 18.0) continue;
+          if (tier === 2 && z < 45.0) continue;
+          const flat = getFlat(item);
           if (isGlobeO) {
-            const flat = rawList[i][1];
             const n = flat.length >> 1;
             const [sx0, sy0] = this.projToScreen(...this.latLonToProj(flat[1], flat[0]));
             const [sx1, sy1] = this.projToScreen(...this.latLonToProj(flat[(n - 1) * 2 + 1], flat[(n - 1) * 2]));
@@ -2234,27 +2252,100 @@ class AtlasApp {
             const gx = Math.min(this.cols - 1, Math.max(0, Math.round((flat[mid] - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
             const gy = Math.min(this.rows - 1, Math.max(0, Math.round((flat[mid + 1] - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
             const pid = polPixO ? polPixO[gy * this.cols + gx] : 0;
-            const key = pid * 4 + tier;
-            let arr = byPidTier.get(key);
-            if (!arr) { arr = []; byPidTier.set(key, arr); }
+            const key = pid * 16 + tier * 4 + (isDecayed ? 2 : 0) + (eraCode === 0 ? 1 : 0);
+            let arr = byGroup.get(key);
+            if (!arr) { arr = []; byGroup.set(key, arr); }
             arr.push(flat);
+            if (z >= 52.0 && !isDecayed && tier >= 1 && subStreetSeeds.length < 420 && (i % (z >= 100 ? 1 : 2) === 0)) {
+              subStreetSeeds.push(flat);
+            }
           } else {
             const r = this._osmRegProj[i];
             const [sx0, sy0] = this.projToScreen(r.minX, r.minY);
             const [sx1, sy1] = this.projToScreen(r.maxX, r.maxY);
             if (Math.max(sx0, sx1) < -60 || Math.min(sx0, sx1) > W + 60 || Math.max(sy0, sy1) < -60 || Math.min(sy0, sy1) > H + 60) continue;
             const pid = polPixO ? polPixO[r.cellIdx] : 0;
-            const key = pid * 4 + tier;
-            let arr = byPidTier.get(key);
-            if (!arr) { arr = []; byPidTier.set(key, arr); }
+            const key = pid * 16 + tier * 4 + (isDecayed ? 2 : 0) + (eraCode === 0 ? 1 : 0);
+            let arr = byGroup.get(key);
+            if (!arr) { arr = []; byGroup.set(key, arr); }
             arr.push(r.pts);
+            if (z >= 52.0 && !isDecayed && tier >= 1 && subStreetSeeds.length < 420 && (i % (z >= 100 ? 1 : 2) === 0)) {
+              subStreetSeeds.push(r.pts);
+            }
           }
         }
+
+        // Era-aware physical road stone color (beaten earth in Pre-Roman/Dark Ages -> Roman limestone -> Medieval stone -> Modern asphalt/stone)
+        const eraRoadRgb = curYrH0 < 43 ? [178, 152, 114]
+          : (curYrH0 < 450 ? [214, 206, 184]
+          : (curYrH0 < 1050 ? [184, 162, 128]
+          : (curYrH0 < 1840 ? [216, 208, 192] : [226, 222, 214])));
+
+        // First: render hierarchical subsidiary branching urban collector streets (tier 3) anchored directly to OSM arterials (z >= 52x)!
+        // Turns OSM arterials into true hierarchical urban district boundaries instead of floating wires over pixel static!
+        if (z >= 52.0 && subStreetSeeds.length > 0) {
+          const subFade = Math.min(1.0, (z - 52.0) / 38.0);
+          const subLenPx = Math.min(34, Math.max(10, 10 + Math.log2(z / 52.0) * 10.5));
+          ctx.save();
+          ctx.lineCap = "round";
+          // 1) Neat architectural building-block strips nestled along the subsidiary streets
+          ctx.lineWidth = Math.max(2.6, subLenPx * 0.24);
+          ctx.strokeStyle = `rgba(154, 116, 92, ${(0.28 * subFade).toFixed(2)})`;
+          ctx.beginPath();
+          const subPaths = [];
+          for (let si = 0; si < subStreetSeeds.length; si++) {
+            const p = subStreetSeeds[si];
+            const nPts = p.length >> 1;
+            const step = Math.max(1, Math.floor(nPts / 4));
+            for (let k = 0; k < nPts - 1; k += step) {
+              const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k * 2 + 1], p[k * 2])) : this.projToScreen(p[k * 2], p[k * 2 + 1]);
+              const [x1, y1] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[(k + 1) * 2 + 1], p[(k + 1) * 2])) : this.projToScreen(p[(k + 1) * 2], p[(k + 1) * 2 + 1]);
+              if (!Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -30 || x0 > W + 30 || y0 < -30 || y0 > H + 30) continue;
+              const segL = Math.hypot(x1 - x0, y1 - y0);
+              if (segL < 5 || segL > maxJump) continue;
+              const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+              const nx = -(y1 - y0) / segL, ny = (x1 - x0) / segL;
+              const h1 = hash2(si, k, 701);
+              const side = (h1 > 0.5 ? 1 : -1);
+              const L = subLenPx * (0.55 + h1 * 0.65);
+              const ex = mx + nx * side * L, ey = my + ny * side * L;
+              ctx.moveTo(mx, my); ctx.lineTo(ex, ey);
+              subPaths.push([mx, my, ex, ey, nx, ny, side, L]);
+              // Cross-lane T-branch off the subsidiary street at higher city zoom (z >= 85x)
+              if (z >= 85.0 && h1 > 0.35) {
+                const tx = (x1 - x0) / segL, ty = (y1 - y0) / segL;
+                const cx = mx + nx * side * (L * 0.65), cy = my + ny * side * (L * 0.65);
+                const cL = L * 0.48;
+                ctx.moveTo(cx - tx * cL, cy - ty * cL); ctx.lineTo(cx + tx * cL, cy + ty * cL);
+                subPaths.push([cx - tx * cL, cy - ty * cL, cx + tx * cL, cy + ty * cL]);
+              }
+            }
+          }
+          ctx.stroke();
+          // 2) Crisp subsidiary street casing & stone surface
+          ctx.lineWidth = Math.max(1.3, 0.72 * wScaleO) + 0.9;
+          ctx.strokeStyle = `rgba(48, 44, 38, ${(0.42 * subFade).toFixed(2)})`;
+          ctx.beginPath();
+          for (let i = 0; i < subPaths.length; i++) {
+            ctx.moveTo(subPaths[i][0], subPaths[i][1]); ctx.lineTo(subPaths[i][2], subPaths[i][3]);
+          }
+          ctx.stroke();
+          ctx.lineWidth = Math.max(0.75, 0.58 * wScaleO);
+          ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.68 * subFade).toFixed(2)})`;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Second: draw the 3-tier OSM arterial skeleton (secondary -> primary -> trunk/motorway so hierarchy is crystal clear!)
         ctx.lineCap = "round"; ctx.lineJoin = "round";
-        for (const [key, list] of byPidTier.entries()) {
-          const tier = key & 3, pid = key >> 2;
+        const sortedGroups = Array.from(byGroup.entries()).sort((a, b) => ((b[0] >> 2) & 3) - ((a[0] >> 2) & 3));
+        for (const [key, list] of sortedGroups) {
+          const isDecayed = Boolean(key & 2);
+          const isTrack = Boolean(key & 1);
+          const tier = (key >> 2) & 3;
+          const pid = key >> 4;
           const rawRgbO = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
-          const rgb = getStyleRgb(pid, rawRgbO, -1.5, 51.7) || rawRgbO;
+          const rgb = getStyleRgb(pid, rawRgbO, -1.2, 51.4) || rawRgbO;
           ctx.beginPath();
           for (let i = 0; i < list.length; i++) {
             const p = list[i];
@@ -2268,33 +2359,35 @@ class AtlasApp {
               px = xk; py = yk;
             }
           }
-          const lw = tierW[tier];
-          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.94);
-          if (z >= 65 && tier <= 1) {
-            const ribF = Math.min(1.0, (z - 65) / 140.0);
+          const lw = tierW[tier] * (isDecayed ? 0.65 : 1.0);
+          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.94) * (isDecayed ? 0.34 : 1.0);
+          if (z >= 62 && tier <= 1 && !isDecayed) {
+            const ribF = Math.min(1.0, (z - 62) / 130.0);
             ctx.save();
             ctx.lineCap = "butt";
             ctx.setLineDash([lw * 3.6, lw * 2.4, lw * 1.9, lw * 3.2]);
-            ctx.lineWidth = lw * 3.8;
+            ctx.lineWidth = lw * 3.6;
             ctx.strokeStyle = `rgba(148, 114, 92, ${(0.28 * ribF).toFixed(2)})`;
             ctx.stroke();
             ctx.setLineDash([lw * 1.15, lw * 0.85, lw * 0.75, lw * 1.45]);
-            ctx.lineWidth = lw * 2.3;
+            ctx.lineWidth = lw * 2.2;
             ctx.strokeStyle = `rgba(174, 126, 98, ${(0.44 * ribF).toFixed(2)})`;
             ctx.stroke();
             ctx.restore();
           }
-          if (roadBlendO > 0.15 || tier === 0) {
-            ctx.lineWidth = lw + (roadBlendO > 0.2 ? 2.2 : 1.2);
-            ctx.strokeStyle = `rgba(52, 48, 40, ${(0.58 * op).toFixed(2)})`;
+          if ((roadBlendO > 0.15 || tier === 0) && !isDecayed) {
+            ctx.lineWidth = lw + (roadBlendO > 0.2 ? 2.2 : 1.3);
+            ctx.strokeStyle = `rgba(42, 38, 34, ${(0.62 * op).toFixed(2)})`;
             ctx.stroke();
           }
-          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + 222 * roadBlendO) : 222;
-          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + 218 * roadBlendO) : 218;
-          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + 208 * roadBlendO) : 208;
+          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + eraRoadRgb[0] * roadBlendO) : eraRoadRgb[0];
+          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + eraRoadRgb[1] * roadBlendO) : eraRoadRgb[1];
+          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + eraRoadRgb[2] * roadBlendO) : eraRoadRgb[2];
+          if (isDecayed || isTrack) ctx.setLineDash([4, 4]);
           ctx.lineWidth = lw;
           ctx.strokeStyle = `rgba(${cr},${cg},${cb},${op.toFixed(2)})`;
           ctx.stroke();
+          if (isDecayed || isTrack) ctx.setLineDash([]);
         }
       }
 
@@ -2381,11 +2474,14 @@ class AtlasApp {
                 const pts = list[idx];
                 const rp = projArr ? projArr[idx] : null;
                 let [px, py] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
+                let prevInOsm = z >= 6.0 && inOsmBbox(pts[0][0], pts[0][1]);
                 ctx.moveTo(px, py);
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+                  const curInOsm = z >= 6.0 && inOsmBbox(pts[k][0], pts[k][1]);
                   const segL = Math.hypot(xk - px, yk - py);
-                  if (segL > maxJump) {
+                  if (segL > maxJump || curInOsm || prevInOsm) {
+                    // Hand off seamlessly to real OSM roads inside OSM coverage bbox (ZERO crude straight-line clash!)
                     ctx.moveTo(xk, yk);
                   } else if (k + 1 < pts.length) {
                     // Smooth midpoint quadratic curve (100% continuous across junctions & rivers, zero jagged kinks!)
@@ -2394,6 +2490,7 @@ class AtlasApp {
                     ctx.lineTo(xk, yk);
                   }
                   px = xk; py = yk;
+                  prevInOsm = curInOsm;
                 }
               }
               const effLw = lw * physWScale;
