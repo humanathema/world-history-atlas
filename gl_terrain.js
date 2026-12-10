@@ -201,7 +201,7 @@
   // Pure-Math Procedural Heightfield Evaluator (0 bytes stored — exact same world-aligned pixel-art texel grid & vernacular as city_hf!)
   // Snaps world coordinates to city_hf's exact texel grid + organic Voronoi historic blocks so inner & outer city match seamlessly!
   float evalProcHfVal(vec2 gPos, float dAng, vec2 freqScale, float dNorm, int regSt, bool isAmer, bool isParis, bool isComm, float curYear, out int mat, out float lHash) {
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(1500.0, 1500.0);
+    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
     vec2 qg = (floor(gPos * texPerGrid) + 0.5) / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
     float cA = cos(dAng), sA = sin(dAng);
@@ -212,16 +212,25 @@
     lHash = 0.5;
 
     if (isOrganic) {
-      // Crisp piecewise-straight Voronoi historic blocks (ZERO domain-warp spaghetti -> true straight medieval facets & junctions!)
-      vec4 vB = voronoiBlock(bp * 0.82, 0.84);
-      float dE = vB.x;
-      ivec2 bid = ivec2(floor(vB.z + 0.5), floor(vB.w + 0.5));
+      // Continuous Gently-Curving Long-Avenue Street Hierarchy (replaces stained-glass Voronoi polygon mosaic!)
+      vec2 bpC = bp + vec2(sin(bp.y * 0.14) * 0.55 + cos(bp.y * 0.06) * 0.45,
+                           cos(bp.x * 0.14) * 0.55 - sin(bp.x * 0.06) * 0.45);
+      // Tier-1 Long Continuous Primary Boulevards (every 4 blocks, wide & unmistakable!)
+      vec2 bvdF = abs(fract(bpC * 0.25) - 0.5);
+      float dBvd = min(bvdF.x, bvdF.y);
+      // Tier-2 Secondary Cross-Streets & Collector Lanes (staggered per superblock for natural T-junctions!)
+      ivec2 sbId = ivec2(floor(bpC * 0.25));
+      float sbShift = (hash2(sbId.x, sbId.y, 607) - 0.5) * 0.38;
+      vec2 stP = bpC + vec2(sbShift, -sbShift * 0.7);
+      vec2 stF = abs(fract(stP) - 0.5);
+      float dSt = min(stF.x, stF.y);
+      float dE = min(dBvd * 2.2, dSt);
+      ivec2 bid = ivec2(floor(stP));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      // Crisp, unmistakable Tier-2 local streets framing every historic block (NO hairline TV-static!)
-      float stW = mix(0.145, 0.112, dNorm);
-      if (dE < stW) {
-        mat = 3; // Street / cobbled lane
+      // Wide Primary Boulevards + Narrower Secondary Streets
+      if (dBvd < 0.048 || dSt < mix(0.115, 0.088, dNorm)) {
+        mat = 3; // Street / avenue
         return 0.0;
       }
       // ~14% of historic blocks are open cream piazzas / markets or terraced gardens
@@ -320,7 +329,7 @@
   vec3 shadeProcHeightfield(vec2 gPos, float dAng, vec2 freqScale, float dNorm, int regSt, bool isAmer, bool isParis, bool isComm, float curYear) {
     // Match city_hf's exact vernacular style inside its surrounding transition halo
     int effSt = (uHasCoreHf == 1) ? int(uCoreParams.y + 0.5) : regSt;
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(1500.0, 1500.0);
+    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
     vec2 d1 = 1.0 / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
 
@@ -386,7 +395,7 @@
     fBaseCol = vec3(0.0);
     if (uFeatCount <= 0 || uZoom < 90.0) return 0.0;
 
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(1500.0, 1500.0);
+    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
     vec2 qg = (floor(gPos * texPerGrid) + 0.5) / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
 
@@ -617,7 +626,7 @@
     float hVal = evalWorldFeatureHf(gPos, fMat, cCol, hit);
     if (!hit) return bgCol;
 
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(1500.0, 1500.0);
+    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
     vec2 d1 = 1.0 / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
     int mT; vec3 cT; bool hT;
@@ -904,10 +913,9 @@
     float rdHalfW = max(0.012, min(0.036, pxInCor));
     float pkwyHalfW = max(0.030, rdHalfW * 2.0);
 
-    // Gate orthogonal square-grid parkways STRICTLY to high-gridness surveyed cities (uMorphParams.y >= 0.68)!
-    // Organic & peripheral towns (like Cirencester) keep their unified Voronoi historic street & lot layout!
+    // Ruler-straight synthetic fract(corP) expressway lines disabled (prevented horizontal laser lines cutting across towns!)
     float lineVis = clamp((zoom - 90.0) / 280.0, 0.22, 0.84);
-    if (uMorphParams.y >= 0.68 && curYear >= 1920.0 && uPot > 0.62 && dMin < pkwyHalfW) {
+    if (false && uMorphParams.y >= 0.68 && curYear >= 1920.0 && uPot > 0.62 && dMin < pkwyHalfW) {
       bool isParkway = (corSeed > 0.55) && !isAmer;
       if (isParkway) {
         if (dMin < rdHalfW) return mix(bgCol, vec3(186.0, 182.0, 170.0), lineVis);
@@ -1008,10 +1016,12 @@
     vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
                 : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
 
-    // At street-footprint zoom (z >= 210x), switch cleanly to ONE unified procedural heightfield (ZERO grey mosaic clash!)
+    // At street-footprint zoom (z >= 210x), lock block frequency to screen-readable octaves (~20-32px per block -> ZERO TV static!)
     if (zoom >= 210.0) {
-      float fpVis = clamp((zoom - 210.0) / 160.0, 0.0, 1.0);
-      vec2 freqS = vec2(110.0 * blkScaleMul) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
+      float fpVis = clamp((zoom - 210.0) / 140.0, 0.0, 1.0);
+      float targetFreq = clamp(zoom / 19.0, 18.0, 110.0 * blkScaleMul);
+      float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
+      vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
       bool isCommQ = (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
       vec3 hfCol = shadeProcHeightfield(gPos, dAng, freqS, uPot, regSt, isAmer, false, isCommQ, curYear);
       return mix(bgCol, hfCol, clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis));

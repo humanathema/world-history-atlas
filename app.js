@@ -1784,7 +1784,12 @@ class AtlasApp {
   }
 
   drawPolityNetwork(ctx, W, H) {
-    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive()) return;
+    if (!this.opts.polities || this.mode === "plague") return;
+    if (this.isPrehistActive()) {
+      const legEl = document.getElementById("polLegend");
+      if (legEl && this._lastLegKey !== "prehist") { legEl.innerHTML = ""; this._lastLegKey = "prehist"; }
+      return;
+    }
     const cache = this.buildPolityNetworkCache();
     const isNet = this.visualStyle === "network";
     const maxJump = 125 * this.zoom;
@@ -2054,8 +2059,8 @@ class AtlasApp {
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-2. Real curved Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), pixel-snapped & polity-highlighted!
-      if (this.modernTransport && z >= 2.0 && this.netWeight > 0.05) {
+      // 0a-2. Real curved Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), fading out cleanly above z=40x so coarse vertices never look like spokes!
+      if (this.modernTransport && z >= 2.0 && z < 40.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
@@ -5881,7 +5886,7 @@ class AtlasApp {
     }
 
   drawConquestTendrils(ctx, W, H) {
-    if (!this.opts.polities || this.mode === "plague" || this.visualStyle !== "network") return;
+    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || this.visualStyle !== "network") return;
     if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
     const cache = this.polNetCache;
     const z = this.zoom;
