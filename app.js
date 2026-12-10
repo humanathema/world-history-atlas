@@ -1770,16 +1770,26 @@ class AtlasApp {
     }
 
     // Active conquest / organic growth corridors (orient from existing polity node -> newly acquired city!)
+    // Animate growth/conquest STRICTLY along actual persistent globalBackbone edges (never phantom allEdges starbursts!),
+    // picking the single strongest persistent corridor into each newly conquered/expanded city so the edge persists seamlessly!
     const conquests = []; // [e, pid, reverseFlag]
-    for (let i = 0; i < allEdges.length; i++) {
-      const e = allEdges[i];
+    const bestConqForTarget = new Map(); // targetNode -> [cost, e, pid, rev]
+    for (let i = 0; i < globalBackbone.length; i++) {
+      const [e, cost] = globalBackbone[i];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (pu === pv || this.isSynth[u] || this.isSynth[v]) continue;
+      if (pu >= 9000 || pv >= 9000) continue;
       if (e[3] && e[2] > 10) continue;
-      if (pu > 0 && this.orgNextPol[v] === pu) conquests.push([e, pu, false]);
-      else if (pv > 0 && this.orgNextPol[u] === pv) conquests.push([e, pv, true]);
+      if (pu > 0 && this.orgNextPol[v] === pu) {
+        const cur = bestConqForTarget.get(v);
+        if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, pu, false]);
+      } else if (pv > 0 && this.orgNextPol[u] === pv) {
+        const cur = bestConqForTarget.get(u);
+        if (!cur || cost < cur[0]) bestConqForTarget.set(u, [cost, e, pv, true]);
+      }
     }
+    for (const [, e, pid, rev] of bestConqForTarget.values()) conquests.push([e, pid, rev]);
 
     const rgbByPid = new Map();
     for (let i = 0; i < networks.length; i++) rgbByPid.set(networks[i].pid, networks[i].rgb);
@@ -6145,8 +6155,11 @@ class AtlasApp {
         tipX = pts[k][0]; tipY = pts[k][1];
         acc += seg;
       }
-      const rgb = cache.rgbByPid.get(pid) || [255, 200, 100];
-      const lwG = Math.max(1.4, 1.65 * zScale);
+      const rawRgb = cache.rgbByPid.get(pid) || [255, 200, 100];
+      const rgb = (isCentersC && this.zoom < 10.5)
+        ? this.getLineageColor(pid, this.world.polities[pid]?.name || "", nu.lon, nu.lat)
+        : rawRgb;
+      const lwG = Math.max(1.3, 1.55 * zScale);
       ctx.lineWidth = lwG + 1.8;
       ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
       ctx.stroke();
