@@ -1945,7 +1945,6 @@ class AtlasApp {
             if (gx < 0 || gx >= this.cols || gy < 0 || gy >= this.rows) continue;
             const pixIdx = gy * this.cols + gx;
             const pid = polPixH[pixIdx];
-            if (!pid) continue;
             if (this.hoverPolity && pid !== this.hoverPolity) continue;
             const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
@@ -2072,12 +2071,11 @@ class AtlasApp {
             const townRectsA = null;
             const townRectsB = null;
             const tStep = 2;
-            // Coarse 10m Natural Earth modernTransport polylines are great at continental/regional zoom (2x..36x),
-            // but above z=38x they look like disconnected 2-point straight sticks -> fade cleanly out by z=58x!
-            const modZoomFade = z <= 34 ? 1.0 : Math.max(0.0, 1.0 - (z - 34) / 24.0);
-            if (modZoomFade <= 0.02) return;
-            const roadBlendM = z <= 18 ? 0.0 : Math.min(0.65, (z - 18) / 36.0);
-            const physWScale = 1.0;
+            // KEEP real road & rail network PERSISTENT across ALL zoom levels (z=2x -> z=4000x!),
+            // morphing seamlessly from polity-colored regional arteries into crisp physical roadbeds inside towns!
+            const modZoomFade = 1.0;
+            const roadBlendM = z <= 16 ? 0.0 : Math.min(0.86, (z - 16) / 60.0);
+            const physWScale = z <= 32 ? 1.0 : Math.min(2.6, 1.0 + Math.log2(z / 32.0) * 0.42);
             const tBufM = this.terrain;
             const cHiM = this.coastHiRes;
             const cW4 = this.cols * 4, cH4 = this.rows * 4;
@@ -2155,8 +2153,9 @@ class AtlasApp {
         }
       }
 
-      // 0b. Legacy abstract persistentBase straight-line graph DISABLED above continental zoom (z > 8x)!
-      if (z <= 8.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
+      // 0b. Legacy abstract straight-line spokes DISABLED whenever real roading data exists (polity lines ARE the real road network!)
+      const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && !!this.histRoads);
+      if (!hasRealPhysNet0 && z <= 6.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
         const pbFade = z <= 4.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 4.5) / 3.5);
         const lwP = Math.max(1.0, Math.min(1.8, 1.15 * zScale));
         if (baseCaseA * pbFade > 0.08) {
@@ -2175,9 +2174,8 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Completely eliminate abstract straight node-to-node graph spokes above continental zoom (z >= 12x) —
-        // even on hover or outside DARMC — so ZERO straight pink wires ever shoot across bays, seas, or cities!
-        const spokeFade = z <= 6.0 ? 1.0 : Math.max(0.0, 1.0 - (z - 6.0) / 6.0);
+        // Suppress abstract straight node-to-node spokes whenever real roading geometry is active (keeps polity veins unified on real roads!)
+        const spokeFade = hasRealPhysNet ? (z <= 2.4 ? 0.45 : Math.max(0.0, 0.45 * (1.0 - (z - 2.4) / 2.2))) : (z <= 6.0 ? 1.0 : Math.max(0.0, 1.0 - (z - 6.0) / 6.0));
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;

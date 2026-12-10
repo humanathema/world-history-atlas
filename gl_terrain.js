@@ -218,17 +218,16 @@
       ivec2 bid = ivec2(floor(vB.z + 0.5), floor(vB.w + 0.5));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      // Winding cream-limestone streets between irregular historic blocks
-      float stW = mix(0.085, 0.068, dNorm);
+      // Crisp, unmistakable Tier-2 local streets framing every historic block (NO hairline TV-static!)
+      float stW = mix(0.145, 0.112, dNorm);
       if (dE < stW) {
         mat = 3; // Street / cobbled lane
         return 0.0;
       }
-      // ~16% of historic blocks are open cream piazzas / markets or terraced gardens (matches city_hf open spaces!)
-      if (blkSeed < 0.16) {
+      // ~14% of historic blocks are open cream piazzas / markets or terraced gardens
+      if (blkSeed < 0.14) {
         float gN = sNoise(qg.x * 260.0, qg.y * 260.0, 1.0, 739);
-        if (blkSeed < 0.08) {
-          // Open paved piazza with occasional small market stall or fountain
+        if (blkSeed < 0.07) {
           mat = 3;
           return 0.04;
         }
@@ -238,17 +237,17 @@
         return tH > 0.64 ? 1.45 : 0.22;
       }
 
-      // Organic clustered building footprints inside each irregular block (street-fronting wings + clustered inner parcels)
-      vec2 lotSub = blkSeed > 0.52 ? vec2(2.6, 1.9) : vec2(1.9, 2.6);
+      // Coherent, legible street-fronting building footprints (larger clean parcels -> ZERO TV-static confetti!)
+      vec2 lotSub = blkSeed > 0.52 ? vec2(1.75, 1.35) : vec2(1.35, 1.75);
       vec2 lotP = bp * lotSub;
       vec2 lf = fract(lotP);
       ivec2 lid = ivec2(floor(lotP));
       lHash = hash2(lid.x, lid.y, 983);
-      float clusN = sNoise(qg.x * 210.0, qg.y * 210.0, 1.0, 733);
-      float occThresh = mix(0.56, 0.22, dNorm);
-      // Perimeter buildings hug streets; interior of deep blocks opens into irregular courtyards / gardens / alleys
-      bool inPerimeter = (dE < 0.25 + blkSeed * 0.08);
-      bool isBuilt = inPerimeter ? (lHash > occThresh * 0.45) : (clusN > occThresh + 0.14 && lHash > 0.24);
+      float clusN = sNoise(qg.x * 160.0, qg.y * 160.0, 1.0, 733);
+      float occThresh = mix(0.46, 0.18, dNorm);
+      // Perimeter buildings hug streets cleanly; block interiors open into coherent gardens / courtyards
+      bool inPerimeter = (dE < stW + 0.18 + blkSeed * 0.06);
+      bool isBuilt = inPerimeter ? (lHash > occThresh * 0.32) : (clusN > occThresh + 0.22 && lHash > 0.30);
       if (!isBuilt) {
         // Mix of paved inner courtyard (cream stone) and scattered garden/tree texels matching city_hf
         float cG = sNoise(qg.x * 340.0, qg.y * 340.0, 1.0, 751);
@@ -919,20 +918,24 @@
     float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 
-    // Subtle road-aligned Voronoi arterial avenues (ONLY on ~42% of neighborhood seams — organic without stained-glass!)
-    if (uPot > 0.34 && dEdgeM < 0.022 && dSeed > 0.58) {
-      vec3 artCol = curYear >= 1900.0 ? vec3(178.0, 174.0, 162.0) : vec3(198.0, 186.0, 156.0);
-      return mix(bgCol, artCol, 0.66);
+    // Tier-1 Continuous Skeleton Street Network (100% of neighborhood seams -> clear High Streets & collector avenues!)
+    float skelW = clamp(0.022 + 0.016 * clamp((zoom - 180.0) / 800.0, 0.0, 1.0), 0.022, 0.040);
+    if (uPot > 0.18 && dEdgeM < skelW) {
+      bool isCurb = dEdgeM > skelW * 0.72;
+      vec3 artCol = curYear >= 1900.0
+        ? (isCurb ? vec3(132.0, 134.0, 126.0) : vec3(196.0, 192.0, 182.0))
+        : (isCurb ? vec3(168.0, 156.0, 132.0) : vec3(212.0, 200.0, 170.0));
+      return mix(bgCol, artCol, 0.90);
     }
 
-    // Coherent Macro Parks, Stream-Valley Greenbelts & Lakes (~12% of districts!)
-    if (dType < 0.12 && uPot < 0.88 && dMin > 0.045) {
-      if (dCenM < 0.18 && dSeed > 0.48) {
-        return mix(bgCol, vec3(24.0, 52.0, 78.0), 0.84);
+    // Soft organic round neighborhood parks (NO jagged Voronoi diamond polygon glitches!)
+    if (dType < 0.10 && uPot < 0.86 && dCenM < 0.24) {
+      if (dCenM < 0.09 && dSeed > 0.55) {
+        return mix(bgCol, vec3(28.0, 58.0, 84.0), 0.86);
       }
       float tH = hash2(int(floor(gPos.x * 220.0)), int(floor(gPos.y * 220.0)), 719);
-      vec3 gCol = tH > 0.46 ? vec3(34.0, 64.0, 32.0) : vec3(52.0, 82.0, 42.0);
-      return mix(bgCol, gCol, 0.78);
+      vec3 gCol = tH > 0.46 ? vec3(38.0, 70.0, 34.0) : vec3(56.0, 88.0, 44.0);
+      return mix(bgCol, gCol, 0.80);
     }
 
     // 3. COHESIVE DISTRICT FABRIC (no clashing bright-white industrial slab mosaic over residential blocks!)
