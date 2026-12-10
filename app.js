@@ -6138,6 +6138,7 @@ class AtlasApp {
       // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       this.drawShiftingCenters(this.ctx, W, H);
+      this.drawHinterlandAndNomadClusters(this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
@@ -7258,6 +7259,7 @@ class AtlasApp {
     }
     this.drawBayesianOverlays(ctx, W, H);
     this.drawShiftingCenters(ctx, W, H);
+    this.drawHinterlandAndNomadClusters(ctx, W, H);
     // 6f. Crisp Monument Name Labels & Paris Arrondissements (all genuine monument & outer-city feature footprints render
     //     as true world-aligned 3D pixel-art heightfields inside gl_terrain.js, never clashing with city_hf!)
     if (this.zoom >= 95 && this.mode !== "plague" && !this.isPrehistActive()) {
@@ -8211,6 +8213,166 @@ class AtlasApp {
         ctx.fillStyle = `rgba(255, 248, 224, ${(0.94 * w * zoomFade).toFixed(3)})`;
         ctx.fillText("✦ " + nm, sx, sy - Math.max(9, baseR * 0.55));
         ctx.textAlign = "left";
+      }
+    }
+    ctx.restore();
+  }
+
+  drawHinterlandAndNomadClusters(ctx, W, H) {
+    if (this.mode === "plague" || !this.opts.polities || this.zoom >= 15.0) return;
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    if (yr < -2400 || yr > 1780) return;
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+    const zoomFade = this.zoom <= 9.5 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 9.5) / 5.5);
+    if (zoomFade <= 0.02) return;
+    const phase = (performance.now() * 0.00035) % 1.0;
+    const polPix = this.curPolGrid;
+    const isStateOccupied = (lat, lon) => {
+      if (!polPix) return false;
+      const gx = Math.round(((lon - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1));
+      const gy = Math.round(((lat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1));
+      if (gx < 0 || gx >= this.cols || gy < 0 || gy >= this.rows) return false;
+      const pid = polPix[gy * this.cols + gx];
+      return pid > 0 && pid < 9000; // Real territorial state subsumes hinterland pockets
+    };
+
+    ctx.save();
+    // 1. HINTERLAND MATERIAL-CULTURE & TRIBAL VILLAGE POCKETS (continuous demographic evolution before migrations!)
+    //    [name, y0, y1, lat0, lon0, lat1, lon1, spreadLat, spreadLon, popMin, popMax, rgb, seed]
+    const hinterlands = [
+      // Germanic Continuum: Nordic Bronze Age -> Jastorf -> Elbe-Germanic & Wielbark/Przeworsk -> Völkerwanderung
+      ["Nordic Bronze Age",        -1800,  -550, 56.2, 10.6, 55.2, 11.4, 2.2, 4.2,  8, 16, [186,214,132], 11],
+      ["Jastorf Germanic",          -600,   -50, 53.6, 10.4, 52.2, 11.2, 2.1, 4.4, 14, 26, [196,218,124], 23],
+      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.8, 50.2, 10.6, 2.0, 4.0, 20, 34, [218,186,108], 37],
+      ["Wielbark / Przeworsk",       -80,   390, 52.8, 18.2, 50.8, 20.5, 2.2, 4.6, 18, 32, [224,174,102], 51],
+      // Balto-Slavic Continuum: Trzciniec/Milograd -> Zarubintsy/Kiev -> Prague-Korchak Early Slavs
+      ["Balto-Slavic Forest",      -1600,  -250, 53.4, 25.8, 52.8, 27.2, 2.4, 5.2,  8, 16, [132,204,174], 67],
+      ["Zarubintsy / Kiev Culture", -250,   480, 51.8, 28.5, 51.2, 29.8, 2.3, 5.0, 14, 28, [118,214,178], 83],
+      ["Prague-Korchak Slavs",       420,   720, 50.8, 23.5, 51.6, 17.8, 2.5, 5.8, 20, 34, [104,218,186], 97],
+      // Celtic Continuum: Urnfield -> Hallstatt -> La Tène Oppida (subsumed automatically as Rome expands!)
+      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.8, 47.8,  7.5, 2.1, 4.8, 14, 26, [116,196,154], 113],
+      ["La Tène Oppida",            -480,   -30, 48.0,  4.8, 48.6,  2.5, 2.4, 5.6, 20, 32, [108,204,148], 131],
+      // Northern Finno-Ugric Forest-Taiga Communities
+      ["Finno-Ugric Taiga",        -1800,  1100, 60.2, 34.0, 59.4, 41.0, 2.8, 8.0,  8, 16, [138,182,196], 149],
+    ];
+
+    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed] of hinterlands) {
+      if (yr < y0 || yr > y1) continue;
+      const t = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
+      const fade = Math.min(1.0, (yr - y0) / 140.0, (y1 - yr) / 140.0);
+      const cLat = la0 + (la1 - la0) * t;
+      const cLon = lo0 + (lo1 - lo0) * t;
+      const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.75));
+      const pts = [];
+      for (let k = 0; k < nPockets; k++) {
+        const h1 = hash2(seed, k * 7 + 1, 521) - 0.5;
+        const h2 = hash2(seed, k * 7 + 2, 547) - 0.5;
+        const h3 = hash2(seed, k * 7 + 3, 577);
+        // Gentle local shifting of village pockets over centuries (swidden/hamlet mobility)
+        const drift = Math.sin(t * 6.28 + k * 1.7) * 0.28;
+        const pLat = cLat + h1 * sLa * 1.85 + drift * 0.45;
+        const pLon = cLon + h2 * sLo * 1.85 + Math.cos(t * 5.0 + k) * 0.35;
+        if (isStateOccupied(pLat, pLon)) continue;
+        const [sx, sy] = ll2s(pLat, pLon);
+        if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        pts.push([sx, sy, h3]);
+      }
+      if (pts.length < 3) continue;
+      // Faint inter-village track threads connecting nearby hinterland pockets
+      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.18 * fade * zoomFade).toFixed(3)})`;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+          if (d < 26 * Math.min(1.6, 0.7 + this.zoom * 0.14)) {
+            ctx.moveTo(pts[i][0], pts[i][1]);
+            ctx.lineTo(pts[j][0], pts[j][1]);
+          }
+        }
+      }
+      ctx.stroke();
+      // Soft growing village/confederation micro-pockets
+      for (let i = 0; i < pts.length; i++) {
+        const [sx, sy, sz] = pts[i];
+        const r = Math.max(1.4, (1.5 + sz * 1.8 + t * 0.9) * Math.min(1.5, 0.7 + this.zoom * 0.14));
+        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.22 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 2.1, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 35)},${Math.min(255, rgb[1] + 35)},${Math.min(255, rgb[2] + 25)},${(0.72 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 0.75, 0, Math.PI * 2); ctx.fill();
+      }
+      if (this.opts.labels && this.zoom >= 2.4 && fade > 0.35) {
+        const [lx, ly] = ll2s(cLat, cLon);
+        if (Number.isFinite(lx) && lx > 40 && lx < W - 40 && ly > 28 && ly < H - 28 && !isStateOccupied(cLat, cLon)) {
+          ctx.font = "italic 600 9.5px Inter, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.82 * fade * zoomFade).toFixed(3)})`;
+          ctx.strokeText(nm, lx, ly);
+          ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 40)},${Math.min(255, rgb[1] + 40)},${Math.min(255, rgb[2] + 35)},${(0.86 * fade * zoomFade).toFixed(3)})`;
+          ctx.fillText(nm, lx, ly);
+          ctx.textAlign = "left";
+        }
+      }
+    }
+
+    // 2. STEPPE NOMADIC PASTORALIST SHIFTING CLUSTERS (-1100 BCE -> 1750 CE)
+    //    Rendered as gently drifting seasonal herd/camp swarms migrating westward across the Eurasian Steppe!
+    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nCamps, rgb, seed]
+    const nomads = [
+      ["Cimmerians",       -1100, -620, 47.8, 41.0, 46.2, 33.5, 2.2, 6.5, 16, [218,162, 92], 211],
+      ["Scythians",         -800, -200, 48.2, 46.0, 47.4, 32.0, 2.5, 8.5, 24, [232,172, 96], 227],
+      ["Saka & Massagetae", -750, -120, 44.5, 68.0, 42.8, 63.0, 2.8, 8.0, 20, [224,158, 88], 241],
+      ["Sarmatians",        -350,  360, 49.0, 56.0, 47.5, 36.0, 2.6, 9.5, 24, [228,154, 86], 257],
+      ["Xiongnu",           -250,  160, 46.8,104.0, 45.8, 92.0, 2.6, 9.0, 24, [236,142, 82], 271],
+      ["Huns",               340,  465, 48.2, 52.0, 47.2, 20.5, 2.2, 7.5, 22, [242,126, 78], 283],
+      ["Avars",              540,  796, 47.5, 46.0, 47.2, 19.5, 2.0, 5.5, 18, [232,148, 86], 293],
+      ["Göktürks",           550,  745, 46.5, 96.0, 45.5, 72.0, 2.8,12.0, 26, [236,162, 86], 307],
+      ["Khazars",            650,  969, 47.2, 46.5, 46.8, 42.5, 2.4, 6.5, 20, [224,174, 98], 317],
+      ["Pechenegs",          860, 1091, 48.2, 52.0, 46.6, 30.5, 2.2, 7.0, 18, [232,158, 92], 331],
+      ["Cumans / Kipchaks", 1040, 1240, 49.0, 62.0, 47.5, 36.0, 2.5,11.0, 24, [236,168, 96], 347],
+      ["Kazakh Steppe",     1465, 1750, 47.5, 68.0, 48.2, 64.0, 2.8,10.5, 20, [224,166, 96], 359],
+    ];
+
+    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nCamps, rgb, seed] of nomads) {
+      if (yr < y0 || yr > y1) continue;
+      const t = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
+      const fade = Math.min(1.0, (yr - y0) / 80.0, (y1 - yr) / 80.0);
+      const cLat = la0 + (la1 - la0) * t;
+      const cLon = lo0 + (lo1 - lo0) * t;
+      // Gentle seasonal north-south transhumance oscillation + westward pastoral drift
+      const seasonLat = Math.sin(phase * Math.PI * 2 + seed) * 0.42;
+      for (let k = 0; k < nCamps; k++) {
+        const h1 = hash2(seed, k * 5 + 1, 619) - 0.5;
+        const h2 = hash2(seed, k * 5 + 2, 641) - 0.5;
+        const h3 = hash2(seed, k * 5 + 3, 661);
+        const orbit = phase * Math.PI * 2 + k * 1.1;
+        const pLat = cLat + h1 * sLa * 1.7 + seasonLat * (0.5 + h3 * 0.5) + Math.sin(orbit) * 0.22;
+        const pLon = cLon + h2 * sLo * 1.7 + Math.cos(orbit) * 0.35;
+        const [sx, sy] = ll2s(pLat, pLon);
+        if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+        const r = Math.max(1.5, (1.6 + h3 * 1.7) * Math.min(1.45, 0.72 + this.zoom * 0.13));
+        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.24 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 2.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(255, 236, 192, ${(0.76 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r * 0.65, 0, Math.PI * 2); ctx.fill();
+      }
+      if (this.opts.labels && this.zoom >= 2.2 && fade > 0.35) {
+        const [lx, ly] = ll2s(cLat + seasonLat * 0.3, cLon);
+        if (Number.isFinite(lx) && lx > 40 && lx < W - 40 && ly > 28 && ly < H - 28) {
+          ctx.font = "italic 700 10px Inter, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.84 * fade * zoomFade).toFixed(3)})`;
+          ctx.strokeText("🐎 " + nm, lx, ly);
+          ctx.fillStyle = `rgba(253, 224, 152, ${(0.90 * fade * zoomFade).toFixed(3)})`;
+          ctx.fillText("🐎 " + nm, lx, ly);
+          ctx.textAlign = "left";
+        }
       }
     }
     ctx.restore();
