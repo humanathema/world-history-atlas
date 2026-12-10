@@ -462,16 +462,7 @@ class AtlasApp {
       this.render();
     };
     setTimeout(loadExtras, 150);
-    setInterval(async () => {
-      try {
-        const r = await this.fetchRetry("data/live_posterior.json?t=" + Date.now(), 1);
-        if (r && r.ok) {
-          this.livePosterior = await r.json();
-          indexMeso();
-          if (this.opts && this.opts.meso) this.render();
-        }
-      } catch (_) {}
-    }, 30000);
+    // Removed unused 30s live_posterior.json setInterval polling (caused idle 404s & background redraws on GitHub Pages)
     this.netCacheKey = null;
     this.netCacheData = null;
     this.rows = this.world.grid.rows;
@@ -1775,12 +1766,14 @@ class AtlasApp {
       });
     }
 
-    // Active conquest / organic growth corridors (orient from existing polity node -> newly acquired city!)
-    // Animate EVERY newly forming or conquered persistent globalBackbone edge (including multi-edge closures & newly emerging polities!)
-    // so NO new network edge pops in without first growing smoothly from 0% -> 100%!
-    const conquests = []; // [e, pid, reverseFlag]
+    // Active conquest / organic growth corridors (multi-hop BFS wave outward from frontier into newly conquered provinces!)
+    // Ensures BOTH 1st-hop border conquests AND 2nd/3rd-hop interior edges inside a newly acquired province animate smoothly!
+    const conquests = []; // [e, pid, reverseFlag, hop]
     const seenConqEdge = new Set();
     const nextYr = yr + 10;
+    // Build adjacency of all edges that will belong to a polity nextYr but are NOT yet owned by it at yr
+    const pendingEdges = [];
+    const hopByNode = new Map(); // node -> hop (0 = already owned by nextPu at yr)
     for (let i = 0; i < globalBackbone.length; i++) {
       const [e] = globalBackbone[i];
       const u = e[0], v = e[1];
@@ -1794,24 +1787,39 @@ class AtlasApp {
       const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
       const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
       if (!uNextActive || !vNextActive) continue;
-      const uNew = !activeNode[u] && uNextActive;
-      const vNew = !activeNode[v] && vNextActive;
-      // Already an active same-polity edge in this decade -> already drawn in static network
       const alreadyOwned = pu > 0 && pu === pv && activeNode[u] && activeNode[v];
       if (alreadyOwned) continue;
-      // Will become an active same-polity edge on the NEXT decade -> animate its organic growth along this exact edge!
       if (nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
         seenConqEdge.add(ek);
-        if (pu === nextPu && activeNode[u]) {
-          conquests.push([e, nextPu, false]); // grow u -> v
-        } else if (pv === nextPu && activeNode[v]) {
-          conquests.push([e, nextPu, true]);  // grow v -> u
-        } else if (uNew || vNew || (pu === 0 && pv === 0)) {
-          // Brand-new polity or twin-node emergence: grow from older/higher-urbanization node outward!
-          const rev = (this.world.nodes[v].u0 || 0) > (this.world.nodes[u].u0 || 0);
-          conquests.push([e, nextPu, rev]);
+        if (pu === nextPu && activeNode[u]) hopByNode.set(u, 0);
+        if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
+        pendingEdges.push([e, nextPu]);
+      }
+    }
+    // Propagate wave-depth hops (1 -> 2 -> 3) into newly conquered multi-node provinces so interior edges grow outward!
+    for (let pass = 1; pass <= 3; pass++) {
+      for (let i = 0; i < pendingEdges.length; i++) {
+        if (!pendingEdges[i]) continue;
+        const [e, pid] = pendingEdges[i];
+        const u = e[0], v = e[1];
+        const hu = hopByNode.get(u), hv = hopByNode.get(v);
+        if (hu !== undefined && hu === pass - 1 && (hv === undefined || hv >= pass)) {
+          conquests.push([e, pid, false, pass]);
+          if (hv === undefined) hopByNode.set(v, pass);
+          pendingEdges[i] = null;
+        } else if (hv !== undefined && hv === pass - 1 && (hu === undefined || hu >= pass)) {
+          conquests.push([e, pid, true, pass]);
+          if (hu === undefined) hopByNode.set(u, pass);
+          pendingEdges[i] = null;
         }
       }
+    }
+    // Any remaining brand-new polity / island emergence edges grow from higher-urbanization seed outward (hop 1)
+    for (let i = 0; i < pendingEdges.length; i++) {
+      if (!pendingEdges[i]) continue;
+      const [e, pid] = pendingEdges[i];
+      const rev = (this.world.nodes[e[1]].u0 || 0) > (this.world.nodes[e[0]].u0 || 0);
+      conquests.push([e, pid, rev, 1]);
     }
 
     const rgbByPid = new Map();
@@ -2586,9 +2594,9 @@ class AtlasApp {
         }
       }
 
-      // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: persistent from continental zoom (2x) up into regional/metro zoom (180x),
-      //       morphing seamlessly from lineage-colored continental trunks into pale-stone regional highways with roadside ribbons!
-      if (this.modernTransport && z >= 2.0 && z < 180.0 && this.netWeight > 0.05) {
+      // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: SINGLE UNIFIED network from macro (1.0x) -> regional (180x),
+      //       so zooming 2x -> 6x -> 10x -> 40x is a continuous topological refinement with ZERO disappearing 8-way overlay!
+      if (this.modernTransport && z >= 1.0 && z < 180.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
@@ -2731,15 +2739,15 @@ class AtlasApp {
               }
             }
           };
-          // Connected 3-tier sleek dendritic hierarchy (slimmed ~35% at 4x-18x so Europe stays crisp and never heavy!):
+          // Connected 3-tier sleek dendritic hierarchy (single unified graph from 1.0x -> 180x!):
           // Tier 2: Tertiary Local Branches
-          if (curYrM >= 1885 && z >= 12.0) {
-            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 12.0) / 4.0);
+          if (curYrM >= 1885 && z >= 8.5) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 8.5) / 4.0);
             drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.38, Math.min(0.70, 0.40 * zScale)), 0.48 * regProg, false, true);
           }
-          // Tier 1: Secondary Regional Arteries
-          if (curYrM >= 1920 && z >= 4.5) {
-            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 4.5) / 3.0);
+          // Tier 1: Secondary Regional Arteries (visible from 2.5x so lateral branches NEVER vanish on zoom!)
+          if (curYrM >= 1920 && z >= 2.5) {
+            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 2.5) / 2.5);
             drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.55, Math.min(1.02, 0.62 * zScale)), 0.62 * hwyProg, false, true);
           }
           // Tier 0: Primary Continental Trunk Corridors (sleek, clearly emphasized over delicate branches!)
@@ -2769,14 +2777,10 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Suppress abstract straight spokes ONLY where real DARMC/al-Thurayya/modern roading actually covers this polity!
-        const netInRoadBox = net.edges && net.edges.length && (() => {
-          const e0 = net.edges[0];
-          const gx0 = e0[0], gy0 = e0[1];
-          const lo0 = this.world.grid.lon0 + (gx0 / (this.cols - 1)) * (this.world.grid.lon1 - this.world.grid.lon0);
-          const la0 = this.world.grid.lat0 + (gy0 / (this.rows - 1)) * (this.world.grid.lat1 - this.world.grid.lat0);
-          return (curYrNet >= 1845) || (lo0 >= -12 && lo0 <= 78 && la0 >= 12 && la0 <= 58);
-        })();
+        // Suppress 8-way macro spokes wherever real DARMC/al-Thurayya/modern roading covers this polity (fixes 6x vs 10x graph swap!)
+        const capN0 = net.capNode || (net.cities && net.cities[0]);
+        const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
+        const netInRoadBox = (curYrNet >= 1845) || (capLon >= -12 && capLon <= 78 && capLat >= 12 && capLat <= 58);
         const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 5.5 ? 0.85 : Math.max(0.0, 0.85 * (1.0 - (z - 5.5) / 5.5)));
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
@@ -2785,8 +2789,6 @@ class AtlasApp {
         const wBoost = isHov ? 1.28 : 1.0;
         if (alphaMul <= 0.02) continue;
 
-        const capN0 = net.capNode || (net.cities && net.cities[0]);
-        const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
         const [r0, g0, b0] = getStyleRgb(net.pid, net.rgb, capLon, capLat) || net.rgb;
         const braidRgb = isCenters ? this.getBraidSubstrate(net.name || "", curYrNet, capLon, capLat) : null;
         const roadMix = usePixNet ? Math.min(0.68, (z - 14) / 85.0) : 0.0;
@@ -3092,7 +3094,7 @@ class AtlasApp {
       }
 
       // 4. Data-driven Cross-Border Historical Corridors — fade cleanly out by z=8x (GPU pixel-art roads take over!)
-      if (z <= 8.0 && cache.crossBorder && cache.crossBorder.length) {
+      if (!hasRealPhysNet && z <= 8.0 && cache.crossBorder && cache.crossBorder.length) {
         for (let i = 0; i < cache.crossBorder.length; i++) {
           const [e, pu, pv, grav] = cache.crossBorder[i];
           const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
@@ -6496,7 +6498,9 @@ class AtlasApp {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (let i = 0; i < cache.conquests.length; i++) {
-      const [e, pid, rev] = cache.conquests[i];
+      const [e, pid, rev, hop = 1] = cache.conquests[i];
+      const hopGrow = Math.max(0.0, Math.min(1.0, growFrac * 1.42 - (hop - 1) * 0.24));
+      if (hopGrow <= 0.02) continue;
       const isSeaE = Boolean(e[3] === "sea" || e[3] === 1 || e[4] === 1);
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
@@ -6515,7 +6519,7 @@ class AtlasApp {
       let totalLen = 0;
       for (let k = 1; k < pts.length; k++) totalLen += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
       if (totalLen > maxJump * 1.5 || totalLen < 1.0) continue;
-      const targetLen = totalLen * growFrac;
+      const targetLen = totalLen * hopGrow;
       let acc = 0, tipX = p0[0], tipY = p0[1];
       ctx.beginPath();
       ctx.moveTo(p0[0], p0[1]);
@@ -7366,15 +7370,6 @@ class AtlasApp {
             ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.38), 0, Math.PI * 2); ctx.fill();
           }
           ctx.globalAlpha = 1.0;
-        } else if (false && this.zoom >= 4.2 && urbK >= 25) {
-          // Disabled unconditional red/white bullseye dots (pixel-art cities & City Labels toggle represent cities cleanly!)
-          const rad = Math.max(1.6, Math.min(3.4, 1.2 + Math.log1p(urbK) * 0.30));
-          ctx.fillStyle = "rgba(10, 16, 26, 0.65)";
-          ctx.beginPath(); ctx.arc(sx, sy, rad + 0.9, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = pCol;
-          ctx.beginPath(); ctx.arc(sx, sy, rad, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = "rgba(255, 250, 235, 0.88)";
-          ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.40), 0, Math.PI * 2); ctx.fill();
         }
         // Real Python Particle Filter v5 Posterior & Residual Diagnostics (200 BCE - 1800 CE, lazy-loaded on toggle!)
         if (this.opts.pfResid && !this.pfRun && !this.pfLoading) {
@@ -8564,9 +8559,20 @@ class AtlasApp {
     if (yr >= 1815 && yr <= 1918 && /(austria|habsburg|austro)/.test(nm)) {
       if (lon >= 17.0) return [188, 136, 198, 0.64]; // Hungarian / Slavic / Balkan multi-ethnic strands
     }
-    // 4c. Umayyad / Fatimid / Ayyubid / Mamluk Mediterranean rule over Greco-Roman / Byzantine coastal networks
-    if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ayyubid|mamluk)/.test(nm)) {
-      return [142, 148, 212, 0.66];
+    // 4c. Circum-Mediterranean Enduring Roman Strain across Southern & Eastern Mediterranean (North Africa, Egypt, Levant, Anatolia):
+    //     Every long-occupied former Roman province carries an enduring Roman-Mediterranean blue foundation alongside its successor band!
+    if (yr >= 400 && yr <= 1920) {
+      const inRomanNAfrica = lon >= -10.0 && lon <= 35.5 && lat >= 29.0 && lat <= 37.5;
+      const inRomanLevantAnatolia = lon >= 26.0 && lon <= 42.0 && lat >= 30.0 && lat <= 42.0;
+      const isRomanSelf = /(^roman |western roman|eastern roman|byzant)/.test(nm);
+      if (!isRomanSelf && (inRomanNAfrica || inRomanLevantAnatolia)) {
+        const romStr = yr <= 1100 ? 0.68 : (yr <= 1550 ? 0.48 : 0.30);
+        return [112, 168, 226, romStr];
+      }
+    }
+    // 4d. Umayyad / Fatimid / Ayyubid / Mamluk Mediterranean rule over Greco-Roman / Byzantine coastal networks
+    if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ayyubid|mamluk|aghlab|hafsid|idris|vandal|ziri|almohad|almoravid)/.test(nm)) {
+      return [112, 168, 226, 0.64];
     }
     // 5. Varangian / Kievan Rus' over East Slavic forest-steppe substrate (860-1150 CE)
     if (yr >= 860 && yr <= 1150 && /(kievan rus|novgorod)/.test(nm)) {
@@ -11388,6 +11394,7 @@ class AtlasApp {
     document.getElementById("yearDisplay").textContent = formatYear(yr);
     this.overlayDirty = true;
     this.staticFrameKey = null;
+    if (this.pinnedInsp) this.updateInspector(this.pinnedInsp.gx, this.pinnedInsp.gy);
     this.render();
   }
 
