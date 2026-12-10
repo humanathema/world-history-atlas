@@ -2230,10 +2230,17 @@ class AtlasApp {
           });
         }
         const polPixO = this.curPolGrid;
-        const roadBlendO = z <= 20 ? 0.0 : Math.min(1.0, (z - 20) / 52.0);
-        const wScaleO = z <= 36 ? Math.max(0.65, zScale * 0.72) : Math.min(2.35, 0.85 + Math.log2(z / 36.0) * 0.42);
-        const tierW = [Math.max(1.4, 1.85 * wScaleO), Math.max(0.95, 1.2 * wScaleO), Math.max(0.65, 0.82 * wScaleO)];
-        const tierOp = [0.95, 0.86, 0.74];
+        // Tier-aware polity-to-stone blend: major inter-city arterials (tier 0/1) KEEP their polity lineage color at higher zoom
+        // so you can read regional detail while still seeing the polity network conforming to real OSM highways!
+        const roadBlendByTier = [
+          z <= 90 ? 0.0 : Math.min(0.62, (z - 90) / 170.0),   // tier 0 (trunk/motorway): vivid polity color to 90x, retains >=38% tint to 260x+!
+          z <= 60 ? 0.0 : Math.min(0.84, (z - 60) / 110.0),   // tier 1 (primary): polity color to 60x, blends smoothly to stone by 170x
+          z <= 36 ? 0.15 : Math.min(1.0, 0.15 + (z - 36) / 48.0), // tier 2 (secondary): crisp physical city collector streets
+        ];
+        const wScaleO = z <= 36 ? Math.max(0.68, zScale * 0.74) : Math.min(2.6, 0.90 + Math.log2(z / 36.0) * 0.48);
+        // Strong hierarchical width distinction: trunk/motorway >> primary >> secondary!
+        const tierW = [Math.max(1.8, 2.45 * wScaleO), Math.max(1.05, 1.38 * wScaleO), Math.max(0.62, 0.76 * wScaleO)];
+        const tierOp = [0.97, 0.88, 0.74];
         // Group by (pid, tier, decayFlag) so post-Roman decaying feeders render faintly while active spines stay crisp!
         const byGroup = new Map();
         const subStreetSeeds = [];
@@ -2289,57 +2296,77 @@ class AtlasApp {
           : (curYrH0 < 1050 ? [184, 162, 128]
           : (curYrH0 < 1840 ? [216, 208, 192] : [226, 222, 214])));
 
-        // First: render hierarchical subsidiary branching urban collector streets (tier 3) anchored directly to OSM arterials (z >= 52x)!
-        // Turns OSM arterials into true hierarchical urban district boundaries instead of floating wires over pixel static!
+        // First: render 2-level hierarchical subsidiary urban streets (tier 3 avenues + tier 4 residential lanes) anchored to OSM arterials!
+        // Scales smoothly from regional city zoom (52x) up to true street zoom (500x+) so OSM arterials act as real district boundaries!
         if (z >= 52.0 && subStreetSeeds.length > 0) {
           const subFade = Math.min(1.0, (z - 52.0) / 38.0);
-          const subLenPx = Math.min(34, Math.max(10, 10 + Math.log2(z / 52.0) * 10.5));
+          const subLenPx = Math.min(78, Math.max(11, 11 + Math.log2(z / 52.0) * 18.5));
           ctx.save();
           ctx.lineCap = "round";
-          // 1) Neat architectural building-block strips nestled along the subsidiary streets
-          ctx.lineWidth = Math.max(2.6, subLenPx * 0.24);
+          // 1) Architectural building-block strips nestled neatly along the subsidiary avenues
+          ctx.lineWidth = Math.max(2.8, Math.min(11.0, subLenPx * 0.22));
           ctx.strokeStyle = `rgba(154, 116, 92, ${(0.28 * subFade).toFixed(2)})`;
           ctx.beginPath();
-          const subPaths = [];
+          const tier3Paths = [];
+          const tier4Paths = [];
           for (let si = 0; si < subStreetSeeds.length; si++) {
             const p = subStreetSeeds[si];
             const nPts = p.length >> 1;
-            const step = Math.max(1, Math.floor(nPts / 4));
+            const step = Math.max(1, Math.floor(nPts / (z >= 180 ? 7 : 4)));
             for (let k = 0; k < nPts - 1; k += step) {
               const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k * 2 + 1], p[k * 2])) : this.projToScreen(p[k * 2], p[k * 2 + 1]);
               const [x1, y1] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[(k + 1) * 2 + 1], p[(k + 1) * 2])) : this.projToScreen(p[(k + 1) * 2], p[(k + 1) * 2 + 1]);
-              if (!Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -30 || x0 > W + 30 || y0 < -30 || y0 > H + 30) continue;
+              if (!Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -45 || x0 > W + 45 || y0 < -45 || y0 > H + 45) continue;
               const segL = Math.hypot(x1 - x0, y1 - y0);
               if (segL < 5 || segL > maxJump) continue;
               const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
               const nx = -(y1 - y0) / segL, ny = (x1 - x0) / segL;
+              const tx = (x1 - x0) / segL, ty = (y1 - y0) / segL;
               const h1 = hash2(si, k, 701);
-              const side = (h1 > 0.5 ? 1 : -1);
-              const L = subLenPx * (0.55 + h1 * 0.65);
-              const ex = mx + nx * side * L, ey = my + ny * side * L;
-              ctx.moveTo(mx, my); ctx.lineTo(ex, ey);
-              subPaths.push([mx, my, ex, ey, nx, ny, side, L]);
-              // Cross-lane T-branch off the subsidiary street at higher city zoom (z >= 85x)
-              if (z >= 85.0 && h1 > 0.35) {
-                const tx = (x1 - x0) / segL, ty = (y1 - y0) / segL;
-                const cx = mx + nx * side * (L * 0.65), cy = my + ny * side * (L * 0.65);
-                const cL = L * 0.48;
-                ctx.moveTo(cx - tx * cL, cy - ty * cL); ctx.lineTo(cx + tx * cL, cy + ty * cL);
-                subPaths.push([cx - tx * cL, cy - ty * cL, cx + tx * cL, cy + ty * cL]);
+              const sides = z >= 160 ? [-1, 1] : [h1 > 0.5 ? 1 : -1];
+              for (const side of sides) {
+                const L = subLenPx * (0.55 + hash2(si, k + side * 3, 733) * 0.65);
+                const ex = mx + nx * side * L, ey = my + ny * side * L;
+                ctx.moveTo(mx, my); ctx.lineTo(ex, ey);
+                tier3Paths.push([mx, my, ex, ey]);
+                // Tier-4 residential cross-lanes branching off the tier-3 avenue (z >= 85x)
+                if (z >= 85.0) {
+                  const nCross = z >= 220.0 ? 2 : 1;
+                  for (let ci = 1; ci <= nCross; ci++) {
+                    const f = ci / (nCross + 0.5);
+                    const cx = mx + nx * side * (L * f), cy = my + ny * side * (L * f);
+                    const cL = L * (0.42 + 0.22 * hash2(si, k * 5 + ci, 757));
+                    ctx.moveTo(cx - tx * cL, cy - ty * cL); ctx.lineTo(cx + tx * cL, cy + ty * cL);
+                    tier4Paths.push([cx - tx * cL, cy - ty * cL, cx + tx * cL, cy + ty * cL]);
+                  }
+                }
               }
             }
           }
           ctx.stroke();
-          // 2) Crisp subsidiary street casing & stone surface
-          ctx.lineWidth = Math.max(1.3, 0.72 * wScaleO) + 0.9;
-          ctx.strokeStyle = `rgba(48, 44, 38, ${(0.42 * subFade).toFixed(2)})`;
+          // 2) Tier-4 fine residential lanes (thinner than tier-3!)
+          if (tier4Paths.length) {
+            ctx.lineWidth = Math.max(0.65, 0.42 * wScaleO) + 0.7;
+            ctx.strokeStyle = `rgba(48, 44, 38, ${(0.34 * subFade).toFixed(2)})`;
+            ctx.beginPath();
+            for (let i = 0; i < tier4Paths.length; i++) {
+              ctx.moveTo(tier4Paths[i][0], tier4Paths[i][1]); ctx.lineTo(tier4Paths[i][2], tier4Paths[i][3]);
+            }
+            ctx.stroke();
+            ctx.lineWidth = Math.max(0.55, 0.42 * wScaleO);
+            ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.58 * subFade).toFixed(2)})`;
+            ctx.stroke();
+          }
+          // 3) Tier-3 local collector avenues (clearly heavier than tier-4, lighter than OSM tier-2!)
+          ctx.lineWidth = Math.max(1.2, 0.62 * wScaleO) + 1.0;
+          ctx.strokeStyle = `rgba(46, 42, 36, ${(0.46 * subFade).toFixed(2)})`;
           ctx.beginPath();
-          for (let i = 0; i < subPaths.length; i++) {
-            ctx.moveTo(subPaths[i][0], subPaths[i][1]); ctx.lineTo(subPaths[i][2], subPaths[i][3]);
+          for (let i = 0; i < tier3Paths.length; i++) {
+            ctx.moveTo(tier3Paths[i][0], tier3Paths[i][1]); ctx.lineTo(tier3Paths[i][2], tier3Paths[i][3]);
           }
           ctx.stroke();
-          ctx.lineWidth = Math.max(0.75, 0.58 * wScaleO);
-          ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.68 * subFade).toFixed(2)})`;
+          ctx.lineWidth = Math.max(0.85, 0.58 * wScaleO);
+          ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.76 * subFade).toFixed(2)})`;
           ctx.stroke();
           ctx.restore();
         }
@@ -2367,8 +2394,9 @@ class AtlasApp {
               px = xk; py = yk;
             }
           }
+          const roadBlendT = roadBlendByTier[tier] ?? 0.85;
           const lw = tierW[tier] * (isDecayed ? 0.65 : 1.0);
-          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.94) * (isDecayed ? 0.34 : 1.0);
+          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendT * 0.94) * (isDecayed ? 0.34 : 1.0);
           if (z >= 62 && tier <= 1 && !isDecayed) {
             const ribF = Math.min(1.0, (z - 62) / 130.0);
             ctx.save();
@@ -2383,14 +2411,14 @@ class AtlasApp {
             ctx.stroke();
             ctx.restore();
           }
-          if ((roadBlendO > 0.15 || tier === 0) && !isDecayed) {
-            ctx.lineWidth = lw + (roadBlendO > 0.2 ? 2.2 : 1.3);
-            ctx.strokeStyle = `rgba(42, 38, 34, ${(0.62 * op).toFixed(2)})`;
+          if ((roadBlendT > 0.15 || tier === 0) && !isDecayed) {
+            ctx.lineWidth = lw + (tier === 0 ? 2.4 : (roadBlendT > 0.2 ? 2.0 : 1.2));
+            ctx.strokeStyle = `rgba(28, 30, 34, ${(0.68 * op).toFixed(2)})`;
             ctx.stroke();
           }
-          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + eraRoadRgb[0] * roadBlendO) : eraRoadRgb[0];
-          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + eraRoadRgb[1] * roadBlendO) : eraRoadRgb[1];
-          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + eraRoadRgb[2] * roadBlendO) : eraRoadRgb[2];
+          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendT) + eraRoadRgb[0] * roadBlendT) : eraRoadRgb[0];
+          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendT) + eraRoadRgb[1] * roadBlendT) : eraRoadRgb[1];
+          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendT) + eraRoadRgb[2] * roadBlendT) : eraRoadRgb[2];
           if (isDecayed || isTrack) ctx.setLineDash([4, 4]);
           ctx.lineWidth = lw;
           ctx.strokeStyle = `rgba(${cr},${cg},${cb},${op.toFixed(2)})`;
@@ -2466,7 +2494,7 @@ class AtlasApp {
               if (!byPid.has(pid)) byPid.set(pid, []);
               byPid.get(pid).push(i);
             }
-            const roadBlendM = z <= 16 ? 0.0 : Math.min(0.86, (z - 16) / 60.0);
+            const roadBlendM = z <= 55 ? 0.0 : Math.min(0.68, (z - 55) / 125.0);
             const physWScale = z <= 32 ? 1.0 : Math.min(2.6, 1.0 + Math.log2(z / 32.0) * 0.42);
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
