@@ -88,7 +88,7 @@ class AtlasApp {
     this.canvas = document.getElementById("mapCanvas");
     this.ctx = this.canvas.getContext("2d", { alpha: false });
     this.mode = "polities"; // 'polities' | 'sim' | 'plague'
-    this.timeIdx = 58;      // 100 CE default (index 28 = -200, +30 = 100 CE)
+    this.timeIdx = 0;       // Start cleanly at 70,000 BCE (beginning of unified timeline!)
     this.playing = false;
     this.speed = 1;
     this.logTime = true; // Logarithmic playback pacing: faster in Bronze Age, slower in Industrial/Modern era!
@@ -11323,7 +11323,7 @@ class AtlasApp {
       document.getElementById("chkHydraulic").checked = true;
       const [px, py] = this.latLonToProj(29, 46);
       this.camX = px; this.camY = py; this.zoom = 3.4;
-      this.setTime(10); // 2000 BCE
+      this.setTime(this.prehistCount + 10); // 2000 BCE
       return;
     }
     if (key === "seasia") {
@@ -11336,7 +11336,7 @@ class AtlasApp {
       document.getElementById("chkFuzzy").checked = true;
       const [px, py] = this.latLonToProj(10, 105);
       this.camX = px; this.camY = py; this.zoom = 3.6;
-      this.setTime(168); // 1200 CE (Angkor Wat peak!)
+      this.setTime(this.prehistCount + 168); // 1200 CE (Angkor Wat peak!)
       return;
     }
     if (key === "world") {
@@ -11622,7 +11622,7 @@ class AtlasApp {
         }
         document.getElementById("simControls").style.display = "none";
         this.mode = nextMode;
-        this.setTime(this.mode === "prehistory" ? 8 : (this.mode === "polities" ? 58 : 0));
+        this.setTime(this.mode === "prehistory" ? 8 : (this.mode === "polities" ? 0 : 0));
         this.updateLegend();
         this.jumpTo(this.mode === "prehistory" ? "world" : (this.mode === "plague" ? "europe" : "ca"));
       });
@@ -11841,7 +11841,7 @@ class AtlasApp {
           if (this.mode === "sim") {
             this.stepSimulation();
           } else {
-            const maxIdx = this.mode === "polities" ? this.world.decades.length - 1 : this.world.plague.years.length - 1;
+            const maxIdx = this.mode === "polities" ? (this.prehistCount + this.world.decades.length - 1) : this.world.plague.years.length - 1;
             this.setTime(this.timeIdx >= maxIdx ? 0 : this.timeIdx + 1);
           }
         } catch (err) {
