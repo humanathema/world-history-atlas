@@ -229,7 +229,13 @@ class AtlasApp {
         nd.nt = fix.nt;
         nd.name = fix.nt[fix.nt.length - 1][1];
       } else if (/\s+(Xian|Houguo)$/i.test(nd.name)) {
-        if (nd.fy == null || nd.fy < -221) nd.fy = -221;
+        // Organic Turchin steppe-frontier & Yellow-River -> Yangtze -> Lingnan diffusion (never pop all 74 counties at -221 BCE!)
+        if (nd.fy == null || nd.fy < -1600) {
+          const dCore = Math.hypot((nd.lon - 112.5) * 0.8, nd.lat - 35.0); // Central Plain / Wei-Yellow River hearth
+          if (nd.lat >= 33.0 && nd.lon >= 106.0 && nd.lon <= 119.0) nd.fy = Math.round(-1450 + dCore * 95);
+          else if (nd.lat >= 29.5) nd.fy = Math.round(-780 + Math.max(0, 34.0 - nd.lat) * 85 + Math.abs(nd.lon - 114.0) * 18);
+          else nd.fy = Math.round(-360 + Math.max(0, 29.5 - nd.lat) * 32);
+        }
         nd.name = nd.name.replace(/\s+(Xian|Houguo)$/i, "");
       }
     }
@@ -8161,7 +8167,11 @@ class AtlasApp {
     if (yr >= 865 && yr <= 1220 && /(norman|danelaw|angevin|england)/.test(nm)) {
       return [196, 178, 122, 0.65];
     }
-    // 7. Yuan / Qing dynasties over Sinosphere substrate
+    // 7. Punic/Carthaginian & Roman North Africa over enduring Amazigh/Berber substrate (Green Sahara northern dispersal!)
+    if (yr >= -850 && yr <= 650 && /(carthag|phoenic|roman|numid|mauretan)/.test(nm) && lon >= -10 && lon <= 18 && lat >= 30 && lat <= 37.5) {
+      return [214, 168, 96, 0.62]; // Enduring Amazigh/North African ochre braided with Punic/Roman coastal network
+    }
+    // 8. Yuan / Qing dynasties over Sinosphere substrate
     if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
       return [222, 110, 92, 0.70];
     }
@@ -8254,6 +8264,13 @@ class AtlasApp {
       ["Samarkand",       39.7,  66.9,  -300,   650,  1450,  1600, [218,154, 92]],
       ["New York",        40.7, -74.0,  1825,  1900,  2020,  2030, [112,176,236]],
       ["Tokyo",           35.7, 139.7,  1603,  1880,  2020,  2030, [238,116, 98]],
+      // African Civilizational Shifting Centers (Nile-Horn, Sahel/Mali, West African Forest, Swahili/Indian Ocean & Great Zimbabwe)
+      ["Meroë & Kush",    16.9,  33.7,  -900,  -550,   250,   380, [224,174, 86]],
+      ["Aksum & Ethiopia",14.1,  38.7,    50,   250,  1600,  1950, [218,162, 82]],
+      ["Timbuktu & Mali", 16.8,  -3.0,   750,  1235,  1591,  1750, [228,166, 78]],
+      ["Benin & Ife",      6.3,   5.6,   900,  1200,  1750,  1897, [214,148, 86]],
+      ["Kilwa & Swahili", -8.9,  39.5,   950,  1150,  1505,  1750, [ 68,196,164]],
+      ["Great Zimbabwe", -20.3,  30.9,  1050,  1220,  1450,  1550, [216,158, 88]],
     ];
     const pulse = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
     for (const [, lat, lon, y0, yp0, yp1, y1, rgb] of centers) {
@@ -8285,7 +8302,7 @@ class AtlasApp {
   drawHinterlandAndNomadClusters(ctx, W, H) {
     if (this.mode === "plague" || !this.opts.polities || this.zoom >= 15.0) return;
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
-    if (yr < -7200 || yr > 1780) return;
+    if (yr < -8800 || yr > 1780) return;
     const g = this.world.grid;
     const ll2s = (lat, lon) => this.gridToScreen(
       (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
@@ -8305,16 +8322,21 @@ class AtlasApp {
     };
 
     ctx.save();
-    // 0. Subtle Pre-Imperial River & Amber/Tin Trade Threads tying Northern Europe into the Mediterranean Network
-    if (yr >= -1600 && yr <= 550) {
+    // 0. Enduring Inter-Regional Pre-Imperial & Afro-Eurasian Trade Corridors
+    //    (Amber Road, Rhône-Rhine, Dnieper-Black Sea, Trans-Saharan Gold/Salt, Nile-Red Sea-Ethiopia & Indian Ocean Monsoon!)
+    if (yr >= -2500 && yr <= 1780) {
       const protoRoutes = [
-        [-1600, 450, [[55.5,10.2],[52.5,13.4],[48.1,16.9],[45.6,13.8]]], // Amber Road (Jutland -> Elbe -> Carnuntum -> Adriatic)
-        [ -750,  50, [[43.3, 5.4],[45.8, 4.8],[48.6, 7.7],[50.9, 6.9]]], // Rhône-Rhine Wine/Tin Corridor (Massalia -> Gaul -> Rhine)
-        [ -650, 550, [[51.5,30.5],[48.5,32.0],[46.7,31.9]]],             // Dnieper-Black Sea Corridor (Forest-Steppe -> Olbia)
+        [-1600,  450, [[55.5,10.2],[52.5,13.4],[48.1,16.9],[45.6,13.8]]],                         // Amber Road
+        [ -750,   50, [[43.3, 5.4],[45.8, 4.8],[48.6, 7.7],[50.9, 6.9]]],                         // Rhône-Rhine
+        [ -650,  550, [[51.5,30.5],[48.5,32.0],[46.7,31.9]]],                                     // Dnieper-Black Sea
+        [-2200, 1750, [[30.0,31.2],[24.1,32.9],[16.9,33.7],[14.1,38.7],[15.3,39.7]]],             // Nile -> Kush -> Aksum/Red Sea
+        [ -400, 1750, [[31.3,-4.3],[22.7,-5.0],[16.8,-3.0],[16.3, 0.0],[13.5,13.0],[26.0,14.0]]], // Trans-Saharan (Sijilmasa -> Timbuktu -> Gao -> Chad -> Fezzan)
+        [  100, 1750, [[15.3,39.7],[12.8,45.0],[ 2.0,45.3],[-4.0,39.7],[-8.9,39.5],[-20.1,34.8]]],// Red Sea -> Swahili Coast -> Sofala
+        [  100, 1750, [[12.8,45.0],[23.6,58.5],[19.0,72.8],[11.2,75.8]]],                         // Arabian Sea -> Indian Ocean Monsoon -> Malabar
       ];
       ctx.lineWidth = 0.85;
       ctx.setLineDash([3, 5]);
-      ctx.strokeStyle = `rgba(196, 178, 138, ${(0.24 * zoomFade).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(206, 184, 136, ${(0.28 * zoomFade).toFixed(3)})`;
       ctx.beginPath();
       for (const [ry0, ry1, rpts] of protoRoutes) {
         if (yr < ry0 || yr > ry1) continue;
@@ -8323,23 +8345,35 @@ class AtlasApp {
         ctx.moveTo(p0[0], p0[1]);
         for (let k = 1; k < rpts.length; k++) {
           const pk = ll2s(rpts[k][0], rpts[k][1]);
-          if (Number.isFinite(pk[0])) ctx.lineTo(pk[0], pk[1]);
+          if (Number.isFinite(pk[0]) && Math.hypot(pk[0] - p0[0], pk[1] - p0[1]) < W * 0.55) ctx.lineTo(pk[0], pk[1]);
         }
       }
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 1. ANCHORED HINTERLAND SETTLEMENT NETWORKS & AGRICULTURAL CLEARINGS (ZERO rigid sliding!)
-    //    - Each village k is permanently anchored to its own fixed geographic coordinates along the expansion gradient (la0->la1);
-    //      as archaeological population grows, earlier villages stay put while NEW frontier villages spawn outward!
-    //    - Includes Anatolian Neolithic farmers (Starčevo/Vinča/LBK/Cardial), Nordic Bronze Age -> Vendel & Old Norse Petty Kingdoms,
-    //      Germanic, Balto-Slavic & Celtic continuums, with smooth cubic mass-conserving tributaries merging into migration tails!
+    // 1. ANCHORED GLOBAL HINTERLAND SETTLEMENT NETWORKS & AGRICULTURAL CLEARINGS (ZERO rigid sliding!)
+    //    Covers Europe (Anatolian Neolithic -> Yamnaya admixture -> Nordic/Germanic/Slavic/Celtic),
+    //    Green Sahara -> North/East/South African dispersal + Bantu seeded settlements, and East Asian Neolithic hearths!
     const hinterlands = [
-      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -2600 BCE, mixed by Yamnaya/Corded Ware admixture ~3000 BCE!)
-      ["Anatolian / Aegean Neolithic", -6800, -3000, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [186,164,104], 3,  null, null],
-      ["Starčevo / Vinča Farmers",     -6200, -3200, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [182,166,108], 5,  null, [-3300, -2600, "admixture", [244,63,94]]],
-      ["LBK & Cardial Farmers",        -5600, -2600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [176,168,112], 7,  null, [-3000, -2400, "admixture", [244,63,94]]],
+      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -1600 BCE; persists & intermixes with Yamnaya rather than vanishing!)
+      ["Anatolian / Aegean Neolithic", -6800, -1800, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [202,174,104], 3,  null, null],
+      ["Starčevo / Vinča Farmers",     -6200, -1600, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [198,172,108], 5,  null, [-3200, -2000, "admixture", [244,63,94]]],
+      ["LBK & Cardial Farmers",        -5600, -1600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [192,170,112], 7,  null, [-2900, -1900, "admixture", [244,63,94]]],
+      // Green Sahara Pastoral Hubs & Full Radial Dispersal (North -> Maghreb/Amazigh, East -> Nile/Kush, South -> Sahel/Mali/Nok!)
+      ["Green Sahara (Takarkori/Fezzan)",-8500,-3000, 24.8, 10.5, 26.5, 14.5, 2.8, 6.5, 10, 24, [156,192,126], 161, ["sahara_pump_nile", 0], null],
+      ["Mega-Lake Chad & Wadi Howar",  -8000, -2400, 15.5, 15.5, 17.2, 24.5, 2.6, 6.5, 10, 22, [148,188,134], 163, ["sahara_pump_nile", 1], null],
+      ["Proto-Amazigh & Garamantes",   -3400,   200, 32.5,  6.5, 34.8, -3.5, 2.4, 7.5, 12, 26, [208,170,104], 167, null, [-850, 100, "admixture", [96,158,218]]],
+      ["Dhar Tichitt & Niger Delta",   -2200,  1050, 18.0, -9.5, 14.5, -4.0, 2.4, 5.5, 10, 24, [212,164, 96], 173, null, null],
+      ["Nok & Forest Ironworkers",     -1500,  1050,  9.5,  8.0,  6.8,  5.5, 2.2, 4.5, 10, 22, [204,152, 92], 179, null, null],
+      ["Kerma / Kush & Pre-Aksum",     -3200,   350, 19.5, 30.5, 14.5, 38.5, 2.4, 5.0, 10, 22, [214,172, 98], 181, null, null],
+      // Bantu Expansion Seeded Settlements (-1500 BCE -> 1500 CE)
+      ["Cameroon-Congo Bantu Hearth",  -1600,   600,  4.5, 11.5, -1.5, 16.5, 2.6, 4.8, 10, 22, [186,154,104], 191, ["bantu_east_south", 0], null],
+      ["Great Lakes Urewe Ironworkers", -800,  1400,  0.5, 30.5, -3.5, 32.5, 2.6, 4.2, 10, 24, [192,158,102], 193, ["bantu_east_south", 1], null],
+      ["Zambezi & Swahili Iron Age",     100,  1500,-12.0, 35.0,-20.0, 30.8, 3.2, 5.0, 10, 24, [196,162, 98], 197, null, [900, 1450, "admixture", [68,196,164]]],
+      // China & East Asia Organic Neolithic Hearths (feeding into Shang -> Zhou -> Warring States -> Han!)
+      ["Yangshao / Longshan Hearth",   -5500, -1550, 34.8,109.5, 36.2,116.5, 2.0, 5.0, 12, 28, [218,142,102], 201, null, null],
+      ["Hemudu / Liangzhu Yangtze",    -5500, -1100, 30.5,120.2, 30.2,113.5, 1.8, 4.5, 10, 24, [210,148,108], 203, null, null],
       // Nordic Continuum: Battle-Axe/Corded Ware -> Nordic Bronze Age -> Vendel & Old Norse Petty Kingdoms -> Viking/Varangian Waves!
       ["Nordic Bronze Age",            -2100,  -550, 55.6, 11.2, 58.6, 14.5, 2.0, 4.0,  8, 18, [168,158,118], 11, null, null],
       ["Old Norse Petty Kingdoms",      -550,   920, 56.2, 10.6, 60.2, 16.5, 2.4, 5.4, 14, 28, [148,176,204], 17, ["viking_varangian", 0], null],
