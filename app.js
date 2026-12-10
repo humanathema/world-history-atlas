@@ -204,7 +204,7 @@ class AtlasApp {
     ]);
     const [hydeMetaRes, histRoadsRes, corrWRes, modTrRes] = await Promise.all([
       this.fetchRetry("data/hyde_clear.json"),
-      this.fetchRetry("data/hist_roads.json?v=2"),
+      this.fetchRetry("data/hist_roads.json?v=3"),
       this.fetchRetry("data/corridor_weights.json"),
       this.fetchRetry("data/modern_transport.json?v=2"),
     ]);
@@ -1946,9 +1946,10 @@ class AtlasApp {
       //     - 4 tapering tiers driven by BOTH segment span AND local HYDE rural/urban embedding density
       //       (hydeClear) so regions deeply embedded in a civilization bloom with rich space-filling
       //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
-      // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) — also kept as historic countryside roads in Europe/MENA at z >= 14!
+      // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) — pre-1845 macro/regional zoom ONLY (z < 48x)
+      //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
-      if (this.histRoads && (curYrH0 < 1845 || z >= 14.0) && z >= 1.1 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1845 && z >= 1.1 && z < 48.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
