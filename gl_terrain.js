@@ -874,7 +874,20 @@
       return mix(bgCol, rCol, clamp(0.80 + uPot * 0.14, 0.0, 0.94));
     }
 
-    // 1. AXIS-ALIGNED ARTERIAL CORRIDORS (crisp straight geometry — ZERO wavy domain warp!)
+    // 1. TIER-1 REGIONAL ENTRY SPINE (real uRoadSdfTex highway/Roman road/rail cutting cleanly into town!)
+    //    + AXIS-ALIGNED CIVIC TRUNKS (crisp straight geometry — ZERO wavy domain warp!)
+    if (uHasRoadSdf == 1 && zoom >= 110.0 && curYear >= -300.0) {
+      vec2 rUvC = clamp((gPos + 0.5) / uGridDims, 0.0, 1.0);
+      vec2 rSdfC = texture(uRoadSdfTex, rUvC).rg * 6.0;
+      float dRegC = curYear >= 1845.0 ? min(rSdfC.g, rSdfC.r + 1.4) : rSdfC.r;
+      float regHalfW = clamp(2.1 * uPixStep / max(zoom * 0.28, 1.0), 0.018, 0.095);
+      if (dRegC < regHalfW * 1.45) {
+        vec3 t1Core = curYear >= 1900.0 ? vec3(222.0, 218.0, 206.0) : vec3(228.0, 214.0, 180.0);
+        vec3 t1Case = curYear >= 1900.0 ? vec3(82.0, 80.0, 74.0) : vec3(108.0, 96.0, 74.0);
+        vec3 t1Col = (dRegC < regHalfW) ? t1Core : t1Case;
+        return mix(bgCol, t1Col, 0.94);
+      }
+    }
     float cM0 = cos(uMorphParams.x), sM0 = sin(uMorphParams.x);
     vec2 gRot = vec2(gPos.x * cM0 - gPos.y * sM0, gPos.x * sM0 + gPos.y * cM0);
     vec2 corP = gRot * 4.8;
@@ -918,14 +931,28 @@
     float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 
-    // Tier-1 Continuous Skeleton Street Network (100% of neighborhood seams -> clear High Streets & collector avenues!)
-    float skelW = clamp(0.022 + 0.016 * clamp((zoom - 180.0) / 800.0, 0.0, 1.0), 0.022, 0.040);
-    if (uPot > 0.18 && dEdgeM < skelW) {
-      bool isCurb = dEdgeM > skelW * 0.72;
-      vec3 artCol = curYear >= 1900.0
-        ? (isCurb ? vec3(132.0, 134.0, 126.0) : vec3(196.0, 192.0, 182.0))
-        : (isCurb ? vec3(168.0, 156.0, 132.0) : vec3(212.0, 200.0, 170.0));
-      return mix(bgCol, artCol, 0.90);
+    // Tier-2 Secondary Collector Boulevards (branching off Tier-1 regional spine; clearly narrower/softer than Tier-1, bolder than Tier-3!)
+    float t2Grid = clamp(uMorphParams.y, 0.0, 1.0);
+    if (uPot > 0.18 && zoom >= 115.0) {
+      if (t2Grid > 0.62 && curYear >= 1800.0) {
+        vec2 colP = gRot * 16.0;
+        vec2 colF = abs(fract(colP) - 0.5);
+        float dCol = min(colF.x, colF.y);
+        float colW = clamp(1.35 * uPixStep / max(zoom / 16.0, 1.0), 0.016, 0.052);
+        if (dCol < colW * 1.35) {
+          vec3 t2Col = (dCol < colW) ? vec3(186.0, 182.0, 170.0) : vec3(106.0, 104.0, 96.0);
+          return mix(bgCol, t2Col, 0.85);
+        }
+      } else {
+        float skelW = clamp(0.018 + 0.014 * clamp((zoom - 180.0) / 800.0, 0.0, 1.0), 0.018, 0.034);
+        if (dEdgeM < skelW) {
+          bool isCurb = dEdgeM > skelW * 0.72;
+          vec3 artCol = curYear >= 1900.0
+            ? (isCurb ? vec3(114.0, 114.0, 108.0) : vec3(186.0, 182.0, 172.0))
+            : (isCurb ? vec3(148.0, 138.0, 116.0) : vec3(204.0, 192.0, 162.0));
+          return mix(bgCol, artCol, 0.86);
+        }
+      }
     }
 
     // Soft organic round neighborhood parks (NO jagged Voronoi diamond polygon glitches!)
@@ -1005,8 +1032,9 @@
     float bldgDepth = isLeafy ? 0.14 : (regSt == 0 ? 0.26 : 0.20);
 
     if (dEdge < streetW) {
-      vec3 stCol = curYear >= 1900.0 ? vec3(128.0, 134.0, 124.0) : vec3(196.0, 184.0, 154.0);
-      return mix(bgCol, stCol, isLeafy ? 0.45 : 0.74);
+      // Tier-3 local residential lanes: distinctly quieter & narrower than Tier-1 & Tier-2 collectors!
+      vec3 stCol = curYear >= 1900.0 ? vec3(112.0, 114.0, 108.0) : vec3(164.0, 154.0, 130.0);
+      return mix(bgCol, stCol, isLeafy ? 0.38 : 0.62);
     }
 
     bool isCourtyard = (dEdge > streetW + bldgDepth);
