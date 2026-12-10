@@ -1783,7 +1783,7 @@ class AtlasApp {
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
-      if (e[3] && e[2] > 12) continue;
+      if (e[3] && e[2] > 28) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
       const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
       const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
@@ -1795,6 +1795,26 @@ class AtlasApp {
         if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
         pendingEdges.push([cost, e, nextPu]);
       }
+    }
+    // Also include native maritime sea-lane edges from this.world.edges so Greek/Phoenician coastal colonies
+    // grow organically along actual sea-lanes of the polity network instead of popping up as disconnected pockets!
+    const allWEdges = this.world.edges || [];
+    for (let i = 0; i < allWEdges.length; i++) {
+      const e = allWEdges[i];
+      if (!e[3]) continue; // sea-lanes only (overland already in globalBackbone)
+      const u = e[0], v = e[1];
+      if (this.isSynth[u] || this.isSynth[v]) continue;
+      const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
+      if (pu >= 9000 || pv >= 9000) continue;
+      const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
+      if (!(nextPu > 0 && nextPu < 9000 && nextPu === nextPv)) continue;
+      const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
+      const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
+      if (!uNextActive || !vNextActive) continue;
+      if (pu > 0 && pu === pv && activeNode[u] && activeNode[v]) continue;
+      if (pu === nextPu && activeNode[u]) hopByNode.set(u, 0);
+      if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
+      pendingEdges.push([(e[2] || 15) * 1.15, e, nextPu]);
     }
     // Sort by shortest cost so each newly acquired node strictly picks its single shortest persistent tree parent!
     pendingEdges.sort((a, b) => a[0] - b[0]);
@@ -6586,7 +6606,7 @@ class AtlasApp {
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
       const degSpan = Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat);
-      if (isCentersC && degSpan > (isSeaE ? 9.5 : 13.5)) continue;
+      if (isCentersC && degSpan > (isSeaE ? 24.0 : 13.5)) continue;
       const poly = e[5];
       const pts = [];
       if (poly && poly.length >= 2) {
@@ -9446,74 +9466,6 @@ class AtlasApp {
           ctx.strokeStyle = `rgba(249, 134, 62, ${ripA.toFixed(3)})`;
           ctx.lineWidth = 1.3;
           ctx.beginPath(); ctx.arc(tx, ty, ripR, 0, Math.PI * 2); ctx.stroke();
-        }
-      }
-    }
-    // 5. CUMULATIVE MEDITERRANEAN MARITIME COLONIZATION SPINE (-2200 -> -200 BCE):
-    //    Models early Mediterranean civilization growing sequentially & interlockingly BY SEA (port -> port):
-    //    Bronze Age Palace Sea-Lanes -> dims in 1200-950 BCE Collapse -> Phoenician Pan-Med Chain -> Greek Archaic Colonies -> Roman Synthesis!
-    if (yr >= -2200 && yr <= -150 && this.zoom >= 1.2 && this.zoom < 18.0) {
-      const medLinks = [
-        // [yStart, yFinish, yEnd, [lat0,lon0], [lat1,lon1], rgb, bend, collapseDim]
-        // Layer 1: Bronze Age Palace Sea-Lanes (Byblos/Egypt/Cyprus/Knossos/Mycenae/Troy)
-        [-2200, -1950, -900, [34.1,35.6], [31.2,30.0], [228,184,96],  0.14, true],  // Byblos -> Nile Delta
-        [-2100, -1850, -850, [34.1,35.6], [35.1,33.9], [228,184,96], -0.15, true],  // Byblos -> Cyprus
-        [-1950, -1700, -900, [35.1,33.9], [35.3,25.2], [228,184,96],  0.16, true],  // Cyprus -> Knossos (Crete)
-        [-1800, -1550, -950, [35.3,25.2], [37.7,22.8], [228,184,96], -0.14, true],  // Knossos -> Mycenae
-        [-1650, -1400, -1000,[37.7,22.8], [39.9,26.2], [228,184,96],  0.16, true],  // Mycenae -> Troy
-        [-1550, -1350, -1050,[35.3,25.2], [37.5,15.1], [228,184,96],  0.14, true],  // Knossos -> Sicily/S. Italy
-        // Layer 2: Phoenician Pan-Mediterranean Colonization Chain (Tyre -> Cyprus -> Malta -> Carthage -> Sicily/Sardinia -> Cadiz)
-        [-1050,  -950, -220, [33.3,35.2], [35.0,33.6], [234,174,76], -0.14, false], // Tyre -> Kition (Cyprus)
-        [ -980,  -880, -220, [35.0,33.6], [35.9,14.5], [234,174,76],  0.12, false], // Cyprus -> Malta
-        [ -860,  -800, -146, [35.9,14.5], [36.8,10.3], [234,174,76], -0.12, false], // Malta -> Carthage (814 BCE)
-        [ -810,  -750, -220, [36.8,10.3], [37.8,12.5], [234,174,76],  0.14, false], // Carthage -> Motya (W. Sicily)
-        [ -800,  -730, -220, [36.8,10.3], [39.2, 9.1], [234,174,76], -0.15, false], // Carthage -> Cagliari (Sardinia)
-        [ -820,  -740, -200, [36.8,10.3], [36.5,-6.3], [234,174,76],  0.10, false], // Carthage -> Gadir (Cadiz, Spain)
-        // Layer 3: Greek Archaic Maritime Colonization (Aegean -> Naples/Syracuse -> Marseille -> Cyrene & Black Sea)
-        [ -775,  -720, -220, [37.9,23.7], [40.8,14.2], [118,174,232], 0.14, false], // Athens/Euboea -> Cumae/Naples
-        [ -750,  -700, -210, [37.9,22.9], [37.1,15.3], [118,174,232], 0.12, false], // Corinth -> Syracuse (734 BCE)
-        [ -720,  -660, -220, [37.9,23.7], [41.0,29.0], [118,174,232],-0.14, false], // Aegean -> Byzantion
-        [ -660,  -580, -220, [41.0,29.0], [44.6,33.5], [118,174,232], 0.15, false], // Byzantion -> Crimea (Black Sea)
-        [ -640,  -590, -220, [35.3,25.2], [32.8,21.9], [118,174,232],-0.14, false], // Thera/Crete -> Cyrene (Libya)
-        [ -620,  -560, -200, [40.8,14.2], [43.3, 5.4], [118,174,232], 0.16, false], // Naples/Phocaea -> Massalia (Marseille 600 BCE)
-        [ -575,  -520, -200, [43.3, 5.4], [42.1, 3.1], [118,174,232], 0.14, false], // Massalia -> Emporion (Spain)
-      ];
-      for (const [yS, yF, yE, pA, pB, rgb, bend, cDim] of medLinks) {
-        if (yr < yS || yr > yE) continue;
-        const [x0, y0] = ll2s(pA[0], pA[1]);
-        const [x1, y1] = ll2s(pB[0], pB[1]);
-        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
-        const d = Math.hypot(x1 - x0, y1 - y0);
-        if (d > W * 0.55 || d < 4) continue;
-        const progM = Math.max(0.05, Math.min(1.0, (yr - yS) / Math.max(20, yF - yS)));
-        // Dim Bronze Age palace lanes gently during the 1200-950 BCE Bronze Age Collapse instead of erasing ports!
-        const collapseF = (cDim && yr >= -1200 && yr <= -900) ? 0.32 : 1.0;
-        const endFade = yr > yE - 60 ? Math.max(0.0, (yE - yr) / 60.0) : 1.0;
-        const opM = 0.72 * collapseF * endFade * zoomFade;
-        if (opM <= 0.03) continue;
-        const mx = (x0 + x1) * 0.5 - (y1 - y0) * bend;
-        const my = (y0 + y1) * 0.5 + (x1 - x0) * bend;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        const steps = 12;
-        const maxS = Math.max(1, Math.ceil(progM * steps));
-        let tipX = x0, tipY = y0;
-        for (let s = 1; s <= maxS; s++) {
-          const t = Math.min(progM, s / steps);
-          const mt = 1 - t;
-          tipX = mt * mt * x0 + 2 * mt * t * mx + t * t * x1;
-          tipY = mt * mt * y0 + 2 * mt * t * my + t * t * y1;
-          ctx.lineTo(tipX, tipY);
-        }
-        ctx.setLineDash([4, 4]);
-        ctx.lineWidth = Math.max(1.1, Math.min(2.0, 1.05 + this.zoom * 0.14));
-        ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${opM.toFixed(3)})`;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        // Persistent coastal colony port dot at destination once link arrives!
-        if (progM >= 0.95) {
-          ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(opM * 1.15).toFixed(3)})`;
-          ctx.beginPath(); ctx.arc(x1, y1, Math.max(1.8, Math.min(3.2, 1.8 + this.zoom * 0.18)), 0, Math.PI * 2); ctx.fill();
         }
       }
     }
