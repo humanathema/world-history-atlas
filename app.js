@@ -2844,8 +2844,13 @@ class AtlasApp {
         const inDarmcBox = z >= 2.2 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
         const inAlThBox = z >= 2.2 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
         const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
-        // Keep polity network persistent at ALL zoom levels wherever real roading doesn't replace it (NEVER vanishes on zoom-in!)
-        const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 12.0 ? 0.88 : 0.76);
+        // In modern era (1845+), modernTransport IS the unified network; in pre-1845 historical eras, smoothly downweight
+        // polityNetwork where DARMC/Al-Thurayya roads overlap instead of snapping it to 0.0 at z=2.2!
+        const spokeFade = (curYrNet >= 1845 && !!this.modernTransport)
+          ? 0.0
+          : ((hasRealPhysNet && netInRoadBox)
+            ? Math.max(0.48, 0.88 - Math.max(0, (z - 2.0) / 7.0) * 0.40)
+            : (z <= 12.0 ? 0.88 : 0.76));
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
