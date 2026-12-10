@@ -2084,8 +2084,8 @@ class AtlasApp {
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
             const score = span * 1.4 + dens * 0.48;
             const tier = score >= 0.72 ? 0 : (score >= 0.44 ? 1 : (score >= 0.22 ? 2 : 3));
-            if (tier === 2 && z < 5.0) continue;
-            if (tier === 3 && z < 14.0) continue;
+            if (tier === 2 && z < 0.7) continue;
+            if (tier === 3 && z < 8.0) continue;
             const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
             if (curYrH < yBuilt) continue;
             let rec = byPid.get(pid);
