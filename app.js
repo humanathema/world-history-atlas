@@ -2296,78 +2296,143 @@ class AtlasApp {
           : (curYrH0 < 1050 ? [184, 162, 128]
           : (curYrH0 < 1840 ? [216, 208, 192] : [226, 222, 214])));
 
-        // First: render 2-level hierarchical subsidiary urban streets (tier 3 avenues + tier 4 residential lanes) anchored to OSM arterials!
-        // Scales smoothly from regional city zoom (52x) up to true street zoom (500x+) so OSM arterials act as real district boundaries!
+        // First: render 2-level PLANAR (zero-overlap!) hierarchical subsidiary urban streets anchored to OSM arterials (z >= 52x)!
+        // Every tier-3 avenue and tier-4 cross-lane is ray-clipped against all visible OSM arterials and existing subsidiary streets
+        // so streets terminate cleanly at true T-junctions instead of crossing like pick-up sticks!
         if (z >= 52.0 && subStreetSeeds.length > 0) {
           const subFade = Math.min(1.0, (z - 52.0) / 38.0);
-          const subLenPx = Math.min(78, Math.max(11, 11 + Math.log2(z / 52.0) * 18.5));
-          ctx.save();
-          ctx.lineCap = "round";
-          // 1) Architectural building-block strips nestled neatly along the subsidiary avenues
-          ctx.lineWidth = Math.max(2.8, Math.min(11.0, subLenPx * 0.22));
-          ctx.strokeStyle = `rgba(154, 116, 92, ${(0.28 * subFade).toFixed(2)})`;
-          ctx.beginPath();
+          const subLenPx = Math.min(72, Math.max(12, 12 + Math.log2(z / 52.0) * 16.5));
+          // Collect all visible OSM arterial segments as planar boundary walls: [x0, y0, x1, y1, minX, maxX, minY, maxY]
+          const walls = [];
+          const pushWall = (x0, y0, x1, y1) => {
+            walls.push([x0, y0, x1, y1, x0 < x1 ? x0 : x1, x0 > x1 ? x0 : x1, y0 < y1 ? y0 : y1, y0 > y1 ? y0 : y1]);
+          };
+          for (const list of byGroup.values()) {
+            for (let i = 0; i < list.length; i++) {
+              const p = list[i];
+              let [px, py] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[1], p[0])) : this.projToScreen(p[0], p[1]);
+              for (let k = 2; k < p.length; k += 2) {
+                const [xk, yk] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k + 1], p[k])) : this.projToScreen(p[k], p[k + 1]);
+                if (Number.isFinite(px) && Number.isFinite(xk) && Math.hypot(xk - px, yk - py) <= maxJump) {
+                  if (!(px < -60 && xk < -60) && !(px > W + 60 && xk > W + 60) && !(py < -60 && yk < -60) && !(py > H + 60 && yk > H + 60)) {
+                    pushWall(px, py, xk, yk);
+                  }
+                }
+                px = xk; py = yk;
+              }
+            }
+          }
+          // Clip ray (ox, oy) -> (ox + dx, oy + dy) against all planar walls; returns best t in [0, 1]
+          const clipRay = (ox, oy, dx, dy) => {
+            let bestT = 1.0;
+            const rMinX = dx >= 0 ? ox : ox + dx, rMaxX = dx >= 0 ? ox + dx : ox;
+            const rMinY = dy >= 0 ? oy : oy + dy, rMaxY = dy >= 0 ? oy + dy : oy;
+            for (let i = 0; i < walls.length; i++) {
+              const w = walls[i];
+              if (w[5] < rMinX || w[4] > rMaxX || w[7] < rMinY || w[6] > rMaxY) continue;
+              const sx = w[2] - w[0], sy = w[3] - w[1];
+              const denom = dx * sy - dy * sx;
+              if (Math.abs(denom) < 1e-6) continue;
+              const qx = w[0] - ox, qy = w[1] - oy;
+              const t = (qx * sy - qy * sx) / denom;
+              if (t <= 0.04 || t >= bestT) continue;
+              const u = (qx * dy - qy * dx) / denom;
+              if (u >= -0.02 && u <= 1.02) bestT = t;
+            }
+            return bestT;
+          };
+
           const tier3Paths = [];
           const tier4Paths = [];
+          const rootGrid = new Set(); // Enforce clean minimum spacing (~26px) between branch roots!
+          const rootCell = Math.max(22, Math.min(34, subLenPx * 0.45));
           for (let si = 0; si < subStreetSeeds.length; si++) {
             const p = subStreetSeeds[si];
             const nPts = p.length >> 1;
-            const step = Math.max(1, Math.floor(nPts / (z >= 180 ? 7 : 4)));
+            const step = Math.max(1, Math.floor(nPts / (z >= 180 ? 6 : 3)));
             for (let k = 0; k < nPts - 1; k += step) {
               const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k * 2 + 1], p[k * 2])) : this.projToScreen(p[k * 2], p[k * 2 + 1]);
               const [x1, y1] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[(k + 1) * 2 + 1], p[(k + 1) * 2])) : this.projToScreen(p[(k + 1) * 2], p[(k + 1) * 2 + 1]);
-              if (!Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -45 || x0 > W + 45 || y0 < -45 || y0 > H + 45) continue;
+              if (!Number.isFinite(x0) || !Number.isFinite(x1) || x0 < -40 || x0 > W + 40 || y0 < -40 || y0 > H + 40) continue;
               const segL = Math.hypot(x1 - x0, y1 - y0);
-              if (segL < 5 || segL > maxJump) continue;
+              if (segL < 14 || segL > maxJump) continue;
               const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+              const rk = `${Math.round(mx / rootCell)},${Math.round(my / rootCell)}`;
+              if (rootGrid.has(rk)) continue;
+              rootGrid.add(rk);
               const nx = -(y1 - y0) / segL, ny = (x1 - x0) / segL;
               const tx = (x1 - x0) / segL, ty = (y1 - y0) / segL;
               const h1 = hash2(si, k, 701);
-              const sides = z >= 160 ? [-1, 1] : [h1 > 0.5 ? 1 : -1];
+              const sides = z >= 180 ? [-1, 1] : [h1 > 0.5 ? 1 : -1];
               for (const side of sides) {
-                const L = subLenPx * (0.55 + hash2(si, k + side * 3, 733) * 0.65);
-                const ex = mx + nx * side * L, ey = my + ny * side * L;
-                ctx.moveTo(mx, my); ctx.lineTo(ex, ey);
+                const L = subLenPx * (0.62 + hash2(si, k + side * 3, 733) * 0.58);
+                const dx = nx * side * L, dy = ny * side * L;
+                const tHit = clipRay(mx, my, dx, dy);
+                const effL = L * tHit;
+                if (effL < 9) continue;
+                const ex = mx + dx * tHit, ey = my + dy * tHit;
                 tier3Paths.push([mx, my, ex, ey]);
-                // Tier-4 residential cross-lanes branching off the tier-3 avenue (z >= 85x)
-                if (z >= 85.0) {
-                  const nCross = z >= 220.0 ? 2 : 1;
+                pushWall(mx, my, ex, ey);
+                // Tier-4 planar cross-lanes branching left & right off the tier-3 avenue (z >= 95x)
+                if (z >= 95.0 && effL >= 18) {
+                  const nCross = (z >= 240.0 && effL >= 42) ? 2 : 1;
                   for (let ci = 1; ci <= nCross; ci++) {
-                    const f = ci / (nCross + 0.5);
-                    const cx = mx + nx * side * (L * f), cy = my + ny * side * (L * f);
-                    const cL = L * (0.42 + 0.22 * hash2(si, k * 5 + ci, 757));
-                    ctx.moveTo(cx - tx * cL, cy - ty * cL); ctx.lineTo(cx + tx * cL, cy + ty * cL);
-                    tier4Paths.push([cx - tx * cL, cy - ty * cL, cx + tx * cL, cy + ty * cL]);
+                    const f = ci / (nCross + 0.55);
+                    const cx = mx + dx * tHit * f, cy = my + dy * tHit * f;
+                    const cL = Math.min(effL * 0.65, L * 0.52);
+                    for (const cSide of [-1, 1]) {
+                      const cdx = tx * cSide * cL, cdy = ty * cSide * cL;
+                      const ct = clipRay(cx, cy, cdx, cdy);
+                      if (cL * ct >= 7) {
+                        const cex = cx + cdx * ct, cey = cy + cdy * ct;
+                        tier4Paths.push([cx, cy, cex, cey]);
+                        pushWall(cx, cy, cex, cey);
+                      }
+                    }
                   }
                 }
               }
             }
           }
-          ctx.stroke();
-          // 2) Tier-4 fine residential lanes (thinner than tier-3!)
+
+          ctx.save();
+          ctx.lineCap = "round";
+          // 1) Subtle architectural building-block strips along planar tier-3 avenues
+          if (tier3Paths.length) {
+            ctx.lineWidth = Math.max(2.6, Math.min(9.5, subLenPx * 0.16));
+            ctx.strokeStyle = `rgba(154, 116, 92, ${(0.24 * subFade).toFixed(2)})`;
+            ctx.beginPath();
+            for (let i = 0; i < tier3Paths.length; i++) {
+              ctx.moveTo(tier3Paths[i][0], tier3Paths[i][1]); ctx.lineTo(tier3Paths[i][2], tier3Paths[i][3]);
+            }
+            ctx.stroke();
+          }
+          // 2) Tier-4 fine planar residential cross-lanes
           if (tier4Paths.length) {
-            ctx.lineWidth = Math.max(0.65, 0.42 * wScaleO) + 0.7;
+            ctx.lineWidth = Math.max(0.65, 0.40 * wScaleO) + 0.7;
             ctx.strokeStyle = `rgba(48, 44, 38, ${(0.34 * subFade).toFixed(2)})`;
             ctx.beginPath();
             for (let i = 0; i < tier4Paths.length; i++) {
               ctx.moveTo(tier4Paths[i][0], tier4Paths[i][1]); ctx.lineTo(tier4Paths[i][2], tier4Paths[i][3]);
             }
             ctx.stroke();
-            ctx.lineWidth = Math.max(0.55, 0.42 * wScaleO);
+            ctx.lineWidth = Math.max(0.55, 0.40 * wScaleO);
             ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.58 * subFade).toFixed(2)})`;
             ctx.stroke();
           }
-          // 3) Tier-3 local collector avenues (clearly heavier than tier-4, lighter than OSM tier-2!)
-          ctx.lineWidth = Math.max(1.2, 0.62 * wScaleO) + 1.0;
-          ctx.strokeStyle = `rgba(46, 42, 36, ${(0.46 * subFade).toFixed(2)})`;
-          ctx.beginPath();
-          for (let i = 0; i < tier3Paths.length; i++) {
-            ctx.moveTo(tier3Paths[i][0], tier3Paths[i][1]); ctx.lineTo(tier3Paths[i][2], tier3Paths[i][3]);
+          // 3) Tier-3 planar collector avenues
+          if (tier3Paths.length) {
+            ctx.lineWidth = Math.max(1.2, 0.60 * wScaleO) + 1.0;
+            ctx.strokeStyle = `rgba(46, 42, 36, ${(0.48 * subFade).toFixed(2)})`;
+            ctx.beginPath();
+            for (let i = 0; i < tier3Paths.length; i++) {
+              ctx.moveTo(tier3Paths[i][0], tier3Paths[i][1]); ctx.lineTo(tier3Paths[i][2], tier3Paths[i][3]);
+            }
+            ctx.stroke();
+            ctx.lineWidth = Math.max(0.85, 0.56 * wScaleO);
+            ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.78 * subFade).toFixed(2)})`;
+            ctx.stroke();
           }
-          ctx.stroke();
-          ctx.lineWidth = Math.max(0.85, 0.58 * wScaleO);
-          ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.76 * subFade).toFixed(2)})`;
-          ctx.stroke();
           ctx.restore();
         }
 
