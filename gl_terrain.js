@@ -84,6 +84,7 @@
   uniform float uMetroDensFy;
   uniform vec4 uMorphParams;                // (axisRad, gridness, blkScale, isPort) from 64-city empirical study
   uniform vec4 uMorphCenter;                // (centerGx, centerGy, planType, cbdRadiusG) — 4-byte city plan DNA!
+  uniform float uTiltDeg;                   // Discrete 2.5D tilt angle: 90 (top-down), 60, 45, 30 (oblique)
 
   float hash2(int x, int y, int s) {
     uint h = uint(x) * 374761393u ^ uint(y) * 668265263u ^ uint(s) * 1442695041u;
@@ -645,6 +646,38 @@
     vec2 sxTop = vec2(qBot.x, uRes.y - qBot.y);
 
     vec2 g = sampleGridCoords(sxTop);
+    bool isTiltFacade = false;
+    float tiltCos = 0.0;
+    if (uTiltDeg < 89.0) {
+      tiltCos = cos(uTiltDeg * 0.01745329);
+      float maxLiftPx = min(76.0, (16.0 + log2(max(1.0, uZoom)) * 8.5) * tiltCos);
+      float stepPx = maxLiftPx / 14.0;
+      for (int stp = 14; stp >= 1; stp--) {
+        float dy = float(stp) * stepPx;
+        vec2 gc = sampleGridCoords(sxTop + vec2(0.0, dy));
+        if (gc.x < 0.0 || gc.x >= uGridDims.x - 1.0 || gc.y < 0.0 || gc.y >= uGridDims.y - 1.0) continue;
+        vec4 tc = texelFetch(uTerrainTex, ivec2(floor(gc)), 0) * 255.0;
+        float hNorm = (tc.r > 1.5) ? clamp((tc.g - 10.0) / 185.0, 0.0, 1.0) : 0.0;
+        // Also extrude flagship city_hf building & monument heights at street zoom!
+        if (uHasCoreHf == 1 && uZoom >= 80.0) {
+          float cuf = (gc.x - uCoreBounds.x) * uCoreBounds.z;
+          float cvf = (gc.y - uCoreBounds.y) * uCoreBounds.w;
+          if (cuf >= 0.0 && cuf <= 1.0 && cvf >= 0.0 && cvf <= 1.0) {
+            ivec2 ccd = ivec2(uCoreDims);
+            float cR = length((vec2(cuf, cvf) - 0.5) * 2.0);
+            float cFeath = clamp(1.0 - max(0.0, cR - 0.56) / 0.40, 0.0, 1.0);
+            float bH = texelFetch(uCoreHfTex, clamp(ivec2(floor(cuf * uCoreDims.x), floor(cvf * uCoreDims.y)), ivec2(0), ccd - 1), 0).g;
+            hNorm = max(hNorm, bH * 0.85 * cFeath);
+          }
+        }
+        float hPx = hNorm * maxLiftPx;
+        if (hPx >= dy) {
+          g = gc;
+          isTiltFacade = (hPx - dy) > (stepPx * 0.65);
+          break;
+        }
+      }
+    }
     float gx = g.x, gy = g.y;
     int cols = int(uGridDims.x), rows = int(uGridDims.y);
 
@@ -1471,6 +1504,13 @@
       }
     }
 
+    if (uTiltDeg < 89.0) {
+      // Shaded south-facing 2.5D extruded mountain cliffs & building walls + subtle atmospheric horizon mist!
+      if (isTiltFacade) col *= vec3(0.76, 0.78, 0.85);
+      float skyMist = clamp((0.24 - sxTop.y / max(1.0, uRes.y)) / 0.24, 0.0, 1.0) * tiltCos * 0.34;
+      col = mix(col, vec3(156.0, 182.0, 210.0), skyMist);
+    }
+
     outColor = vec4(clamp(col, 0.0, 255.0) / 255.0, 1.0);
   }`;
 
@@ -1502,7 +1542,7 @@
         "uFabricAtlas", "uHasFabricAtlas",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
-        "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMorphParams", "uMorphCenter"
+        "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMorphParams", "uMorphCenter", "uTiltDeg"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
 
@@ -1817,6 +1857,7 @@
       gl.uniform4f(u.uMorphParams, mp[0], mp[1], mp[2], mp[3]);
       const mc = app.activeMorphCenter || [-9999.0, -9999.0, 0.0, 0.0];
       gl.uniform4f(u.uMorphCenter, mc[0], mc[1], mc[2], mc[3]);
+      gl.uniform1f(u.uTiltDeg, app.tiltDeg || 90.0);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       ctx.drawImage(this.canvas, 0, 0);

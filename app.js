@@ -99,6 +99,7 @@ class AtlasApp {
     this.globeLon = 28.0;            // 3D rotatable globe center longitude (deg)
     this.globeLat = 26.0;            // 3D rotatable globe center latitude (deg)
     this.globeRoll = 0.0;            // Shift+drag heading rotation (deg)
+    this.tiltDeg = 90;               // Stage 1: Discrete 2.5D tilt angle (90, 60, 45, 30)
     this.camX = 600;
     this.camY = 225;
     this.zoom = 1.1;        // screen pixels per projected cell
@@ -3307,9 +3308,14 @@ class AtlasApp {
     return this.latLonToProj(lat, lon);
   }
 
-  // Convert screen <-> source lat/lon grid coordinates
+  // Convert screen <-> source lat/lon grid coordinates (with discrete 2.5D orthographic tilt foreshortening!)
   screenToGrid(sx, sy) {
-    const [px, py] = this.screenToProj(sx, sy);
+    let syAdj = sy;
+    if (this.tiltDeg && this.tiltDeg < 89 && this.projection !== "globe") {
+      const cy = (this.H || this.canvas.clientHeight || 760) * 0.5;
+      syAdj = cy + (sy - cy) / Math.sin(this.tiltDeg * Math.PI / 180);
+    }
+    const [px, py] = this.screenToProj(sx, syAdj);
     if (this.projection === "equirect") return [px, py];
     const ll = this.projToLatLon(px, py);
     if (!ll) return [-9999, -9999];
@@ -3322,7 +3328,12 @@ class AtlasApp {
 
   gridToScreen(gx, gy) {
     const [px, py] = this.gridToProj(gx, gy);
-    return this.projToScreen(px, py);
+    const [sx, sy] = this.projToScreen(px, py);
+    if (this.tiltDeg && this.tiltDeg < 89 && this.projection !== "globe") {
+      const cy = (this.H || this.canvas.clientHeight || 760) * 0.5;
+      return [sx, cy + (sy - cy) * Math.sin(this.tiltDeg * Math.PI / 180)];
+    }
+    return [sx, sy];
   }
 
   getNodeName(nd, year) {
@@ -5710,7 +5721,7 @@ class AtlasApp {
     const W = this.canvas.width;
     const H = this.canvas.height;
     const o = this.opts;
-    const staticKey = `${W}x${H}|${this.projection}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
+    const staticKey = `${W}x${H}|${this.projection}|${this.tiltDeg}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
       // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
@@ -9121,6 +9132,29 @@ class AtlasApp {
     document.getElementById("btnZoomIn").addEventListener("click", () => {
       this.zoom = Math.min(32000, this.zoom * 1.45);
       this.render();
+    });
+    // Stage 1: Discrete 2.5D Pixel-Art Tilt Controls (90° Top-Down, 60°, 45°, 30° Oblique!)
+    const setTilt = (deg) => {
+      this.tiltDeg = deg;
+      if (deg < 90 && this.projection === "globe") {
+        const g = this.world.grid;
+        this.projection = "equirect";
+        this.camX = ((this.globeLon - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1);
+        this.camY = ((this.globeLat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1);
+        const ps = document.getElementById("projSelect");
+        if (ps) ps.value = "equirect";
+      }
+      document.querySelectorAll(".btn-tilt").forEach((b) => b.classList.toggle("active", Number(b.dataset.tilt) === deg));
+      this.staticFrameKey = null;
+      this.render();
+    };
+    document.querySelectorAll(".btn-tilt").forEach((b) => b.addEventListener("click", () => setTilt(Number(b.dataset.tilt))));
+    window.addEventListener("keydown", (e) => {
+      if (!e.shiftKey) return;
+      const steps = [90, 60, 45, 30];
+      const idx = steps.indexOf(this.tiltDeg);
+      if (e.key === "ArrowDown" && idx >= 0 && idx < steps.length - 1) { e.preventDefault(); setTilt(steps[idx + 1]); }
+      else if (e.key === "ArrowUp" && idx > 0) { e.preventDefault(); setTilt(steps[idx - 1]); }
     });
     document.getElementById("btnZoomOut").addEventListener("click", () => {
       this.zoom = Math.max(0.9, this.zoom / 1.45);

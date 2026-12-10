@@ -132,6 +132,13 @@ html, body, #app {
   color: #fff;
 }
 
+.btn-tilt.active {
+  background: rgba(244, 162, 97, 0.25);
+  border-color: #f4a261;
+  color: #ffd8b1;
+  font-weight: 700;
+}
+
 .hud-left {
   top: 72px;
   left: 12px;
