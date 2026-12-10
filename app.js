@@ -1825,7 +1825,8 @@ class AtlasApp {
     const cache = this.buildPolityNetworkCache();
     const isNet = this.visualStyle === "network" || this.visualStyle === "centers";
     const isCenters = this.visualStyle === "centers";
-    const lineageBlend = isCenters ? Math.max(0.0, Math.min(1.0, (10.5 - this.zoom) / 5.0)) : 0.0;
+    // Keep unified Shifting Centers lineage colors consistent at ALL zooms (never revert to legacy Cliopatria rainbow above 10.5x!)
+    const lineageBlend = isCenters ? 1.0 : 0.0;
     const getStyleRgb = (pid, origRgb, lon = 15, lat = 42) => {
       if (!origRgb) return null;
       if (lineageBlend <= 0.02 || !pid || pid >= 9000) return origRgb;
@@ -2209,16 +2210,19 @@ class AtlasApp {
           });
         }
         const polPixO = this.curPolGrid;
-        const roadBlendO = z <= 14 ? 0.0 : Math.min(1.0, (z - 14) / 48.0);
-        const wScaleO = z <= 28 ? zScale : Math.min(3.4, 1.0 + Math.log2(z / 28.0) * 0.52);
-        const tierW = [Math.max(1.8, 2.2 * wScaleO), Math.max(1.2, 1.45 * wScaleO), Math.max(0.85, 1.05 * wScaleO)];
-        const tierOp = [0.95, 0.86, 0.76];
+        const roadBlendO = z <= 26 ? 0.0 : Math.min(1.0, (z - 26) / 60.0);
+        // Clean, restrained road thickness & zoom gating so regional OSM county packs NEVER form bloated white tangles at 7x-84x!
+        const wScaleO = z <= 40 ? Math.max(0.55, zScale * 0.65) : Math.min(2.1, 0.72 + Math.log2(z / 40.0) * 0.35);
+        const tierW = [Math.max(1.2, 1.55 * wScaleO), Math.max(0.85, 1.05 * wScaleO), Math.max(0.6, 0.75 * wScaleO)];
+        const tierOp = [0.92, 0.82, 0.68];
         const byPidTier = new Map();
         const rawList = this.osmRegRoads.roads;
         for (let i = 0; i < rawList.length; i++) {
           const tier = rawList[i][0];
-          if (tier === 1 && z < 3.2) continue;
-          if (tier === 2 && z < 8.0) continue;
+          // Gate county-level OSM arterials to regional/city zoom so they blend seamlessly instead of forming a dense blob at 7x-44x!
+          if (tier === 0 && z < 18.0) continue;
+          if (tier === 1 && z < 48.0) continue;
+          if (tier === 2 && z < 95.0) continue;
           if (isGlobeO) {
             const flat = rawList[i][1];
             const n = flat.length >> 1;
@@ -2249,7 +2253,8 @@ class AtlasApp {
         ctx.lineCap = "round"; ctx.lineJoin = "round";
         for (const [key, list] of byPidTier.entries()) {
           const tier = key & 3, pid = key >> 2;
-          const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+          const rawRgbO = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+          const rgb = getStyleRgb(pid, rawRgbO, -1.5, 51.7) || rawRgbO;
           ctx.beginPath();
           for (let i = 0; i < list.length; i++) {
             const p = list[i];
@@ -2559,6 +2564,12 @@ class AtlasApp {
             else minorList.push(te.e);
           }
           const domScale = Math.max(0.78, Math.min(1.38, 0.78 + Math.log1p(net.nCities) * 0.14));
+          // Multi-dimensional civilizational encoding:
+          // - Thickness: population/wealth (Western Europe deliberately thinner 500-1350 CE while Islamic Golden Age & Byzantium shine!)
+          // - Brightness/core glow: literacy & scientific potency
+          // - Outline/drop-shadow color: military & industrial technology (Bronze -> Iron -> Steppe Stirrup -> Gunpowder -> Industrial Steel/Smoke -> Electrification!)
+          const techProf = this.getEraTechProfile(net.name || "", capLon, capLat, curYrNet, net.isSteppe);
+          const effDom = domScale * techProf.wealthMul;
           const drawTier = (list, lw, op, hasCore) => {
             if (!list.length || !traceSmoothEdges(list)) return;
             if (roadMix > 0.12) {
@@ -2571,12 +2582,29 @@ class AtlasApp {
                 ctx.stroke();
               }
             } else if (caseMul > 0.08) {
-              ctx.lineWidth = lw + (hasCore ? 2.4 : 1.7);
-              ctx.strokeStyle = `rgba(4, 8, 14, ${((hasCore ? 0.82 : 0.66) * caseMul).toFixed(2)})`;
-              ctx.stroke();
+              // Military & Industrial tech outline (Bronze / Silvery-Iron / Stirrup-Brown / Gunpowder-Black / Industrial Steel-on-Black!)
+              if (techProf.isIndustrial && hasCore) {
+                ctx.save();
+                ctx.translate(0, 1.3);
+                ctx.lineWidth = lw + 2.6;
+                ctx.strokeStyle = `rgba(12, 14, 18, ${(0.88 * caseMul).toFixed(2)})`; // Black coal-smoke underside
+                ctx.stroke();
+                ctx.translate(0, -2.4);
+                ctx.lineWidth = lw + 1.8;
+                ctx.strokeStyle = `rgba(158, 174, 190, ${(0.76 * caseMul).toFixed(2)})`; // Steel-grey upper rim
+                ctx.stroke();
+                ctx.restore();
+              } else {
+                ctx.lineWidth = lw + (hasCore ? 2.5 : 1.8);
+                ctx.strokeStyle = `rgba(${techProf.outR}, ${techProf.outG}, ${techProf.outB}, ${((hasCore ? 0.84 : 0.68) * caseMul).toFixed(2)})`;
+                ctx.stroke();
+              }
             }
+            const litR = Math.min(255, Math.round(r * techProf.brightMul));
+            const litG = Math.min(255, Math.round(g * techProf.brightMul));
+            const litB = Math.min(255, Math.round(b * techProf.brightMul));
             ctx.lineWidth = lw;
-            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(${litR}, ${litG}, ${litB}, ${(op * alphaMul * techProf.opMul).toFixed(2)})`;
             ctx.stroke();
             // Parallel banded dual-influence strand (solid parallel band alongside dominant trunk; thickness = relative influence!)
             if (braidRgb && roadMix < 0.45 && op >= 0.70) {
@@ -2591,15 +2619,27 @@ class AtlasApp {
               ctx.stroke();
               ctx.restore();
             } else if (hasCore && alphaMul > 0.45 && roadMix < 0.45) {
-              ctx.lineWidth = Math.max(0.8, lw * 0.30);
-              ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.78 * alphaMul * (1 - roadMix)).toFixed(2)})`;
-              ctx.stroke();
+              // Literacy & Science inner luminance core (+ subtle electric cyan flicker in Electrification era 1905+!)
+              if (techProf.isElectric) {
+                const elecP = (performance.now() * 0.0022) % 1.0;
+                ctx.save();
+                ctx.setLineDash([5, 19]);
+                ctx.lineDashOffset = -elecP * 24;
+                ctx.lineWidth = Math.max(0.85, lw * 0.32);
+                ctx.strokeStyle = `rgba(186, 242, 255, ${(0.82 * alphaMul * (1 - roadMix)).toFixed(2)})`;
+                ctx.stroke();
+                ctx.restore();
+              } else if (techProf.sciGlow > 0.35) {
+                ctx.lineWidth = Math.max(0.8, lw * 0.30);
+                ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(techProf.sciGlow * alphaMul * (1 - roadMix)).toFixed(2)})`;
+                ctx.stroke();
+              }
             }
           };
           // Distal twigs soft & delicate -> mid branches balanced -> proximal core trunks bold & vivid!
-          drawTier(minorList, Math.max(0.75, Math.min(1.8, 0.92 * zScale * wBoost * domScale)), 0.58, false);
-          drawTier(branchList, Math.max(1.25, Math.min(3.0, 1.68 * zScale * wBoost * domScale)), 0.86, false);
-          drawTier(trunkList, Math.max(1.9, Math.min(4.8, 2.75 * zScale * wBoost * domScale)), 1.0, true);
+          drawTier(minorList, Math.max(0.70, Math.min(1.8, 0.90 * zScale * wBoost * effDom)), 0.58, false);
+          drawTier(branchList, Math.max(1.15, Math.min(3.0, 1.65 * zScale * wBoost * effDom)), 0.86, false);
+          drawTier(trunkList, Math.max(1.70, Math.min(4.8, 2.70 * zScale * wBoost * effDom)), 1.0, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -6210,6 +6250,7 @@ class AtlasApp {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       this.drawShiftingCenters(this.ctx, W, H);
       this.drawHinterlandAndNomadClusters(this.ctx, W, H);
+      this.drawKnowledgeAndResourceFlows(this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
@@ -7331,6 +7372,7 @@ class AtlasApp {
     this.drawBayesianOverlays(ctx, W, H);
     this.drawShiftingCenters(ctx, W, H);
     this.drawHinterlandAndNomadClusters(ctx, W, H);
+    this.drawKnowledgeAndResourceFlows(ctx, W, H);
     // 6f. Crisp Monument Name Labels & Paris Arrondissements (all genuine monument & outer-city feature footprints render
     //     as true world-aligned 3D pixel-art heightfields inside gl_terrain.js, never clashing with city_hf!)
     if (this.zoom >= 95 && this.mode !== "plague" && !this.isPrehistActive()) {
@@ -8095,7 +8137,12 @@ class AtlasApp {
     const nm = (name || "").toLowerCase();
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
     // Continuous zero-jump institutional lineages (no sudden snap on Cliopatria renames!):
-    // 1. Roman Republic / Roman Empire -> Eastern Roman Empire -> Byzantine Empire (gradual Greco-Roman drift 330->650 CE!)
+    // 1. Continuous Fertile Crescent -> Hellenistic (Seleucid/Ptolemaic/Greco-Bactrian) -> Classical Mediterranean bridge
+    //    (fixes the arbitrary Cliopatria color jump between Near Eastern gold and Hellenistic/Mediterranean polities!)
+    if (/(seleuc|ptolem|greco-bactr|antigon|pergamon|pontus|lydia|phrygia)/.test(nm)) {
+      return [176, 174, 156]; // Greco-Near-Eastern Gold-Blue synthesis
+    }
+    // 1b. Roman Republic / Roman Empire -> Eastern Roman Empire -> Byzantine Empire (gradual Greco-Roman drift 330->650 CE!)
     if (/(^roman |eastern roman|western roman|byzant)/.test(nm)) {
       const hellenT = yr <= 330 ? 0.0 : Math.min(1.0, (yr - 330) / 320.0);
       return [
@@ -8164,6 +8211,10 @@ class AtlasApp {
   // - Post-Reconquista Spain/Portugal: enduring Andalusian/Islamic emerald-teal strand (strongest in Andalusia/South, fading over centuries)
   getBraidSubstrate(name, yr, lon = 10, lat = 42) {
     const nm = (name || "").toLowerCase();
+    // 0. Classical Greece, Hellenistic Kingdoms & Early Rome inheriting Fertile Crescent / Phoenician writing, astronomy & urbanism
+    if (yr >= -900 && yr <= 150 && /(greek|athen|sparta|macedon|seleuc|ptolem|pergamon|roman republic|etrusc)/.test(nm)) {
+      return [224, 174, 86, yr < -200 ? 0.68 : 0.44]; // Enduring Fertile Crescent / Phoenician gold band
+    }
     // 1. Roman Gaul (-50 -> 450 CE): enduring Celtic/Gallic substrate beneath Roman blue (stronger north of Narbonensis)
     if (yr >= -50 && yr <= 460 && /(^roman |western roman)/.test(nm) && lon >= -5 && lon <= 8 && lat >= 44.5 && lat <= 51.5) {
       const gallicStr = lat >= 47.0 ? 0.56 : 0.34;
@@ -8688,6 +8739,124 @@ class AtlasApp {
     ctx.restore();
   }
 
+  getEraTechProfile(name, lon, lat, yr, isSteppe) {
+    // Encodes military/industrial tech in the outline/shadow, wealth in thickness, and literacy/science in brightness!
+    const isWestEu = lon >= -10 && lon <= 16 && lat >= 36 && lat <= 58;
+    const isIslamCore = lon >= -8 && lon <= 68 && lat >= 22 && lat <= 42 && yr >= 650 && yr <= 1380;
+    const isByz = /(byzant|eastern roman)/.test((name || "").toLowerCase());
+    const isChinaCore = lon >= 100 && lon <= 125 && lat >= 20 && lat <= 42;
+    let wealthMul = 1.0, brightMul = 1.0, opMul = 1.0, sciGlow = 0.65;
+    // Early/High Middle Ages (500-1350 CE): Western Europe visibly thinner & dimmer while Islamic Golden Age, Byzantium & Tang/Song China shine!
+    if (isWestEu && yr >= 500 && yr <= 1350) {
+      wealthMul = 0.72; brightMul = 0.80; opMul = 0.78; sciGlow = 0.25;
+    } else if ((isIslamCore || isByz) && yr >= 700 && yr <= 1350) {
+      wealthMul = 1.18; brightMul = 1.16; sciGlow = 0.92;
+    } else if (isWestEu && yr >= 1450) {
+      // Renaissance & Industrial brightening of Western Europe!
+      const renT = Math.min(1.0, (yr - 1450) / 150.0);
+      wealthMul = 0.95 + 0.25 * renT; brightMul = 1.0 + 0.16 * renT; sciGlow = 0.70 + 0.25 * renT;
+    } else if (isChinaCore && yr >= 600 && yr <= 1450) {
+      wealthMul = 1.15; brightMul = 1.14; sciGlow = 0.88;
+    }
+    // Military & Industrial technology outline colors:
+    let outR = 6, outG = 10, outB = 16;
+    let isIndustrial = false, isElectric = false;
+    if (yr < -1150) {
+      outR = 162; outG = 112; outB = 52; // Bronze Age warm bronze outline
+    } else if (isSteppe && yr >= 200 && yr <= 1450) {
+      outR = 128; outG = 78; outB = 38;  // Steppe horse/stirrup saddle-brown outline
+    } else if (yr < 450) {
+      outR = 152; outG = 164; outB = 178;// Iron Age silvery-iron outline
+    } else if (yr >= 1450 && yr < 1815) {
+      outR = 14; outG = 14; outB = 18;   // Gunpowder charcoal-black outline
+    } else if (yr >= 1815 && yr < 1910) {
+      isIndustrial = true;               // Industrial steel-upper / black-underside outline
+    } else if (yr >= 1910) {
+      isIndustrial = true; isElectric = true; // Electrification flicker along major trunks!
+    }
+    return { wealthMul, brightMul, opMul, sciGlow, outR, outG, outB, isIndustrial, isElectric };
+  }
+
+  drawKnowledgeAndResourceFlows(ctx, W, H) {
+    if (this.mode === "plague" || this.zoom >= 14.0 || !this.opts.polities) return;
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+    const zoomFade = this.zoom <= 9.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 9.0) / 5.0);
+    if (zoomFade <= 0.02) return;
+    const phase = (performance.now() * 0.00042) % 1.0;
+
+    ctx.save();
+    ctx.lineCap = "round";
+
+    // 1. INTELLECTUAL PROPAGATION FLOWS:
+    //    - Islamic Translation Movement (750-1100 CE): Greek/Roman, Indian & Chinese texts flowing into Baghdad/Khorasan!
+    //    - Renaissance Transfer (1350-1560 CE): Byzantine scholars (1453!) & Andalusian/Sicilian translations igniting Florence/Venice/Paris!
+    const knowledgeFlows = [
+      // [y0, y1, pts[[lat,lon]...], rgb, label]
+      [ 750, 1080, [[38.0,23.7],[31.2,29.9],[33.5,36.3],[33.3,44.4]], [254,240,168], "Greek & Roman Texts → Baghdad"],
+      [ 750, 1080, [[28.6,77.2],[31.5,74.3],[37.6,62.2],[33.3,44.4]], [253,216,136], "Indian Numerals & Astronomy → Baghdad"],
+      [ 750, 1100, [[34.3,108.9],[39.7,66.9],[37.6,62.2],[33.3,44.4]],[252,196,132], "Chinese Papermaking → Samarkand & Baghdad"],
+      [1100, 1380, [[33.3,44.4],[30.0,31.2],[37.9,-4.8],[39.9,-4.0],[48.9,2.3]], [134,239,172], "Arabic-to-Latin Translations (Toledo)"],
+      [1390, 1550, [[41.0,29.0],[38.0,23.7],[45.4,12.3],[43.8,11.2],[48.9,2.3]], [216,180,254], "Byzantine Scholars → Italian Renaissance"],
+    ];
+    for (const [y0, y1, pts, rgb] of knowledgeFlows) {
+      if (yr < y0 || yr > y1) continue;
+      const fade = Math.min(1.0, (yr - y0) / 45.0, (y1 - yr) / 45.0) * zoomFade;
+      const spts = pts.map(([la, lo]) => ll2s(la, lo)).filter((p) => Number.isFinite(p[0]));
+      if (spts.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(spts[0][0], spts[0][1]);
+      for (let k = 1; k < spts.length; k++) {
+        if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.4) ctx.moveTo(spts[k][0], spts[k][1]);
+        else ctx.lineTo(spts[k][0], spts[k][1]);
+      }
+      ctx.setLineDash([4, 18]);
+      ctx.lineDashOffset = -phase * 22;
+      ctx.lineWidth = Math.max(1.5, 2.0 * Math.min(1.4, 0.75 + this.zoom * 0.14));
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.76 * fade).toFixed(3)})`;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. ANIMATED RESOURCE & COMBINED-OUTPUT PULSES ALONG REAL ECONOMIC CORRIDORS (transport_economy_network.json)
+    //    Shows raw resources (Timber/Grain, Iron/Coal, Silk/Spice, Oil) & combined industrial outputs (Steel, Internal Combustion) flowing!
+    if (this.opts.routes && this.transportEcon && this.transportEcon.corridors && this.zoom >= 2.2) {
+      const resColors = {
+        silk: [251, 191, 36],   // Silk / Spice gold
+        grain: [163, 230, 53],  // Grain / Timber olive-lime
+        iron: [186, 200, 214],  // Iron / Coal -> Steel silvery-slate
+        oil: [249, 115, 22],    // Oil / Internal Combustion warm amber
+      };
+      for (const cor of this.transportEcon.corridors) {
+        if (cor.tier === "beaten_path" || yr < cor.y0 || yr > cor.y1) continue;
+        const pts = cor.pts;
+        if (!pts || pts.length < 2) continue;
+        const nmL = (cor.name || "").toLowerCase();
+        const rKey = yr >= 1900 && /(persian|gulf|atlantic|suez|north sea|caspian|texas)/.test(nmL) ? "oil"
+          : (yr >= 1780 && /(rhine|ruhr|britain|rail|north|danube|yangtze)/.test(nmL) ? "iron"
+          : (/(silk|spice|monsoon|incense|trans-saharan)/.test(nmL) ? "silk" : "grain"));
+        const rc = resColors[rKey];
+        // Interpolate a single moving resource packet along the corridor!
+        const tPos = (phase + ((cor.y0 & 31) / 32.0)) % 1.0;
+        const fIdx = tPos * (pts.length - 1);
+        const i0 = Math.floor(fIdx), i1 = Math.min(pts.length - 1, i0 + 1), fr = fIdx - i0;
+        const gx = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * fr;
+        const gy = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * fr;
+        const [sx, sy] = this.gridToScreen(gx, gy);
+        if (!Number.isFinite(sx) || sx < 10 || sx > W - 10 || sy < 10 || sy > H - 10) continue;
+        ctx.fillStyle = `rgba(${rc[0]},${rc[1]},${rc[2]},${(0.32 * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(${rc[0]},${rc[1]},${rc[2]},${(0.88 * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, 1.7, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
   drawBayesianOverlays(ctx, W, H) {
     if (this.mode === "plague" || this.zoom >= 70) return;
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
@@ -8746,7 +8915,8 @@ class AtlasApp {
       const polPixM = this.curPolGrid;
       for (const wv of this.bayesMig.waves) {
         const isHist = wv.era === "historical";
-        const seedPersistYrs = isHist ? 320 : 1800;
+        const isDeepPrehist = wv.id === "ooa_south" || wv.id === "beringia_amer" || wv.id === "trans_new_guinea";
+        const seedPersistYrs = isHist ? 320 : (isDeepPrehist ? 55000 : 2800);
         if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1 + seedPersistYrs) continue;
         const inWave = yr <= wv.y1;
         const prog = Math.max(0.12, Math.min(1.0, (yr - wv.y0) / Math.max(100, wv.y1 - wv.y0)));
