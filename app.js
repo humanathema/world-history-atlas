@@ -370,7 +370,7 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
-      optJson("data/osm_regional_roads.json?v=2").then((orr) => {
+      optJson("data/osm_regional_roads.json?v=3").then((orr) => {
         if (orr && orr.roads && orr.roads.length) {
           this.osmRegRoads = orr;
           this.staticFrameKey = null;
@@ -2259,10 +2259,18 @@ class AtlasApp {
           const flat = getFlat(item);
           if (isGlobeO) {
             const n = flat.length >> 1;
-            const [sx0, sy0] = this.projToScreen(...this.latLonToProj(flat[1], flat[0]));
-            const [sx1, sy1] = this.projToScreen(...this.latLonToProj(flat[(n - 1) * 2 + 1], flat[(n - 1) * 2]));
-            if (!Number.isFinite(sx0) && !Number.isFinite(sx1)) continue;
-            if ((sx0 < -80 && sx1 < -80) || (sx0 > W + 80 && sx1 > W + 80) || (sy0 < -80 && sy1 < -80) || (sy0 > H + 80 && sy1 > H + 80)) continue;
+            // Check start, mid, and end (or all vertices on high zoom) so curved roads bowing into a 950x viewport NEVER get culled!
+            let minSX = 1e9, maxSX = -1e9, minSY = 1e9, maxSY = -1e9, anyFin = false;
+            const vStep = z >= 120 ? 1 : Math.max(1, (n - 1) >> 1);
+            for (let k = 0; k < n; k += vStep) {
+              const [sxk, syk] = this.projToScreen(...this.latLonToProj(flat[k * 2 + 1], flat[k * 2]));
+              if (Number.isFinite(sxk)) {
+                anyFin = true;
+                if (sxk < minSX) minSX = sxk; if (sxk > maxSX) maxSX = sxk;
+                if (syk < minSY) minSY = syk; if (syk > maxSY) maxSY = syk;
+              }
+            }
+            if (!anyFin || maxSX < -80 || minSX > W + 80 || maxSY < -80 || minSY > H + 80) continue;
             const mid = (n >> 1) * 2;
             const gx = Math.min(this.cols - 1, Math.max(0, Math.round((flat[mid] - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
             const gy = Math.min(this.rows - 1, Math.max(0, Math.round((flat[mid + 1] - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
@@ -2271,7 +2279,7 @@ class AtlasApp {
             let arr = byGroup.get(key);
             if (!arr) { arr = []; byGroup.set(key, arr); }
             arr.push(flat);
-            if (z >= 52.0 && !isDecayed && tier >= 1 && subStreetSeeds.length < 420 && (i % (z >= 100 ? 1 : 2) === 0)) {
+            if (z >= 52.0 && !isDecayed && (tier >= 1 || z >= 140.0) && subStreetSeeds.length < 1800 && (i % (z >= 100 ? 1 : 2) === 0)) {
               subStreetSeeds.push(flat);
             }
           } else {
@@ -2397,8 +2405,63 @@ class AtlasApp {
 
           ctx.save();
           ctx.lineCap = "round";
-          // 1) Subtle architectural building-block strips along planar tier-3 avenues
-          if (tier3Paths.length) {
+          // 1) Street-Partitioned Urban Parcel Base & Street-Aligned Building Blocks (z >= 135x)!
+          //    Quiets the unrelated diagonal WebGL wallpaper along every OSM & subsidiary street corridor and stamps
+          //    pitched roof blocks aligned strictly PARALLEL to the real OSM + planar subsidiary street graph!
+          if (z >= 135.0) {
+            const blkFade = Math.min(1.0, (z - 135.0) / 140.0);
+            const parcelW = Math.min(34, Math.max(10, 10 + Math.log2(z / 135.0) * 11.0));
+            // 1a) Soft courtyard/parcel base along OSM walls + tier-3 avenues so buildings sit inside real street-bounded blocks
+            ctx.lineWidth = parcelW * 2.1;
+            ctx.strokeStyle = `rgba(116, 114, 96, ${(0.56 * blkFade).toFixed(2)})`;
+            ctx.beginPath();
+            for (let i = 0; i < walls.length; i++) {
+              ctx.moveTo(walls[i][0], walls[i][1]); ctx.lineTo(walls[i][2], walls[i][3]);
+            }
+            ctx.stroke();
+            // 1b) Oriented street-frontage building footprints (slate, terracotta, brick, limestone) parallel to every street!
+            const roofPal = [
+              `rgba(148, 102, 84, ${(0.88 * blkFade).toFixed(2)})`, // terracotta/brick
+              `rgba(118, 124, 134, ${(0.88 * blkFade).toFixed(2)})`, // slate
+              `rgba(166, 146, 122, ${(0.86 * blkFade).toFixed(2)})`, // limestone/sandstone
+              `rgba(134, 110, 96, ${(0.86 * blkFade).toFixed(2)})`,  // warm tile
+            ];
+            const bDepth = Math.min(11, Math.max(4.5, parcelW * 0.34));
+            const bLen = bDepth * 1.45;
+            const gap = bDepth * 0.52;
+            const maxWalls = Math.min(walls.length, 650);
+            for (let i = 0; i < maxWalls; i++) {
+              const w = walls[i];
+              const dx = w[2] - w[0], dy = w[3] - w[1];
+              const segL = Math.hypot(dx, dy);
+              if (segL < bLen * 1.1) continue;
+              const ang = Math.atan2(dy, dx);
+              const nB = Math.min(10, Math.floor(segL / (bLen + 2.5)));
+              const ux = dx / segL, uy = dy / segL;
+              const nx = -uy, ny = ux;
+              for (let bi = 0; bi < nB; bi++) {
+                const tf = (bi + 0.5) / nB;
+                const bx = w[0] + dx * tf, by = w[1] + dy * tf;
+                if (bx < -20 || bx > W + 20 || by < -20 || by > H + 20) continue;
+                for (const bSide of [-1, 1]) {
+                  const hb = hash2(i, bi * 3 + (bSide > 0 ? 1 : 2), 823);
+                  if (hb < 0.14) continue; // courtyard/garden gap
+                  const ox = bx + nx * bSide * (gap + bDepth * 0.5);
+                  const oy = by + ny * bSide * (gap + bDepth * 0.5);
+                  const bw = bLen * (0.72 + (hb * 0.42));
+                  const bh = bDepth * (0.75 + ((hb * 13) % 1) * 0.45);
+                  ctx.save();
+                  ctx.translate(ox, oy);
+                  ctx.rotate(ang);
+                  ctx.fillStyle = `rgba(30, 28, 26, ${(0.45 * blkFade).toFixed(2)})`;
+                  ctx.fillRect(-bw * 0.5 + 1.5, -bh * 0.5 + 1.5, bw, bh);
+                  ctx.fillStyle = roofPal[(i + bi + (bSide > 0 ? 1 : 0)) & 3];
+                  ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+                  ctx.restore();
+                }
+              }
+            }
+          } else if (tier3Paths.length) {
             ctx.lineWidth = Math.max(2.6, Math.min(9.5, subLenPx * 0.16));
             ctx.strokeStyle = `rgba(154, 116, 92, ${(0.24 * subFade).toFixed(2)})`;
             ctx.beginPath();
