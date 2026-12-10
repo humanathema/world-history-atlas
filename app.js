@@ -1724,10 +1724,11 @@ class AtlasApp {
       //     - 4 tapering tiers driven by BOTH segment span AND local HYDE rural/urban embedding density
       //       (hydeClear) so regions deeply embedded in a civilization bloom with rich space-filling
       //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
-      // 0a. Macro-only DARMC & al-Thurayya archaeological road density (fades out cleanly by z >= 16x so regional/city zoom
-      //     uses ONE unified, connected pixel-art polity road network with ZERO duplicate spaghetti lines and ZERO CPU tax!)
-      if (this.histRoads && z >= 2.2 && z < 16.0 && this.netWeight > 0.05) {
-        const curYrH = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+      // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) in pre-modern eras (< 1845 CE),
+      //     rendered cleanly in pixel-art polity-tinted ribbons up to z < 160x (replacing abstract graph spokes!)
+      const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
+      if (this.histRoads && curYrH0 < 1845 && z >= 2.2 && z < 160.0 && this.netWeight > 0.05) {
+        const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
         const hMeta = this.hydeMeta;
@@ -2005,13 +2006,18 @@ class AtlasApp {
       }
 
       const curYrNet = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
-      const hasModHwys = !!(this.modernTransport && curYrNet >= 1935 && z >= 28);
+      const hasRealPhysNet = (curYrNet >= 1845 && !!this.modernTransport) || (curYrNet >= -250 && curYrNet < 1845 && !!this.histRoads);
       for (let ni = 0; ni < cache.networks.length; ni++) {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Blend polity routes softly into the landscape at regional/city zoom so they don't dominate as bright neon wire spokes!
-        const macroFade = (z <= 24 ? 1.0 : Math.max(0.38, 1.0 - (z - 24) / 90.0)) * (hasModHwys && !isHov ? 0.52 : 1.0);
+        // Fade abstract node-to-node graph spokes completely out by z=22x so REAL physical transport networks
+        // (modernTransport highways/railways & DARMC/al-Thurayya archaeological roads) own regional & city zoom 100%!
+        const spokeFade = (hasRealPhysNet && !isHov)
+          ? (z <= 12 ? 1.0 : Math.max(0.0, 1.0 - (z - 12) / 10.0))
+          : (z <= 24 ? 1.0 : Math.max(0.25, 1.0 - (z - 24) / 80.0));
+        const macroFade = spokeFade;
+        if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
         const caseMul = (isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA)) * macroFade;
         const wBoost = isHov ? 1.28 : 1.0;
