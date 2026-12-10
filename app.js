@@ -209,6 +209,30 @@ class AtlasApp {
       this.fetchRetry("data/modern_transport.json"),
     ]);
     this.world = await worldRes.json();
+    // Fix Qin/Han CHGIS county seats (ending in 'Xian'/'Houguo') that had placeholder fy=-2500,
+    // and attach authentic era-updating name timelines for major Chinese cities (Beijing, Nanjing, Shanghai, etc.)!
+    const CN_MAJOR_NT = {
+      286: { fy: -1045, nt: [[-1045, "Ji (Jicheng)"], [618, "Youzhou"], [1153, "Zhongdu"], [1272, "Dadu"], [1403, "Beijing"]] },
+      91:  { fy: -472,  nt: [[-472, "Jinling"], [229, "Jianye"], [313, "Jiankang"], [1368, "Nanjing"]] },
+      93:  { fy: -214,  nt: [[-214, "Panyu"], [226, "Guangzhou"]] },
+      254: { fy: -221,  nt: [[-221, "Qiantang"], [589, "Hangzhou"], [1129, "Lin'an"], [1276, "Hangzhou"]] },
+      237: { fy: -364,  nt: [[-364, "Daliang"], [907, "Bianjing"], [1368, "Kaifeng"]] },
+      261: { fy: 223,   nt: [[223, "Xiakou"], [589, "Ezhou"], [1281, "Wuchang"], [1927, "Wuhan"]] },
+      266: { fy: 751,   nt: [[751, "Huating"], [1291, "Shanghai"]] },
+      90:  { fy: -1046, nt: [[-1046, "Chengzhou"], [-202, "Luoyang"]] },
+      92:  { fy: -311,  nt: [[-311, "Chengdu"]] },
+    };
+    for (const nd of (this.world.nodes || [])) {
+      const fix = CN_MAJOR_NT[nd.id];
+      if (fix) {
+        nd.fy = fix.fy;
+        nd.nt = fix.nt;
+        nd.name = fix.nt[fix.nt.length - 1][1];
+      } else if (/\s+(Xian|Houguo)$/i.test(nd.name)) {
+        if (nd.fy == null || nd.fy < -221) nd.fy = -221;
+        nd.name = nd.name.replace(/\s+(Xian|Houguo)$/i, "");
+      }
+    }
     this.terrain = new Uint8Array(await terrRes.arrayBuffer());
     this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
     this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
