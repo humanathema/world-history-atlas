@@ -9293,36 +9293,68 @@ class AtlasApp {
       ctx.setLineDash([]);
     }
 
-    // 2. ANIMATED RESOURCE & COMBINED-OUTPUT PULSES ALONG REAL ECONOMIC CORRIDORS (transport_economy_network.json)
-    //    Shows raw resources (Timber/Grain, Iron/Coal, Silk/Spice, Oil) & combined industrial outputs (Steel, Internal Combustion) flowing!
+    // 2. ANIMATED RESOURCE & COMBINED-OUTPUT MICRO-ICONS ALONG REAL ECONOMIC CORRIDORS (transport_economy_network.json)
+    //    Draws crisp tiny icons of actual goods: timber boards, stone blocks, wheat sheaves, silk bolts, steel ingots, and oil barrels!
     if (this.opts.routes && this.transportEcon && this.transportEcon.corridors && this.zoom >= 2.2) {
-      const resColors = {
-        silk: [251, 191, 36],   // Silk / Spice gold
-        grain: [163, 230, 53],  // Grain / Timber olive-lime
-        iron: [186, 200, 214],  // Iron / Coal -> Steel silvery-slate
-        oil: [249, 115, 22],    // Oil / Internal Combustion warm amber
-      };
       for (const cor of this.transportEcon.corridors) {
         if (cor.tier === "beaten_path" || yr < cor.y0 || yr > cor.y1) continue;
         const pts = cor.pts;
         if (!pts || pts.length < 2) continue;
         const nmL = (cor.name || "").toLowerCase();
         const rKey = yr >= 1900 && /(persian|gulf|atlantic|suez|north sea|caspian|texas)/.test(nmL) ? "oil"
-          : (yr >= 1780 && /(rhine|ruhr|britain|rail|north|danube|yangtze)/.test(nmL) ? "iron"
-          : (/(silk|spice|monsoon|incense|trans-saharan)/.test(nmL) ? "silk" : "grain"));
-        const rc = resColors[rKey];
-        // Interpolate a single moving resource packet along the corridor!
+          : (yr >= 1780 && /(rhine|ruhr|britain|rail|north|danube|yangtze)/.test(nmL) ? "steel"
+          : (/(silk|spice|monsoon|incense|trans-saharan)/.test(nmL) ? "silk"
+          : (/(baltic|amber|forest|russia|nordic|volga|timber)/.test(nmL) ? "wood"
+          : (/(anatol|greece|italy|roman|egypt|levant|mediter)/.test(nmL) ? "stone" : "grain"))));
         const tPos = (phase + ((cor.y0 & 31) / 32.0)) % 1.0;
         const fIdx = tPos * (pts.length - 1);
         const i0 = Math.floor(fIdx), i1 = Math.min(pts.length - 1, i0 + 1), fr = fIdx - i0;
         const gx = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * fr;
         const gy = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * fr;
         const [sx, sy] = this.gridToScreen(gx, gy);
-        if (!Number.isFinite(sx) || sx < 10 || sx > W - 10 || sy < 10 || sy > H - 10) continue;
-        ctx.fillStyle = `rgba(${rc[0]},${rc[1]},${rc[2]},${(0.32 * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, 3.8, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(${rc[0]},${rc[1]},${rc[2]},${(0.88 * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, 1.7, 0, Math.PI * 2); ctx.fill();
+        if (!Number.isFinite(sx) || sx < 12 || sx > W - 12 || sy < 12 || sy > H - 12) continue;
+        ctx.save();
+        ctx.globalAlpha = 0.92 * zoomFade;
+        ctx.translate(Math.round(sx), Math.round(sy));
+        if (rKey === "wood") {
+          // Stacked wooden boards/planks
+          ctx.fillStyle = "#1c1917"; ctx.fillRect(-5.5, -4, 11, 8);
+          ctx.fillStyle = "#b4733c"; ctx.fillRect(-4.5, -3, 9, 2.2);
+          ctx.fillStyle = "#c9874c"; ctx.fillRect(-4.5, -0.2, 9, 2.2);
+          ctx.fillStyle = "#9c5f2e"; ctx.fillRect(-4.5, 2.2, 9, 1.2);
+        } else if (rKey === "stone") {
+          // Staggered ashlar stone blocks
+          ctx.fillStyle = "#1c1917"; ctx.fillRect(-5, -4, 10, 8);
+          ctx.fillStyle = "#cbd5e1"; ctx.fillRect(-4, -3, 4.2, 2.6);
+          ctx.fillStyle = "#94a3b8"; ctx.fillRect(0.6, -3, 3.4, 2.6);
+          ctx.fillStyle = "#94a3b8"; ctx.fillRect(-4, 0.2, 2.6, 2.8);
+          ctx.fillStyle = "#e2e8f0"; ctx.fillRect(-1.0, 0.2, 5.0, 2.8);
+        } else if (rKey === "steel") {
+          // Metallic beveled steel ingot
+          ctx.fillStyle = "#0f172a"; ctx.fillRect(-5.5, -3.5, 11, 7);
+          ctx.fillStyle = "#94a3b8"; ctx.fillRect(-4.5, -2.5, 9, 5);
+          ctx.fillStyle = "#e2e8f0"; ctx.fillRect(-4.5, -2.5, 9, 1.8);
+          ctx.fillStyle = "#475569"; ctx.fillRect(-4.5, 1.0, 9, 1.5);
+        } else if (rKey === "oil") {
+          // Dark oil barrel with amber stripe
+          ctx.fillStyle = "#09090b"; ctx.fillRect(-3.8, -5, 7.6, 10);
+          ctx.fillStyle = "#27272a"; ctx.fillRect(-2.8, -4, 5.6, 8);
+          ctx.fillStyle = "#f97316"; ctx.fillRect(-2.8, -1.2, 5.6, 2.4);
+          ctx.fillStyle = "#52525b"; ctx.fillRect(-2.8, -4, 5.6, 1.1);
+        } else if (rKey === "silk") {
+          // Rolled crimson-gold silk bolt
+          ctx.fillStyle = "#1c1917"; ctx.fillRect(-5, -3.5, 10, 7);
+          ctx.fillStyle = "#e11d48"; ctx.fillRect(-4, -2.5, 6.2, 5);
+          ctx.fillStyle = "#fbbf24"; ctx.fillRect(-1.5, -2.5, 1.6, 5);
+          ctx.fillStyle = "#fde68a"; ctx.fillRect(2.2, -2.5, 1.8, 5);
+        } else {
+          // Golden wheat / grain sheaf
+          ctx.fillStyle = "#1c1917"; ctx.fillRect(-3.5, -5, 7, 10);
+          ctx.fillStyle = "#eab308"; ctx.fillRect(-2.5, -4, 5, 8);
+          ctx.fillStyle = "#fef08a"; ctx.fillRect(-1.5, -4, 1.8, 3.2);
+          ctx.fillStyle = "#92400e"; ctx.fillRect(-2.5, -0.5, 5, 1.5);
+        }
+        ctx.restore();
       }
     }
 
