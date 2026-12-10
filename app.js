@@ -2855,11 +2855,11 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Suppress 8-way macro spokes wherever real DARMC/al-Thurayya/modern roading covers this polity (fixes 6x vs 10x graph swap!)
-        const capN0 = net.capNode || (net.cities && net.cities[0]);
+        // Suppress 8-way macro spokes ONLY where real roads are actually active at this zoom & era!
+        const capN0 = net.cap || net.capNode || (net.cities && net.cities[0]);
         const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
-        const inDarmcBox = curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
-        const inAlThBox = curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
+        const inDarmcBox = z >= 2.2 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
+        const inAlThBox = z >= 2.2 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
         const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
         const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 5.5 ? 0.85 : Math.max(0.0, 0.85 * (1.0 - (z - 5.5) / 5.5)));
         const macroFade = spokeFade;
@@ -3090,7 +3090,7 @@ class AtlasApp {
             stampCorridorTowns(branchList, false);
             if (rShad.length) {
               // Authentic regional roof palette derived from polity capital location
-              const capN = net.capNode || (net.cities && net.cities[0]);
+              const capN = net.cap || net.capNode || (net.cities && net.cities[0]);
               const cLat = capN ? capN.lat : 45, cLon = capN ? capN.lon : 10;
               let colA = "rgba(164, 112, 88, 0.88)", colB = "rgba(186, 166, 138, 0.88)";
               if (cLon >= 98 && cLat < 45) { colA = "rgba(108, 114, 126, 0.88)"; colB = "rgba(134, 138, 146, 0.86)"; }
