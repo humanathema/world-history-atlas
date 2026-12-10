@@ -8211,6 +8211,30 @@ class AtlasApp {
     if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
       return [222, 110, 92, 0.70];
     }
+    // 9. UNIVERSAL GEOGRAPHIC-CIVILIZATIONAL SUBSTRATE FALLBACK (100% independent of Cliopatria polity names!):
+    //    Whenever ANY external ruling lineage governs a region with a distinct enduring substrate
+    //    (e.g., Caliphates in Iran/Central Asia -> Iranic Persianate gold; Delhi/Mughals/British in India -> Indic saffron;
+    //    Mongols/Manchus in China -> Sinosphere; Colonial empires in Americas/Africa -> Indigenous substrates),
+    //    automatically braid the local enduring substrate along the network!
+    const ruleRgb = this.getLineageColor(0, name, lon, lat);
+    let subRgb = null, subStr = 0.64;
+    if (lon >= 45.0 && lon <= 73.0 && lat >= 25.0 && lat <= 44.0) {
+      subRgb = [224, 174, 86]; subStr = 0.70; // Enduring Iranic / Persianate substrate (Iran, Khorasan, Transoxiana)
+    } else if (lon >= 68.0 && lon <= 92.0 && lat >= 8.0 && lat <= 34.0) {
+      subRgb = [228, 152, 68]; subStr = 0.68; // Enduring Indic substrate (South Asia)
+    } else if (lon >= 100.0 && lon <= 125.0 && lat >= 20.0 && lat <= 42.0) {
+      subRgb = [218, 98, 84]; subStr = 0.68;  // Enduring Sinosphere substrate (China)
+    } else if (lon >= -10.0 && lon <= 18.0 && lat >= 30.0 && lat <= 37.5) {
+      subRgb = [214, 168, 96]; subStr = 0.58; // Enduring Amazigh / North African substrate
+    } else if (lon < -30.0 && yr >= 1500 && yr <= 1920) {
+      subRgb = [118, 180, 114]; subStr = 0.56;// Enduring Indigenous Americas substrate
+    } else if (lat < 15.0 && lon >= -18.0 && lon <= 52.0 && yr >= 1800 && yr <= 1975) {
+      subRgb = [194, 142, 88]; subStr = 0.60; // Enduring Sub-Saharan African substrate
+    }
+    if (subRgb) {
+      const diff = Math.abs(ruleRgb[0] - subRgb[0]) + Math.abs(ruleRgb[1] - subRgb[1]) + Math.abs(ruleRgb[2] - subRgb[2]);
+      if (diff >= 90) return [subRgb[0], subRgb[1], subRgb[2], subStr];
+    }
     return null;
   }
 
@@ -8284,9 +8308,13 @@ class AtlasApp {
       ["Alexandria",      31.2,  29.9,  -330,  -280,   150,   640, [118,186,238]],
       ["Rome",            41.9,  12.5,  -300,  -150,   330,   476, [112,172,242]],
       ["Constantinople",  41.0,  29.0,   330,   400,  1204,  1453, [186,136,226]],
-      ["Baghdad",         33.3,  44.4,   750,   780,  1200,  1258, [ 68,204,166]],
-      ["Córdoba",         37.9,  -4.8,   756,   820,  1031,  1236, [ 68,204,166]],
-      ["Cairo",           30.0,  31.2,   969,  1000,  1517,  1798, [ 68,204,166]],
+      ["Damascus",        33.5,  36.3,   650,   661,   750,   820, [ 68,212,172]],
+      ["Baghdad",         33.3,  44.4,   750,   762,  1220,  1258, [ 72,220,176]],
+      ["Merv & Nishapur", 37.6,  62.2,   800,   840,  1180,  1221, [224,186,102]],
+      ["Córdoba",         37.9,  -4.8,   756,   820,  1031,  1236, [ 68,212,172]],
+      ["Cairo (Mamluk)",  30.0,  31.2,   969,  1000,  1517,  1798, [ 72,220,176]],
+      ["Isfahan",         32.6,  51.7,  1501,  1598,  1722,  1790, [228,184, 96]],
+      ["Angkor",          13.4, 103.9,   802,   900,  1350,  1431, [232,162, 82]],
       ["Venice",          45.4,  12.3,  1080,  1204,  1570,  1750, [112,176,236]],
       ["Istanbul",        41.0,  29.0,  1453,  1520,  1780,  1922, [ 68,204,166]],
       ["Paris",           48.9,   2.3,  1180,  1640,  1914,  2020, [112,176,236]],
@@ -8316,21 +8344,21 @@ class AtlasApp {
       else if (yr > yp1) w = Math.max(0.15, (y1 - yr) / Math.max(1, y1 - yp1));
       const [sx, sy] = ll2s(lat, lon);
       if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-      const baseR = Math.max(6, Math.min(19, (7.0 + w * 8.0) * Math.min(1.25, 0.68 + this.zoom * 0.12)));
-      const rHalo = baseR * (1.08 + 0.12 * pulse);
-      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.45);
-      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.26 * w * zoomFade).toFixed(3)})`);
-      grad.addColorStop(0.50, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.09 * w * zoomFade).toFixed(3)})`);
+      const baseR = Math.max(7, Math.min(22, (8.5 + w * 9.5) * Math.min(1.3, 0.70 + this.zoom * 0.13)));
+      const rHalo = baseR * (1.10 + 0.14 * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.65);
+      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.38 * w * zoomFade).toFixed(3)})`);
+      grad.addColorStop(0.48, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.14 * w * zoomFade).toFixed(3)})`);
       grad.addColorStop(1.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.0)`);
       ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.45, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.65, 0, Math.PI * 2); ctx.fill();
 
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 65)},${Math.min(255, rgb[1] + 65)},${Math.min(255, rgb[2] + 65)},${(0.56 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, Math.max(2.6, baseR * 0.30 + pulse * 0.9), 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.35;
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 65)},${Math.min(255, rgb[1] + 65)},${Math.min(255, rgb[2] + 65)},${(0.68 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3.0, baseR * 0.32 + pulse * 1.1), 0, Math.PI * 2); ctx.stroke();
 
-      ctx.fillStyle = `rgba(255, 250, 232, ${(0.82 * w * zoomFade).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(sx, sy, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(255, 250, 232, ${(0.90 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 2.0, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
