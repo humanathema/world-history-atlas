@@ -1786,7 +1786,7 @@ class AtlasApp {
   drawPolityNetwork(ctx, W, H) {
     if (!this.opts.polities || this.mode === "plague") return;
     if (this.isPrehistActive()) {
-      const legEl = document.getElementById("polLegend");
+      const legEl = document.getElementById("polityLegend");
       if (legEl && this._lastLegKey !== "prehist") { legEl.innerHTML = ""; this._lastLegKey = "prehist"; }
       return;
     }
