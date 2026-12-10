@@ -2158,18 +2158,21 @@ class AtlasApp {
                 ctx.lineWidth = roadW;
                 ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.95)).toFixed(2)})`;
                 ctx.stroke();
-                // Collinear braided dual-influence strand in Shifting Centers mode (latitude-graded cultural continuity!)
+                // Parallel banded dual-influence strand in Shifting Centers mode (solid parallel band, thickness = dominance!)
                 if (isCenters && landBlend < 0.45 && t <= 1) {
                   const pNm = (this.world && this.world.polities && this.world.polities[pid] ? this.world.polities[pid].name : "") || "";
-                  // Sample representative midpoint lat/lon of this polity's road batch for latitude-graded braiding (e.g. Southern Spain / Northern Gaul)
                   const repPts = list[segIdxs[segIdxs.length >> 1]];
                   const repMid = repPts ? repPts[repPts.length >> 1] : [10, 42];
                   const braid = this.getBraidSubstrate(pNm, curYrH, repMid[0], repMid[1]);
                   if (braid) {
+                    const str = braid[3] ?? 0.65;
+                    const secW = Math.max(0.85, roadW * (0.28 + 0.34 * str));
+                    const off = (roadW + secW) * 0.44;
                     ctx.save();
-                    ctx.setLineDash([6, 8]);
-                    ctx.lineWidth = Math.max(0.9, roadW * 0.62);
-                    ctx.strokeStyle = `rgba(${braid[0]},${braid[1]},${braid[2]},${((braid[3] ?? 0.72) * (1 - landBlend) * baseAlpha).toFixed(2)})`;
+                    ctx.translate(off, off);
+                    ctx.setLineDash([]);
+                    ctx.lineWidth = secW;
+                    ctx.strokeStyle = `rgba(${braid[0]},${braid[1]},${braid[2]},${(0.82 * (1 - landBlend) * baseAlpha).toFixed(2)})`;
                     ctx.stroke();
                     ctx.restore();
                   }
@@ -2575,12 +2578,16 @@ class AtlasApp {
             ctx.lineWidth = lw;
             ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul).toFixed(2)})`;
             ctx.stroke();
-            // Collinear braided dual-influence strand (substrate + ruling elite woven along the exact same corridor!)
+            // Parallel banded dual-influence strand (solid parallel band alongside dominant trunk; thickness = relative influence!)
             if (braidRgb && roadMix < 0.45 && op >= 0.70) {
+              const str = braidRgb[3] ?? 0.65;
+              const secW = Math.max(0.85, lw * (0.28 + 0.34 * str));
+              const off = (lw + secW) * 0.44;
               ctx.save();
-              ctx.setLineDash([7, 7]);
-              ctx.lineWidth = Math.max(0.95, lw * 0.62);
-              ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(op * 0.78 * alphaMul * (1 - roadMix)).toFixed(2)})`;
+              ctx.translate(off, off);
+              ctx.setLineDash([]);
+              ctx.lineWidth = secW;
+              ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(op * 0.84 * alphaMul * (1 - roadMix)).toFixed(2)})`;
               ctx.stroke();
               ctx.restore();
             } else if (hasCore && alphaMul > 0.45 && roadMix < 0.45) {
@@ -8729,85 +8736,125 @@ class AtlasApp {
       }
     }
 
-    // 1. Active Pre-Urban & Demographic Migration Network Veins (ONLY while actively moving y0..y1;
-    //    skip redundant imperial-conquest waves like arab_exp / mongol_eurasia already shown by Cliopatria polities!
-    //    In historical eras, render as a TRAVELING WAVEFRONT whose rear tail dissolves behind the advancing front
-    //    so waves hand off cleanly to the polities they found instead of lingering over rear regions!)
+    // 1. Dendritic Migration Waves Breaking Up Into Persistent Seeded Settlements:
+    //    - Main trunk fades FIRST from the rear as the wavefront advances;
+    //    - Dendritic branches fade from the trunk outward toward their tips, visibly breaking up into seeded settlements;
+    //    - Seeded settlements persist faintly tinted with the wave's color (or band nearby polity nodes when passing through a state!)
     if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
       const skipEmpireDup = new Set(["arab_exp", "mongol_eurasia"]);
       const placedMigLbl = [];
+      const polPixM = this.curPolGrid;
       for (const wv of this.bayesMig.waves) {
-        if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1) continue;
         const isHist = wv.era === "historical";
+        const seedPersistYrs = isHist ? 320 : 1800;
+        if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1 + seedPersistYrs) continue;
+        const inWave = yr <= wv.y1;
         const prog = Math.max(0.12, Math.min(1.0, (yr - wv.y0) / Math.max(100, wv.y1 - wv.y0)));
-        const tailFade = isHist && prog > 0.80 ? Math.max(0.16, (1.0 - prog) / 0.20) : 1.0;
+        const postFade = inWave ? 1.0 : Math.max(0.0, 1.0 - (yr - wv.y1) / seedPersistYrs);
+        const tailFade = inWave ? (prog > 0.80 ? Math.max(0.16, (1.0 - prog) / 0.20) : 1.0) : 0.0;
         const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
         let lblPt = null;
-        for (let bi = 0; bi < branches.length; bi++) {
-          const br = branches[bi];
-          const pts = br.pts;
-          if (!pts || pts.length < 2) continue;
-          const bY0 = br.y0 ?? wv.y0;
-          const bY1 = br.y1 ?? wv.y1;
-          if (yr < bY0 || (isHist && yr > bY1 + 8)) continue;
-          const bProg = Math.max(0.12, Math.min(1.0, (yr - bY0) / Math.max(80, bY1 - bY0)));
-          const bFade = isHist && yr > bY1 - Math.max(15, (bY1 - bY0) * 0.16)
-            ? Math.max(0.14, (bY1 + 8 - yr) / Math.max(20, (bY1 - bY0) * 0.16 + 8))
-            : 1.0;
-          const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(bProg * (pts.length - 1))));
-          const tailLen = isHist ? Math.max(5, Math.floor(pts.length * 0.34)) : pts.length;
-          const minK = isHist ? Math.max(0, maxK - tailLen) : 0;
-          const spts = [];
-          for (let k = minK; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
-          if (!lblPt && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.72)];
-          const trace = () => traceSmooth(spts);
-          const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
-          ctx.save();
-          ctx.globalAlpha = bFade;
-          ctx.lineCap = "round"; ctx.lineJoin = "round";
-          ctx.setLineDash([]);
-          // Clean polity-vein style glow + fine core filament (no bloated uncertainty smudge!)
-          ctx.lineWidth = Math.max(3.5, Math.min(10, 4.5 * popW));
-          ctx.strokeStyle = wv.color + "22";
-          trace(); ctx.stroke();
-          ctx.lineWidth = Math.max(1.2, Math.min(2.6, 1.3 * popW));
-          ctx.strokeStyle = wv.color + "c8";
-          trace(); ctx.stroke();
+        if (inWave) {
+          for (let bi = 0; bi < branches.length; bi++) {
+            const br = branches[bi];
+            const pts = br.pts;
+            if (!pts || pts.length < 2) continue;
+            const bY0 = br.y0 ?? wv.y0;
+            const bY1 = br.y1 ?? wv.y1;
+            if (yr < bY0 || yr > bY1 + 8) continue;
+            const bProg = Math.max(0.12, Math.min(1.0, (yr - bY0) / Math.max(80, bY1 - bY0)));
+            const bFade = yr > bY1 - Math.max(15, (bY1 - bY0) * 0.16)
+              ? Math.max(0.14, (bY1 + 8 - yr) / Math.max(20, (bY1 - bY0) * 0.16 + 8))
+              : 1.0;
+            const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(bProg * (pts.length - 1))));
+            // Main trunk dissolves from the rear FIRST (both prehistoric & historical waves!) leaving branches & settlements behind!
+            const tailLen = Math.max(5, Math.floor(pts.length * (isHist ? 0.34 : 0.44)));
+            const minK = Math.max(0, maxK - tailLen);
+            const spts = [];
+            for (let k = minK; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+            if (!lblPt && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.72)];
+            const trace = () => traceSmooth(spts);
+            const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
+            ctx.save();
+            ctx.globalAlpha = bFade;
+            ctx.lineCap = "round"; ctx.lineJoin = "round";
+            ctx.setLineDash([]);
+            ctx.lineWidth = Math.max(3.5, Math.min(10, 4.5 * popW));
+            ctx.strokeStyle = wv.color + "22";
+            trace(); ctx.stroke();
+            ctx.lineWidth = Math.max(1.2, Math.min(2.6, 1.3 * popW));
+            ctx.strokeStyle = wv.color + "c8";
+            trace(); ctx.stroke();
 
-          if (spts.length >= 2) {
-            const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
-            if (Number.isFinite(pB[0]) && pB[0] > 10 && pB[0] < W - 10 && pB[1] > 10 && pB[1] < H - 10) {
-              const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
-              ctx.fillStyle = wv.color;
-              ctx.beginPath();
-              ctx.moveTo(pB[0], pB[1]);
-              ctx.lineTo(pB[0] - 7.5 * Math.cos(ang - 0.42), pB[1] - 7.5 * Math.sin(ang - 0.42));
-              ctx.lineTo(pB[0] - 7.5 * Math.cos(ang + 0.42), pB[1] - 7.5 * Math.sin(ang + 0.42));
-              ctx.closePath(); ctx.fill();
+            if (spts.length >= 2) {
+              const pA = spts[spts.length - 2], pB = spts[spts.length - 1];
+              if (Number.isFinite(pB[0]) && pB[0] > 10 && pB[0] < W - 10 && pB[1] > 10 && pB[1] < H - 10) {
+                const ang = Math.atan2(pB[1] - pA[1], pB[0] - pA[0]);
+                ctx.fillStyle = wv.color;
+                ctx.beginPath();
+                ctx.moveTo(pB[0], pB[1]);
+                ctx.lineTo(pB[0] - 7.5 * Math.cos(ang - 0.42), pB[1] - 7.5 * Math.sin(ang - 0.42));
+                ctx.lineTo(pB[0] - 7.5 * Math.cos(ang + 0.42), pB[1] - 7.5 * Math.sin(ang + 0.42));
+                ctx.closePath(); ctx.fill();
+              }
             }
+            ctx.restore();
           }
-          ctx.restore();
         }
         ctx.save();
-        ctx.globalAlpha = tailFade;
-        // Subtle dendritic camp-to-camp twigs (in historical eras, only near the active wavefront so rear dissolves!)
-        if (wv.offshoots && wv.offshoots.length) {
+        ctx.globalAlpha = inWave ? tailFade : postFade;
+        // Dendritic branches fade from the TRUNK OUTWARD toward their tips as the wavefront passes, breaking up into settlements!
+        if (inWave && wv.offshoots && wv.offshoots.length) {
           for (const off of wv.offshoots) {
             if (prog < off.t0) continue;
-            if (isHist && (prog - off.t0) > 0.32) continue;
-            const oProg = Math.min(1.0, (prog - off.t0) / 0.22);
+            const age = prog - off.t0;
+            if (age > 0.46) continue;
+            const oProg = Math.min(1.0, age / 0.20);
             const opts = off.pts;
             const oMaxK = Math.max(1, Math.min(opts.length - 1, Math.ceil(oProg * (opts.length - 1))));
+            // Fade from trunk root (0) outward toward tip (oMaxK) after age > 0.16!
+            const oMinK = age > 0.16 ? Math.min(oMaxK - 1, Math.floor(((age - 0.16) / 0.30) * (opts.length - 1))) : 0;
+            if (oMaxK <= oMinK) continue;
             const ospts = [];
-            for (let k = 0; k <= oMaxK; k++) ospts.push(this.gridToScreen(opts[k][0], opts[k][1]));
+            for (let k = oMinK; k <= oMaxK; k++) ospts.push(this.gridToScreen(opts[k][0], opts[k][1]));
             const isSub = off.ord === 2;
+            const brFade = age > 0.30 ? Math.max(0.15, (0.46 - age) / 0.16) : 1.0;
             ctx.lineCap = "round"; ctx.lineJoin = "round";
             ctx.lineWidth = isSub ? 0.8 : 1.15;
             ctx.strokeStyle = wv.color + (isSub ? "66" : "99");
+            ctx.globalAlpha = brFade * tailFade;
             ctx.setLineDash([]);
             traceSmooth(ospts); ctx.stroke();
           }
         }
+        // Persistent faintly wave-colored seeded settlements left behind after trunk & twigs dissolve!
+        // Where a wave passes through an existing polity, render a parallel wave-color absorption band on that node/corridor!
+        if (wv.seeds && wv.seeds.length && postFade > 0.04) {
+          for (const sd of wv.seeds) {
+            if (inWave && prog < sd.t0) continue;
+            const [sx, sy] = this.gridToScreen(sd.gx, sd.gy);
+            if (!Number.isFinite(sx) || sx < -15 || sx > W + 15 || sy < -15 || sy > H + 15) continue;
+            const gxI = Math.max(0, Math.min(this.cols - 1, Math.round(sd.gx)));
+            const gyI = Math.max(0, Math.min(this.rows - 1, Math.round(sd.gy)));
+            const cellPid = polPixM ? polPixM[gyI * this.cols + gxI] : 0;
+            const rSeed = Math.max(1.4, Math.min(3.2, (1.4 + Math.log10(Math.max(1, sd.pop_k || 3)) * 0.75) * Math.min(1.4, 0.7 + this.zoom * 0.12)));
+            if (cellPid > 0 && cellPid < 9000) {
+              // Passed through an established polity: subtle wave-colored parallel ring/band absorbed into the polity node!
+              ctx.globalAlpha = 0.58 * postFade;
+              ctx.strokeStyle = wv.color;
+              ctx.lineWidth = 1.3;
+              ctx.beginPath(); ctx.arc(sx, sy, rSeed + 1.4, 0, Math.PI * 2); ctx.stroke();
+            } else {
+              // Open hinterland: faintly wave-colored persistent seeded settlement + subtle agricultural clearing!
+              ctx.globalAlpha = 0.12 * postFade;
+              ctx.fillStyle = wv.color;
+              ctx.beginPath(); ctx.arc(sx, sy, rSeed * 2.8, 0, Math.PI * 2); ctx.fill();
+              ctx.globalAlpha = 0.44 * postFade;
+              ctx.beginPath(); ctx.arc(sx, sy, rSeed, 0, Math.PI * 2); ctx.fill();
+            }
+          }
+        }
+        ctx.globalAlpha = inWave ? tailFade : 0.0;
         // Crisp, collision-free label for every active migration wave so it's immediately clear!
         if (this.opts.labels && lblPt && Number.isFinite(lblPt[0]) && lblPt[0] > 40 && lblPt[0] < W - 40 && lblPt[1] > 30 && lblPt[1] < H - 30) {
           if (!placedMigLbl.some(([px, py]) => Math.abs(px - lblPt[0]) < 130 && Math.abs(py - lblPt[1]) < 24)) {
