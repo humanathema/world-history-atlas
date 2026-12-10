@@ -2083,9 +2083,9 @@ class AtlasApp {
             const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
             const score = span * 1.4 + dens * 0.48;
-            const tier = score >= 0.72 ? 0 : (score >= 0.44 ? 1 : (score >= 0.22 ? 2 : 3));
-            if (tier === 2 && z < 0.7) continue;
-            if (tier === 3 && z < 8.0) continue;
+            const tier = score >= 0.48 ? 0 : (score >= 0.24 ? 1 : (score >= 0.10 ? 2 : 3));
+            if (tier === 2 && z < 0.4) continue;
+            if (tier === 3 && z < 2.5) continue;
             const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
             if (curYrH < yBuilt) continue;
             let rec = byPid.get(pid);
@@ -2858,7 +2858,9 @@ class AtlasApp {
         // Suppress 8-way macro spokes wherever real DARMC/al-Thurayya/modern roading covers this polity (fixes 6x vs 10x graph swap!)
         const capN0 = net.capNode || (net.cities && net.cities[0]);
         const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
-        const netInRoadBox = (curYrNet >= 1845) || (capLon >= -12 && capLon <= 78 && capLat >= 12 && capLat <= 58);
+        const inDarmcBox = curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
+        const inAlThBox = curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
+        const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
         const spokeFade = (hasRealPhysNet && netInRoadBox) ? 0.0 : (z <= 5.5 ? 0.85 : Math.max(0.0, 0.85 * (1.0 - (z - 5.5) / 5.5)));
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
