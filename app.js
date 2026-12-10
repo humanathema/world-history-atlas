@@ -95,9 +95,10 @@ class AtlasApp {
     this.lastTick = 0;
 
     // Camera in projected-canvas coordinates (px in [0..cols], py in [0..rows])
-    this.projection = "cahill_1909"; // 'globe' | 'cahill_1909' | 'equal_earth' | 'waterman_pacific' | 'equirect'
+    this.projection = "globe";       // 'globe' (default!) | 'cahill_1909' | 'equal_earth' | 'waterman_pacific' | 'equirect'
     this.globeLon = 28.0;            // 3D rotatable globe center longitude (deg)
     this.globeLat = 26.0;            // 3D rotatable globe center latitude (deg)
+    this.globeRoll = 0.0;            // Shift+drag heading rotation (deg)
     this.camX = 600;
     this.camY = 225;
     this.zoom = 1.1;        // screen pixels per projected cell
@@ -174,7 +175,7 @@ class AtlasApp {
     // Load core map data in small ngrok-friendly batches (avoids 23-connection 429 bursts on mobile/ngrok!)
     const [worldRes, terrRes, nmapRes, rleRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
-      this.fetchRetry("data/terrain.bin?v=2"),
+      this.fetchRetry("data/terrain.bin?v=3"),
       this.fetchRetry("data/node_map.bin"),
       this.fetchRetry("data/polity_rle.bin"),
     ]);
@@ -229,6 +230,9 @@ class AtlasApp {
     this.regionHfIndex = null;
     this.regionHfData = new Map();
     this.regionHfLoading = new Set();
+    this.metroDensIndex = null;
+    this.metroDensData = new Map();
+    this.metroDensLoading = new Set();
     this.liveOsm = (typeof window !== "undefined" && window.LiveOsmTileEngine)
       ? new window.LiveOsmTileEngine(() => {
           clearTimeout(this._hfRedrawTmr);
@@ -265,7 +269,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -274,6 +278,7 @@ class AtlasApp {
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
         optJson("data/region_hf/index.json?v=1"),
+        optJson("data/metro_density/index.json?v=2"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -283,6 +288,7 @@ class AtlasApp {
       if (mhi) this.metroHfIndex = mhi;
       if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
       if (rhi) this.regionHfIndex = rhi;
+      if (mdi) this.metroDensIndex = mdi;
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -293,11 +299,41 @@ class AtlasApp {
             this.render();
           }
         }).catch(() => {});
-      this.fetchRetry("data/urban_epoch.bin?v=4", 2)
+      this.fetchRetry("data/coast_hires_8x.bin?v=2", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.coastHiRes8x = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
+      this.fetchRetry("data/urban_epoch.bin?v=7", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
           if (ab) {
             this.urbanEpoch = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
+      this.fetchRetry("data/terrain_struct.bin?v=1", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.terrainStruct = new Uint8Array(ab);
+            this._satTerrainKey = null;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
+      this.fetchRetry("data/road_sdf.bin?v=2", 2)
+        .then((res) => res && res.ok ? res.arrayBuffer() : null)
+        .then((ab) => {
+          if (ab) {
+            this.roadSdf = new Uint8Array(ab);
             this._satTerrainKey = null;
             this.staticFrameKey = null;
             this.render();
@@ -1727,7 +1763,9 @@ class AtlasApp {
       // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) in pre-modern eras (< 1845 CE),
       //     rendered cleanly in pixel-art polity-tinted ribbons up to z < 160x (replacing abstract graph spokes!)
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
-      if (this.histRoads && curYrH0 < 1845 && z >= 2.2 && z < 160.0 && this.netWeight > 0.05) {
+      // Render real curved archaeological & modern road polylines snapped to the pixel-art grid (100% continuous,
+      // morphing from polity-highlighted regional arteries into physical stone/macadam thoroughfares on zoom!)
+      if (this.histRoads && curYrH0 < 1845 && z >= 2.2 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -1855,7 +1893,7 @@ class AtlasApp {
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-2. Real Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), pre-projected & tinted by controlling polity!
+      // 0a-2. Real curved Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), pixel-snapped & polity-highlighted!
       if (this.modernTransport && z >= 2.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : 1500);
         if (curYrM >= 1845) {
@@ -1898,16 +1936,36 @@ class AtlasApp {
               byPid.get(pid).push(i);
             }
             const curYrR = curYrM;
-            const doRoadTowns = cacheKey === "road_major" && z >= 26 && !isMovingNet;
-            const townRectsS = doRoadTowns ? [] : null;
-            const townRectsA = doRoadTowns ? [] : null;
-            const townRectsB = doRoadTowns ? [] : null;
-            const tStep = z >= 120 ? 3 : 2;
-            const roadBlendM = z <= 22 ? 0.0 : Math.min(0.68, (z - 22) / 85.0);
+            const doRoadTowns = false;
+            const townRectsS = null;
+            const townRectsA = null;
+            const townRectsB = null;
+            const tStep = 2;
+            // Coarse 10m Natural Earth modernTransport polylines are great at continental/regional zoom (2x..36x),
+            // but above z=38x they look like disconnected 2-point straight sticks -> fade cleanly out by z=58x!
+            const modZoomFade = z <= 34 ? 1.0 : Math.max(0.0, 1.0 - (z - 34) / 24.0);
+            if (modZoomFade <= 0.02) return;
+            const roadBlendM = z <= 18 ? 0.0 : Math.min(0.65, (z - 18) / 36.0);
+            const physWScale = 1.0;
+            const tBufM = this.terrain;
+            const cHiM = this.coastHiRes;
+            const cW4 = this.cols * 4, cH4 = this.rows * 4;
+            const isLandGrid = (lonX, latY) => {
+              if (cHiM && cHiM.length === (cW4 * cH4) / 8) {
+                const hx = Math.min(cW4 - 1, Math.max(0, Math.round((lonX - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cW4 - 1))));
+                const hy = Math.min(cH4 - 1, Math.max(0, Math.round((latY - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (cH4 - 1))));
+                return ((cHiM[(hy * cW4 + hx) >> 3] >> (7 - (hx & 7))) & 1) === 1;
+              }
+              if (!tBufM) return true;
+              const gxL = Math.min(this.cols - 1, Math.max(0, Math.round((lonX - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
+              const gyL = Math.min(this.rows - 1, Math.max(0, Math.round((latY - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
+              return tBufM[(gyL * this.cols + gxL) * 4] > 1;
+            };
             for (const [pid, idxs] of byPid.entries()) {
               const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
               const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
-              const a = isHov ? 0.92 : (this.hoverPolity > 0 ? 0.14 : op * baseAlpha);
+              const baseOp = isHov ? 0.88 : (this.hoverPolity > 0 ? 0.16 : op * baseAlpha);
+              const a = baseOp * modZoomFade;
               if (a <= 0.02) continue;
               ctx.beginPath();
               for (let s = 0; s < idxs.length; s++) {
@@ -1919,54 +1977,28 @@ class AtlasApp {
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   const segL = Math.hypot(xk - px, yk - py);
-                  if (segL > maxJump || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
+                  const midLon = (pts[k - 1][0] + pts[k][0]) * 0.5;
+                  const midLat = (pts[k - 1][1] + pts[k][1]) * 0.5;
+                  // Skip any segment that cuts across open water (no road/rail wires shooting across Long Island Sound / Channel!)
+                  if (segL > maxJump || !isLandGrid(midLon, midLat) || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
                     ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
                   } else {
                     ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
-                    // Stamp deterministic pixel-art roadside towns & ribbon urbanisation along real modern highways!
-                    if (doRoadTowns && segL >= 10 && px > -20 && px < W + 20 && py > -20 && py < H + 20) {
-                      const nSt = Math.min(8, Math.max(1, Math.floor(segL / 18)));
-                      const nx = -(yk - py) / segL, ny = (xk - px) / segL;
-                      for (let st = 0; st < nSt; st++) {
-                        const hT = hash2(idx * 31 + k, st * 17, 941);
-                        if (hT > 0.62) continue;
-                        const tf = (st + 0.35 + hT * 0.4) / nSt;
-                        const bx = px + (xk - px) * tf, by = py + (yk - py) * tf;
-                        if (bx < -10 || bx > W + 10 || by < -10 || by > H + 10 || inLoadedCore(bx, by)) continue;
-                        const isMarket = hT < 0.16;
-                        const nH = isMarket ? (4 + ((hT * 37) | 0) % 5) : (1 + ((hT * 19) | 0) % 2);
-                        const spread = isMarket ? (tStep * 3.8) : (tStep * 1.9);
-                        for (let hi = 0; hi < nH; hi++) {
-                          const hA = hash2(idx * 13 + hi, k * 29 + st, 503);
-                          const hB = hash2(idx * 19 + st, hi * 43 + k, 709);
-                          const side = hA > 0.5 ? 1 : -1;
-                          const offN = side * (tStep * 1.1 + hB * spread);
-                          const offT = (hA - 0.5) * spread * 1.6;
-                          const rx = Math.round((bx + nx * offN + (xk - px) / segL * offT) / tStep) * tStep;
-                          const ry = Math.round((by + ny * offN + (yk - py) / segL * offT) / tStep) * tStep;
-                          townRectsS.push(rx + tStep, ry + tStep);
-                          if (hB > 0.48) townRectsA.push(rx, ry);
-                          else townRectsB.push(rx, ry);
-                        }
-                      }
-                    }
                   }
                   px = xk; py = yk;
                 }
               }
+              const effLw = lw * physWScale;
               if (roadBlendM > 0.05) {
-                // Integrated landscape highway bed (warm cleared corridor + soft dark-earth edge + pale macadam tinted by polity!)
-                ctx.lineWidth = lw + 3.2;
-                ctx.strokeStyle = `rgba(148, 142, 114, ${(0.22 * roadBlendM * a).toFixed(2)})`;
-                ctx.stroke();
-                ctx.lineWidth = lw + 1.3;
-                ctx.strokeStyle = `rgba(48, 42, 34, ${(0.44 * a).toFixed(2)})`;
+                // Integrated landscape highway bed matching District Quilt boulevards (soft dark shoulder + pale macadam!)
+                ctx.lineWidth = effLw + 2.6;
+                ctx.strokeStyle = `rgba(38, 44, 34, ${(0.48 * a).toFixed(2)})`;
                 ctx.stroke();
               }
-              const mr = rgb ? Math.round(rgb[0] * (1 - roadBlendM) + 210 * roadBlendM) : 212;
-              const mg = rgb ? Math.round(rgb[1] * (1 - roadBlendM) + 202 * roadBlendM) : 204;
+              const mr = rgb ? Math.round(rgb[0] * (1 - roadBlendM) + 194 * roadBlendM) : 194;
+              const mg = rgb ? Math.round(rgb[1] * (1 - roadBlendM) + 194 * roadBlendM) : 194;
               const mb = rgb ? Math.round(rgb[2] * (1 - roadBlendM) + 186 * roadBlendM) : 186;
-              ctx.lineWidth = lw * (1 + roadBlendM * 0.35);
+              ctx.lineWidth = effLw;
               ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${a.toFixed(2)})`;
               ctx.stroke();
             }
@@ -1992,16 +2024,17 @@ class AtlasApp {
         }
       }
 
-      // 0b. Persistent Cumulative Baseline Infrastructure (removed legacy stubby persistentSubs valley spurs!)
-      if (cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
-        const lwP = Math.max(1.25, Math.min(2.2, 1.35 * zScale));
-        if (baseCaseA > 0.08) {
-          ctx.lineWidth = lwP + 1.6;
-          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.60 * baseCaseA).toFixed(2)})`;
+      // 0b. Legacy abstract persistentBase straight-line graph DISABLED above continental zoom (z > 8x)!
+      if (z <= 8.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
+        const pbFade = z <= 4.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 4.5) / 3.5);
+        const lwP = Math.max(1.0, Math.min(1.8, 1.15 * zScale));
+        if (baseCaseA * pbFade > 0.08) {
+          ctx.lineWidth = lwP + 1.4;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.55 * baseCaseA * pbFade).toFixed(2)})`;
           ctx.stroke();
         }
         ctx.lineWidth = lwP;
-        ctx.strokeStyle = `rgba(238, 224, 192, ${(0.76 * baseAlpha).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(238, 224, 192, ${(0.68 * baseAlpha * pbFade).toFixed(2)})`;
         ctx.stroke();
       }
 
@@ -2011,11 +2044,9 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Fade abstract node-to-node graph spokes completely out by z=22x so REAL physical transport networks
-        // (modernTransport highways/railways & DARMC/al-Thurayya archaeological roads) own regional & city zoom 100%!
-        const spokeFade = (hasRealPhysNet && !isHov)
-          ? (z <= 12 ? 1.0 : Math.max(0.0, 1.0 - (z - 12) / 10.0))
-          : (z <= 24 ? 1.0 : Math.max(0.25, 1.0 - (z - 24) / 80.0));
+        // Completely eliminate abstract straight node-to-node graph spokes above continental zoom (z >= 12x) —
+        // even on hover or outside DARMC — so ZERO straight pink wires ever shoot across bays, seas, or cities!
+        const spokeFade = z <= 6.0 ? 1.0 : Math.max(0.0, 1.0 - (z - 6.0) / 6.0);
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
@@ -2299,8 +2330,8 @@ class AtlasApp {
         }
       }
 
-      // 4. Data-driven Cross-Border Historical Corridors (ZERO binary drop-out cliffs!)
-      if (cache.crossBorder && cache.crossBorder.length) {
+      // 4. Data-driven Cross-Border Historical Corridors — fade cleanly out by z=8x (GPU pixel-art roads take over!)
+      if (z <= 8.0 && cache.crossBorder && cache.crossBorder.length) {
         for (let i = 0; i < cache.crossBorder.length; i++) {
           const [e, pu, pv, grav] = cache.crossBorder[i];
           const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
@@ -2871,8 +2902,12 @@ class AtlasApp {
       const dLam = lam - lam0;
       const cosC = Math.sin(phi0) * Math.sin(phi) + Math.cos(phi0) * Math.cos(phi) * Math.cos(dLam);
       if (cosC < 0.02) return [-99999, -99999]; // Far hemisphere culled cleanly!
-      const x = Math.cos(phi) * Math.sin(dLam);
-      const y = Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(dLam);
+      const x0 = Math.cos(phi) * Math.sin(dLam);
+      const y0 = Math.cos(phi0) * Math.sin(phi) - Math.sin(phi0) * Math.cos(phi) * Math.cos(dLam);
+      const rRad = (this.globeRoll || 0) * Math.PI / 180.0;
+      const cR = Math.cos(rRad), sR = Math.sin(rRad);
+      const x = x0 * cR + y0 * sR;
+      const y = -x0 * sR + y0 * cR;
       const R = this.rows * 0.46;
       return [this.cols * 0.5 + x * R, this.rows * 0.5 - y * R];
     }
@@ -4134,7 +4169,7 @@ class AtlasApp {
         }
       }
 
-      // Prepare 100% Real-OSM 5km Historic Core Pixel-Heightfields — pre-fetched at zNow >= 25x, smoothly cross-faded >= 40x!
+      // Prepare 100% Real-OSM 5km Historic Core Pixel-Heightfields — strictly gated by founding year (fy) + peakPopK for ruins!
       const activeHfs = [];
       const coreVis = zNow <= 40.0 ? 0.0 : Math.min(1.0, (zNow - 40.0) / 50.0);
       if (zNow >= 25 && this.cityHfIndex && this.cityHfIndex.cities) {
@@ -4142,22 +4177,47 @@ class AtlasApp {
         const [vgx1, vgy1] = this.screenToGrid(W, H);
         const minGx = Math.min(vgx0, vgx1) - 0.5, maxGx = Math.max(vgx0, vgx1) + 0.5;
         const minGy = Math.min(vgy0, vgy1) - 0.5, maxGy = Math.max(vgy0, vgy1) + 0.5;
+        const cpYrs = (this.world.city_pop && this.world.city_pop.years) ? this.world.city_pop.years : [];
+        const cpUrb = (this.world.city_pop && this.world.city_pop.urb_k) ? this.world.city_pop.urb_k : [];
+        // Historical founding years for flagship cores (prevents London appearing in 3000 BCE!)
+        const FLAGSHIP_FY = {
+          london: 43, paris: -250, rome: -753, constantinople: -657, athens: -3000,
+          cairo: 641, baghdad: 762, damascus: -3000, jerusalem: -3000, beijing: -1045,
+          changan: -1046, nanjing: -495, kyoto: 794, tokyo: 1457, delhi: -1000,
+          venice: 421, florence: -59, cordoba: -169, samarkand: -700, tenochtitlan: 1325
+        };
         for (const [ckey, meta] of Object.entries(this.cityHfIndex.cities)) {
           if (meta.gx1 < minGx || meta.gx0 > maxGx || meta.gy1 < minGy || meta.gy0 > maxGy) continue;
           const buf = this.cityHfData.get(ckey);
           if (buf) {
             if (coreVis <= 0.01) continue;
-            let popK = 120;
+            let popK = 0;
+            let peakPopK = 0;
+            let fyCity = FLAGSHIP_FY[ckey] !== undefined ? FLAGSHIP_FY[ckey] : -3000;
             for (let ni = 0; ni < this.world.nodes.length; ni++) {
-              const nmL = this.world.nodes[ni].name.toLowerCase();
+              const nd = this.world.nodes[ni];
+              const nmL = nd.name.toLowerCase();
               if (nmL === ckey || (this.cityHfIndex.aliases && this.cityHfIndex.aliases[nmL] === ckey)) {
-                popK = this.getCityUrbanK(this.world.nodes[ni].id, curYear);
+                if (nd.fy !== undefined && nd.fy !== null) fyCity = Math.max(fyCity, nd.fy);
+                popK = this.getCityUrbanK(nd.id, curYear);
+                peakPopK = popK;
+                for (let yi = 0; yi < cpYrs.length; yi++) {
+                  if (cpYrs[yi] > curYear) break;
+                  if (cpYrs[yi] >= fyCity && cpUrb[yi] && nd.id < cpUrb[yi].length) {
+                    const v = cpUrb[yi][nd.id];
+                    if (v > peakPopK) peakPopK = v;
+                  }
+                }
                 break;
               }
             }
+            // Strictly respect founding year: ZERO London in 3000 BCE!
+            if (curYear < fyCity || peakPopK < 1.5) continue;
             const eraCut = curYear >= 1930 ? 28
-              : Math.max(45, Math.min(215, Math.round(252 - Math.log1p(Math.max(4, popK)) * 18.2)));
-            activeHfs.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, popK });
+              : Math.max(45, Math.min(220, Math.round(252 - Math.log1p(Math.max(2, popK)) * 18.2)));
+            const peakCut = curYear >= 1930 ? 28
+              : Math.max(45, Math.min(220, Math.round(252 - Math.log1p(Math.max(2, peakPopK)) * 18.2)));
+            activeHfs.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, peakCut, popK, peakPopK });
           } else if (!this.cityHfLoading.has(ckey)) {
             this.cityHfLoading.add(ckey);
             this.fetchRetry(`data/city_hf/${encodeURIComponent(ckey)}.bin?v=1`, 2)
@@ -4170,11 +4230,51 @@ class AtlasApp {
         }
       }
 
-      // Fast Unified 2-Layer WebGL2 GPU Path (urban_epoch.bin + 6-style heightfield fabric atlas -> ZERO region switching, ZERO live tile lag!)
+      // Prepare 190m Real OSM Metro Density + Corridor + Water Maps (NYC, Auckland, London, Rome, etc.)
+      // Uses antimeridian-safe center-distance check (so Auckland near 180E never drops out when the dateline enters view!)
+      let metroDensForGl = null;
+      if (zNow >= 6 && this.metroDensIndex && this.metroDensIndex.metros) {
+        const [cgx, cgy] = this.screenToGrid(W * 0.5, H * 0.5);
+        const cLat = gGrid.lat0 + (cgy / (rows - 1)) * (gGrid.lat1 - gGrid.lat0);
+        const cLon = gGrid.lon0 + (cgx / (cols - 1)) * (gGrid.lon1 - gGrid.lon0);
+        const halfSpanDeg = Math.max(2.5, (Math.max(W, H) * 0.65) / Math.max(1.0, zNow) * (360.0 / cols));
+        let bestDist = 1e9;
+        for (const [mkey, meta] of Object.entries(this.metroDensIndex.metros)) {
+          const mLat = (meta.lat_s + meta.lat_n) * 0.5;
+          const mLon = (meta.lon_w + meta.lon_e) * 0.5;
+          const dLat = Math.abs(cLat - mLat);
+          let dLon = Math.abs(((cLon - mLon + 540) % 360) - 180);
+          const padLat = (meta.lat_n - meta.lat_s) * 0.55 + halfSpanDeg;
+          const padLon = (meta.lon_e - meta.lon_w) * 0.55 + halfSpanDeg / Math.max(0.25, Math.cos(mLat * Math.PI / 180));
+          if (dLat > padLat || dLon > padLon) continue;
+          const dist = Math.hypot(dLat, dLon);
+          const buf = this.metroDensData.get(mkey);
+          if (buf) {
+            if (dist < bestDist) {
+              bestDist = dist;
+              metroDensForGl = { key: mkey, meta, buf, w: meta.w, h: meta.h, fy: meta.fy ?? -3000 };
+            }
+          } else if (!this.metroDensLoading.has(mkey)) {
+            this.metroDensLoading.add(mkey);
+            this.fetchRetry(`data/metro_density/${encodeURIComponent(mkey)}.bin?v=2`, 2)
+              .then((res) => res && res.ok ? res.arrayBuffer() : null)
+              .then((ab) => {
+                this.metroDensLoading.delete(mkey);
+                if (ab) { this.metroDensData.set(mkey, new Uint8Array(ab)); scheduleHfRedraw(); }
+              }).catch(() => { this.metroDensLoading.delete(mkey); });
+          }
+        }
+      }
+
+      // Fast Unified WebGL2 GPU Path:
+      // - Passes metro_hf ONLY for its crisp real OSM rivers & estuaries (Thames, Tiber, Seine, Bosphorus — mat==1!),
+      //   while keeping metro_hf's coarse 112m urban TV-static squares permanently retired!
+      // - Passes metroDensForGl for 190m real OSM coastline, urban density & horizontal corridors (e.g. NYC/Long Island)!
+      // - Keeps flagship city_hf historic cores (gated by founding year fy + ruins-on-shrink via peakCut)!
       if (this.glTerrain && this.glTerrain.ready) {
         const metroForGl = activeMetros.length ? activeMetros[0] : null;
         const coreForGl = activeHfs.length ? activeHfs[0] : null;
-        if (this.glTerrain.render(this, ctx, W, H, curYear, metroForGl, coreForGl)) {
+        if (this.glTerrain.render(this, ctx, W, H, curYear, metroForGl, coreForGl, metroDensForGl)) {
           return;
         }
       }
@@ -5946,7 +6046,8 @@ class AtlasApp {
           if (val < 16) continue;
           const gx = (c + 0.5) * scaleX;
           const gCol = Math.min(this.cols - 1, Math.floor(gx));
-          // Only draw for STATELESS / pre-polity settled populations (outside any mapped state!)
+          // Only draw for STATELESS / pre-polity settled populations ON LAND (never floating in the ocean!)
+          if (this.terrain && this.terrain[(gRow * this.cols + gCol) * 4] <= 1) continue;
           if (this.curPolGrid[gRow * this.cols + gCol] > 0) continue;
           const jx = (((r * 73856093) ^ (c * 19349663)) & 255) / 255.0 - 0.5;
           const jy = (((r * 83492791) ^ (c * 297121507)) & 255) / 255.0 - 0.5;
@@ -6162,8 +6263,8 @@ class AtlasApp {
             ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, rad * 0.38), 0, Math.PI * 2); ctx.fill();
           }
           ctx.globalAlpha = 1.0;
-        } else if (this.zoom >= 4.2 && urbK >= 25) {
-          // Regional zoom: crisp small polity-coloured dots for major urban hubs only
+        } else if (false && this.zoom >= 4.2 && urbK >= 25) {
+          // Disabled unconditional red/white bullseye dots (pixel-art cities & City Labels toggle represent cities cleanly!)
           const rad = Math.max(1.6, Math.min(3.4, 1.2 + Math.log1p(urbK) * 0.30));
           ctx.fillStyle = "rgba(10, 16, 26, 0.65)";
           ctx.beginPath(); ctx.arc(sx, sy, rad + 0.9, 0, Math.PI * 2); ctx.fill();
@@ -8399,7 +8500,8 @@ class AtlasApp {
       if (e.button !== 0) return;
       this.dragging = true;
       this.dragMoved = false;
-      this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat];
+      this.dragShift = !!e.shiftKey;
+      this.dragStart = [e.clientX, e.clientY, this.camX, this.camY, this.globeLon, this.globeLat, this.globeRoll || 0];
     });
     window.addEventListener("mousemove", (e) => {
       if (this.dragging) {
@@ -8407,14 +8509,22 @@ class AtlasApp {
         const dy = e.clientY - this.dragStart[1];
         if (Math.abs(dx) + Math.abs(dy) > 3) this.dragMoved = true;
         if (this.projection === "globe") {
-          // Exact 1:1 spherical drag scale — NEVER reset camX/camY here (prevents violent camera snap after off-center wheel zoom!)
-          const degPerPx = (180.0 / Math.PI) / Math.max(20.0, this.rows * 0.46 * this.zoom);
-          const lonScale = degPerPx / Math.max(0.25, Math.cos(this.dragStart[5] * Math.PI / 180));
-          let nLon = (this.dragStart[4] - dx * lonScale) % 360.0;
-          if (nLon > 180.0) nLon -= 360.0;
-          if (nLon < -180.0) nLon += 360.0;
-          this.globeLon = nLon;
-          this.globeLat = Math.max(-80.0, Math.min(80.0, this.dragStart[5] + dy * degPerPx));
+          if (this.dragShift || e.shiftKey) {
+            // Shift+drag rotates globe heading/bearing smoothly (Google Earth-style!)
+            this.globeRoll = ((this.dragStart[6] || 0) + dx * 0.35) % 360.0;
+          } else {
+            // Exact 1:1 spherical drag scale rotated into current heading frame — NEVER snap camX/camY!
+            const rRad = (this.globeRoll || 0) * Math.PI / 180.0;
+            const rdx = dx * Math.cos(rRad) + dy * Math.sin(rRad);
+            const rdy = -dx * Math.sin(rRad) + dy * Math.cos(rRad);
+            const degPerPx = (180.0 / Math.PI) / Math.max(20.0, this.rows * 0.46 * this.zoom);
+            const lonScale = degPerPx / Math.max(0.25, Math.cos(this.dragStart[5] * Math.PI / 180));
+            let nLon = (this.dragStart[4] - rdx * lonScale) % 360.0;
+            if (nLon > 180.0) nLon -= 360.0;
+            if (nLon < -180.0) nLon += 360.0;
+            this.globeLon = nLon;
+            this.globeLat = Math.max(-85.0, Math.min(85.0, this.dragStart[5] + rdy * degPerPx));
+          }
         } else {
           this.camX = this.dragStart[2] - dx / this.zoom;
           this.camY = this.dragStart[3] - dy / this.zoom;
@@ -8458,11 +8568,35 @@ class AtlasApp {
       const factor = Math.exp(-clampedDy * (e.ctrlKey ? 0.0085 : 0.0028));
       const nextZoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
       if (!Number.isFinite(nextZoom) || nextZoom === this.zoom) return;
-      this.zoom = nextZoom;
-      const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
-      if (Number.isFinite(pxBefore) && Number.isFinite(pxAfter) && Number.isFinite(pyBefore) && Number.isFinite(pyAfter)) {
-        this.camX += pxBefore - pxAfter;
-        this.camY += pyBefore - pyAfter;
+      if (this.projection === "globe") {
+        // Google Earth-style centered-globe zoom: keep the sphere ALWAYS dead-center on screen (camX=cols/2, camY=rows/2)
+        // and rotate (globeLon, globeLat) gently toward the cursor's lat/lon so zooming in/out NEVER snaps or drifts off-center!
+        const [gxBefore, gyBefore] = this.screenToGrid(sx, sy);
+        this.camX = this.cols * 0.5;
+        this.camY = this.rows * 0.5;
+        this.zoom = nextZoom;
+        if (Number.isFinite(gxBefore) && Number.isFinite(gyBefore) && gxBefore >= 0 && gxBefore < this.cols) {
+          const [gxAfter, gyAfter] = this.screenToGrid(sx, sy);
+          if (Number.isFinite(gxAfter) && Number.isFinite(gyAfter) && gxAfter >= 0 && gxAfter < this.cols) {
+            const gG = this.world.grid;
+            const dLon = (gxBefore - gxAfter) * (gG.lon1 - gG.lon0) / (this.cols - 1);
+            const dLat = (gyBefore - gyAfter) * (gG.lat1 - gG.lat0) / (this.rows - 1);
+            if (Math.abs(dLon) < 40 && Math.abs(dLat) < 40) {
+              let nLon = (this.globeLon + dLon) % 360.0;
+              if (nLon > 180.0) nLon -= 360.0;
+              if (nLon < -180.0) nLon += 360.0;
+              this.globeLon = nLon;
+              this.globeLat = Math.max(-85.0, Math.min(85.0, this.globeLat + dLat));
+            }
+          }
+        }
+      } else {
+        this.zoom = nextZoom;
+        const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
+        if (Number.isFinite(pxBefore) && Number.isFinite(pxAfter) && Number.isFinite(pyBefore) && Number.isFinite(pyAfter)) {
+          this.camX += pxBefore - pxAfter;
+          this.camY += pyBefore - pyAfter;
+        }
       }
       scheduleRender();
     }, { passive: false });
@@ -8587,8 +8721,8 @@ class AtlasApp {
       document.getElementById("valFrag").textContent = `${this.sim.frag.toFixed(1)}×`;
     });
 
-    // Region jumps & Map Projection selector
-    document.querySelectorAll(".jump").forEach((btn) => {
+    // Region jumps & Map Projection selector (ONLY buttons with data-jump, NOT Layers/Info panel toggles!)
+    document.querySelectorAll(".jump[data-jump]").forEach((btn) => {
       btn.addEventListener("click", () => this.jumpTo(btn.dataset.jump));
     });
     const projSel = document.getElementById("projSelect");
@@ -8788,4 +8922,4 @@ class AtlasApp {
   }
 }
 
-new AtlasApp();
+window.app = new AtlasApp();

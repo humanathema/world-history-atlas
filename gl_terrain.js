@@ -32,6 +32,7 @@
   uniform vec2 uGlobeCenter;
   uniform float uGlobeRad;
   uniform vec3 uGlobeAngles;  // (lonRad, cosLat, sinLat)
+  uniform float uGlobeRoll;   // Shift+drag heading rotation (rad)
 
   // Core data textures (uploaded ONCE!)
   uniform sampler2D uTerrainTex;            // 1800x675 RGBA8 (land, elev, biome, rough)
@@ -45,6 +46,19 @@
   // Layer 1: ONE Global 7200x2700 Evolving Urban-Epoch + Real OSM Highway/Ring-Road Skeleton (packed as 3600x2700 RG8UI!)
   uniform usampler2D uUrbanEpochTex;
   uniform int uHasUrbanEpoch;
+
+  // 1.5-Level Quantized Terrain Structure & Deviation Mask (1800x675 R8UI: 4-bit strike, 2-bit aniso, 2-bit dev)
+  uniform usampler2D uTerrainStructTex;
+  uniform int uHasTerrainStruct;
+
+  // Era-Aware Real Road Distance Field (3600x1350 RG8, GL_LINEAR: R=historical roads, G=modern highways/rails)
+  uniform sampler2D uRoadSdfTex;
+  uniform int uHasRoadSdf;
+
+  // Active Polity Color Grid (1800x675 RGBA8, NEAREST: rgb=polity color, a=255 if controlled)
+  uniform sampler2D uPolityColorTex;
+  uniform int uHasPolityColor;
+  uniform float uPolityWeight;
 
   // Layer 2: Pre-Generated OSM-Calibrated 6-Style Heightfield Fabric Atlas (256x256x6 RGBA8, uploaded ONCE!)
   uniform highp sampler2DArray uFabricAtlas;
@@ -61,7 +75,13 @@
   uniform int uHasCoreHf;
   uniform vec4 uCoreBounds;                 // (gx0, gy0, invGx, invGy)
   uniform vec2 uCoreDims;                   // (w, h)
-  uniform vec2 uCoreParams;                 // (eraCut/255, styleId)
+  uniform vec3 uCoreParams;                 // (eraCut/255, styleId, peakCut/255)
+
+  // Real 190m OSM Metro Density + Corridor + Water + Epoch Map (1024x512 RGBA8, GL_LINEAR)
+  uniform sampler2D uMetroDensTex;
+  uniform int uHasMetroDens;
+  uniform vec4 uMetroDensBounds;            // (gx0, gy0, invGx, invGy)
+  uniform float uMetroDensFy;
 
   float hash2(int x, int y, int s) {
     uint h = uint(x) * 374761393u ^ uint(y) * 668265263u ^ uint(s) * 1442695041u;
@@ -84,8 +104,11 @@
 
   vec2 sampleGridCoords(vec2 sxTop) {
     if (uIsGlobe == 1) {
-      float nx = (sxTop.x - uGlobeCenter.x) / uGlobeRad;
-      float ny = -(sxTop.y - uGlobeCenter.y) / uGlobeRad;
+      float dx = (sxTop.x - uGlobeCenter.x) / uGlobeRad;
+      float dy = -(sxTop.y - uGlobeCenter.y) / uGlobeRad;
+      float cR = cos(uGlobeRoll), sR = sin(uGlobeRoll);
+      float nx = dx * cR - dy * sR;
+      float ny = dx * sR + dy * cR;
       float r2 = nx * nx + ny * ny;
       if (r2 > 1.0) return vec2(-9999.0);
       float nz = sqrt(max(0.0, 1.0 - r2));
@@ -122,11 +145,12 @@
   }
 
   float eraEpochCutoff6(float yr) {
-    if (yr <= 500.0)  return 54.0;
-    if (yr <= 1500.0) return mix(54.0, 38.0, (yr - 500.0) / 1000.0);
-    if (yr <= 1800.0) return mix(38.0, 29.0, (yr - 1500.0) / 300.0);
-    if (yr <= 1920.0) return mix(29.0, 14.0, (yr - 1800.0) / 120.0);
-    return mix(14.0, 4.0, clamp((yr - 1920.0) / 100.0, 0.0, 1.0));
+    if (yr <= -1000.0) return 61.0; // Bronze Age: only oldest cradles
+    if (yr <= 500.0)   return mix(61.0, 54.0, (yr + 1000.0) / 1500.0);
+    if (yr <= 1500.0)  return mix(54.0, 40.0, (yr - 500.0) / 1000.0);
+    if (yr <= 1800.0)  return mix(40.0, 32.0, (yr - 1500.0) / 300.0);
+    if (yr <= 1920.0)  return mix(32.0, 22.0, (yr - 1800.0) / 120.0);
+    return mix(22.0, 16.0, clamp((yr - 1920.0) / 100.0, 0.0, 1.0));
   }
 
   uint fetchEpochByte(int hx, int hy, int cols4, int rows4) {
@@ -134,6 +158,205 @@
     int cy = clamp(hy, 0, rows4 - 1);
     uvec2 rg = texelFetch(uUrbanEpochTex, ivec2(cx >> 1, cy), 0).rg;
     return ((cx & 1) == 0) ? rg.r : rg.g;
+  }
+
+  // Fast 3x3 2D Voronoi returning vec4(dEdge, dCenter, cellSeedX, cellSeedY)
+  // dEdge = d2 - d1 is the exact distance to the irregular polygon street boundary!
+  vec4 voronoiBlock(vec2 p, float jitter) {
+    vec2 n = floor(p);
+    vec2 f = fract(p);
+    float d1 = 8.0, d2 = 8.0;
+    vec2 bestCell = n;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        ivec2 ci = ivec2(n + g);
+        vec2 o = vec2(hash2(ci.x, ci.y, 401), hash2(ci.x, ci.y, 409));
+        o = mix(vec2(0.5), o, jitter);
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+          bestCell = n + g;
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    }
+    float sd1 = sqrt(d1);
+    float sd2 = sqrt(d2);
+    return vec4(sd2 - sd1, sd1, bestCell.x, bestCell.y);
+  }
+
+  // 2-Level Through-Going Corridors + Oriented Neighborhood Quilt + Bright Rectangular Industrial Chunks!
+  // - ZERO cracked-mud Voronoi cell outlines: macro Voronoi assigns neighborhood street angle & coherent land-use ONLY!
+  // - Long, continuous, gently-curved through-going parkways (wooded green ribbons + expressway) & commercial boulevards!
+  // - Punctuated by large crisp bright-white / blue-steel rectangular industrial & commercial complexes near junctions!
+  vec3 evalDistrictQuiltCity(vec2 gPos, vec2 cFrame, float uPot, int regSt, bool isAmer, float curYear, float zoom, float fbm1, float fbm2, float fbm3, vec3 bgCol) {
+    // 1. LONG, CONTINUOUS THROUGH-GOING CORRIDORS (100% smooth C-infinity world space -> ZERO horizontal tile seams!)
+    vec2 gRot = vec2(gPos.x * 0.94 - gPos.y * 0.34, gPos.x * 0.34 + gPos.y * 0.94);
+    // Use 4.8 spacing so major corridors sit ~4-6 km apart (matching LIE / Sunrise Hwy / Southern State Pkwy!)
+    vec2 corP = gRot * 4.8 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 1.15 + vec2(fbm2 - 0.5, fbm3 - 0.5) * 0.35;
+    float dThruX = abs(fract(corP.x) - 0.5);
+    float dThruY = abs(fract(corP.y) - 0.5);
+    int idxX = int(floor(corP.x));
+    int idxY = int(floor(corP.y));
+    float dMin = min(dThruX, dThruY);
+    float dMax = max(dThruX, dThruY);
+    bool isXCloser = dThruX < dThruY;
+    float corSeed = isXCloser ? hash2(idxX, 17, 701) : hash2(idxY, 31, 709);
+
+    // Screen-space aware road half-width: ALWAYS >= 1.25 pixel-art steps wide so corridors are 100% continuous at 134x!
+    float pxInCor = (uPixStep * 0.65) / max(zoom / 4.8, 1.0);
+    float rdHalfW = max(0.014, min(0.048, pxInCor));
+    float pkwyHalfW = max(0.042, rdHalfW * 2.4);
+
+    // Sweeping through-going Wooded Parkways (dark-green ribbons) & Commercial Boulevards
+    // At macro zoom (134x), keep explicit road lines subtle so corridors are IMPLIED by the clustering of urban elements!
+    float lineVis = clamp((zoom - 90.0) / 280.0, 0.25, 0.88);
+    if (uPot > 0.24 && dMin < pkwyHalfW) {
+      bool isParkway = (corSeed > 0.52) && (curYear >= 1900.0 || !isAmer);
+      if (isParkway) {
+        if (dMin < rdHalfW) {
+          vec3 hwCol = curYear >= 1900.0 ? vec3(186.0, 182.0, 170.0) : vec3(200.0, 188.0, 158.0);
+          return mix(bgCol, hwCol, lineVis);
+        }
+        // Long sinuous dark-green wooded parkway ribbon (like Southern State / Belt / Meadowbrook Pkwy!)
+        float tP = hash2(int(floor(gPos.x * 200.0)), int(floor(gPos.y * 200.0)), 719);
+        vec3 pkCol = tP > 0.46 ? vec3(32.0, 62.0, 30.0) : vec3(48.0, 78.0, 38.0);
+        return mix(bgCol, pkCol, 0.72);
+      } else {
+        if (dMin < rdHalfW * 1.05) {
+          vec3 bvCol = curYear >= 1900.0 ? vec3(196.0, 190.0, 178.0) : vec3(208.0, 196.0, 164.0);
+          return mix(bgCol, bvCol, lineVis);
+        }
+        // Warm stone-taupe commercial strip & dense blocks clustering along the corridor (implies the corridor at 134x!)
+        vec3 stripCol = curYear >= 1900.0 ? vec3(166.0, 160.0, 148.0) : vec3(182.0, 170.0, 142.0);
+        return mix(bgCol, stripCol, 0.68);
+      }
+    }
+
+    // 2. SMOOTH MACRO NEIGHBORHOOD QUILT (aligned to smooth corridor frame -> ZERO tile discontinuities!)
+    vec2 mPos = gRot * 11.5 + vec2(fbm2 - 0.5, fbm3 - 0.5) * 0.55;
+    vec4 vMac = voronoiBlock(mPos, 0.78);
+    float dEdgeM = vMac.x;
+    float dCenM  = vMac.y;
+    ivec2 mCid   = ivec2(floor(vMac.z + 0.5), floor(vMac.w + 0.5));
+
+    float dType = hash2(mCid.x, mCid.y, 733);
+    float dAng  = hash2(mCid.x, mCid.y, 743) * 3.14159265;
+    float dSeed = hash2(mCid.x, mCid.y, 751);
+
+    // Subtle road-aligned Voronoi arterial avenues (ONLY on ~42% of neighborhood seams — organic without stained-glass!)
+    if (uPot > 0.34 && dEdgeM < 0.022 && dSeed > 0.58) {
+      vec3 artCol = curYear >= 1900.0 ? vec3(178.0, 174.0, 162.0) : vec3(198.0, 186.0, 156.0);
+      return mix(bgCol, artCol, 0.66);
+    }
+
+    // Coherent Macro Parks, Stream-Valley Greenbelts & Lakes (~12% of districts!)
+    if (dType < 0.12 && uPot < 0.88 && dMin > 0.045) {
+      if (dCenM < 0.18 && dSeed > 0.48) {
+        return mix(bgCol, vec3(24.0, 52.0, 78.0), 0.84);
+      }
+      float tH = hash2(int(floor(gPos.x * 220.0)), int(floor(gPos.y * 220.0)), 719);
+      vec3 gCol = tH > 0.46 ? vec3(34.0, 64.0, 32.0) : vec3(52.0, 82.0, 42.0);
+      return mix(bgCol, gCol, 0.78);
+    }
+
+    // 3. LARGE BRIGHT RECTANGULAR COMMERCIAL / INDUSTRIAL / FACTORY CHUNKS
+    //    Punctuate the urban fabric near major corridor intersections & inside industrial/commercial hubs!
+    bool nearJunction = (dMin < 0.085 && dMax < 0.16);
+    bool isIndZone = (dType >= 0.12 && dType < 0.25) || nearJunction || (uPot > 0.84 && dSeed > 0.48);
+    float cA = cos(dAng), sA = sin(dAng);
+    vec2 rotG = vec2(gPos.x * cA - gPos.y * sA, gPos.x * sA + gPos.y * cA);
+    // Soften 1px micro-glitter at macro zooms (100x-240x) so suburbs read as cohesive warm Google-Earth taupe!
+    float macroSoft = clamp((240.0 - zoom) / 140.0, 0.0, 1.0);
+
+    if (isIndZone && curYear >= 1900.0 && uPot > 0.38) {
+      // Crisp large rectangular factory / big-box / warehouse footprints (aligned to district angle!)
+      vec2 indP = rotG * vec2(48.0, 70.0);
+      ivec2 iCell = ivec2(floor(indP));
+      vec2 iLoc = fract(indP);
+      float iHash = hash2(iCell.x, iCell.y, 863);
+      float iTone = hash2(iCell.x, iCell.y, 877);
+      bool onFootprint = (iHash > 0.36) && (iLoc.x > 0.12 && iLoc.x < 0.88 && iLoc.y > 0.14 && iLoc.y < 0.86);
+      if (onFootprint) {
+        vec3 slabCol;
+        if (regSt == 2 && iTone > 0.62) {
+          slabCol = mix(vec3(118.0, 146.0, 178.0), vec3(156.0, 180.0, 204.0), iHash);
+        } else {
+          // Warm dusty concrete / bright industrial roof (softened slightly at macro zoom to avoid harsh glitter)
+          slabCol = mix(vec3(168.0, 166.0, 156.0), vec3(208.0 - macroSoft * 18.0, 206.0 - macroSoft * 18.0, 198.0 - macroSoft * 16.0), iTone);
+        }
+        float shK = 1.0 - macroSoft * 0.5;
+        if (iLoc.x < 0.22 || iLoc.y < 0.22) slabCol += vec3(12.0, 12.0, 10.0) * shK;
+        else if (iLoc.x > 0.78 || iLoc.y > 0.78) slabCol *= mix(vec3(0.76, 0.77, 0.79), vec3(1.0), macroSoft * 0.5);
+        return mix(bgCol, slabCol, 0.88);
+      } else if (iHash > 0.18) {
+        return mix(bgCol, vec3(140.0, 138.0, 130.0), 0.74);
+      }
+    }
+
+    // 4. FINE ORIENTED RESIDENTIAL / HISTORIC STREET BLOCKS (no stained-glass borders!)
+    bool isLeafy = (dType >= 0.76) || (uPot < 0.44 && !isIndZone);
+    float microScale = clamp(zoom * 0.20, 34.0, 290.0);
+    float octScale = 32.0 * exp2(clamp(floor(log2(microScale / 32.0)), 0.0, 4.0));
+    float blkScale = isLeafy ? (octScale * 0.75) : octScale;
+
+    // Elongated 2.5:1 residential subdivisions in North America; organic irregular blocks in Europe/Med/Islamic!
+    vec2 aspect = (isAmer && !isLeafy) ? vec2(1.0, 2.45)
+                : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.90) : vec2(1.0, 1.0));
+    float localJitter = isAmer ? (isLeafy ? 0.68 : 0.14)
+      : (regSt == 2 ? 0.26 : (regSt == 3 ? 0.90 : (regSt == 0 ? 0.76 : 0.80)));
+
+    vec2 bPos = rotG * blkScale * aspect;
+    vec4 vMic = voronoiBlock(bPos, localJitter);
+    float dEdge = vMic.x;
+    ivec2 cid   = ivec2(floor(vMic.z + 0.5), floor(vMic.w + 0.5));
+    float cHash = hash2(cid.x, cid.y, 907);
+    float cTone = hash2(cid.x, cid.y, 977);
+    float localD = clamp(uPot + (cHash - 0.50) * 0.36 + (isLeafy ? -0.18 : 0.0), 0.0, 1.0);
+
+    float streetW = isAmer ? 0.092 : (regSt == 3 ? 0.065 : 0.088);
+    float bldgDepth = isLeafy ? 0.14 : (regSt == 0 ? 0.26 : 0.20);
+
+    if (dEdge < streetW) {
+      vec3 stCol = curYear >= 1900.0 ? vec3(128.0, 134.0, 124.0) : vec3(196.0, 184.0, 154.0);
+      return mix(bgCol, stCol, isLeafy ? 0.45 : 0.74);
+    }
+
+    bool isCourtyard = (dEdge > streetW + bldgDepth);
+    if (isCourtyard) {
+      vec3 cCol = ((regSt == 0 || regSt == 3) && !isAmer)
+        ? (cTone > 0.62 ? vec3(50.0, 80.0, 38.0) : vec3(182.0, 170.0, 142.0))
+        : (cTone > 0.48 ? vec3(38.0, 68.0, 34.0) : vec3(58.0, 86.0, 44.0));
+      return mix(bgCol, cCol, 0.74);
+    }
+
+    float lotVar = hash2(int(floor(bPos.x * 3.5)), int(floor(bPos.y * 3.5)), 983);
+    bool isMod = (curYear >= 1900.0) && (isAmer || regSt == 1 || regSt == 2 || (curYear >= 1935.0));
+    vec3 bCol;
+    if (isMod) {
+      if (isLeafy) {
+        bCol = mix(vec3(78.0, 92.0, 70.0), vec3(122.0, 122.0, 110.0), lotVar);
+      } else {
+        // Cohesive Google Earth warm stone-taupe residential roofs (dampened glitter at macro zoom!)
+        float vSoft = mix(lotVar, 0.5, macroSoft * 0.52);
+        bCol = mix(vec3(106.0, 108.0, 94.0), vec3(156.0, 152.0, 140.0), vSoft);
+        if (lotVar > 0.82 && macroSoft < 0.6) bCol += vec3(12.0, 6.0, -4.0);
+      }
+    } else {
+      bCol = styleRoofColor(regSt, lotVar > 0.50 ? 1 : 0, false);
+    }
+
+    float eps = 0.06;
+    float dEdgeNW = voronoiBlock(bPos - vec2(eps, eps), localJitter).x;
+    float lit = ((lotVar - 0.5) * 16.0 + (dEdgeNW < streetW ? 14.0 : (dEdgeNW > streetW + bldgDepth ? -14.0 : 0.0))) * (1.0 - macroSoft * 0.58);
+    bCol += vec3(lit, lit * 0.96, lit * 0.88);
+
+    float bMix = isLeafy ? 0.54 : clamp(0.64 + localD * 0.24, 0.0, 0.86);
+    return mix(bgCol, bCol, bMix);
   }
 
   void main() {
@@ -146,20 +369,30 @@
 
     if (gx < -500.0 || gy < -500.0 || gx < 0.0 || gx >= uGridDims.x - 1.0 || gy < 0.0 || gy >= uGridDims.y - 1.0) {
       if (uIsGlobe == 1 && gx >= 0.0 && gx < uGridDims.x - 1.0 && gy > -500.0) {
+        // Seamless 3D-sphere-projected polar cap (ZERO radial starburst spikes, ZERO rectangular Greenland wedge!)
         float latP = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
         float lonP = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
-        float pN = sNoise(gx, gy, 0.08, 41) - 0.5;
-        float pN2 = sNoise(gx, gy, 0.24, 67) - 0.5;
-        bool isGreenland = latP > 74.5 && latP < 83.4 && lonP > -58.0 && lonP < -14.0 && (pN * 6.0 + latP < 83.0);
-        bool isArcticIce = latP > 82.0 + pN * 5.0 || isGreenland;
-        bool isAntarctica = latP < -68.5 + pN * 7.0 + sin(lonP * 0.052) * 3.2;
+        float latR = latP * 0.01745329;
+        float lonR = lonP * 0.01745329;
+        // Polar stereographic / tangent plane coordinates (x, y) around the pole -> completely isotropic!
+        float pRad = cos(latR) * 18.0;
+        float px = pRad * cos(lonR);
+        float py = pRad * sin(lonR);
+        float pN1 = sNoise(px, py, 0.55, 41) - 0.5;
+        float pN2 = sNoise(px, py, 1.85, 67) - 0.5;
+        float pN3 = sNoise(px, py, 5.2, 97) - 0.5;
+        // Smooth organic Greenland north-tip ellipsoid (centered ~78N, -40W) + natural Arctic pack ice & Antarctica
+        float dGr = length(vec2((lonP + 38.0) * 0.055, (latP - 76.5) * 0.145));
+        bool isGreenland = (latP > 74.5 && (dGr + pN1 * 0.35 + pN2 * 0.14) < 0.92);
+        bool isArcticIce = isGreenland || (latP > 84.5 + pN1 * 3.8 + pN2 * 1.4);
+        bool isAntarctica = latP < -67.5 + pN1 * 5.2 + pN2 * 2.0 + sin(lonR * 3.0) * 2.4;
         if (isArcticIce || isAntarctica) {
-          float sh = pN2 * 22.0 + (isAntarctica ? 8.0 : 0.0);
-          outColor = vec4(clamp(vec3(218.0 + sh, 228.0 + sh, 238.0 + sh * 0.6), 0.0, 255.0) / 255.0, 1.0);
+          float sh = pN2 * 18.0 + pN3 * 9.0 + (isAntarctica ? 8.0 : 0.0);
+          outColor = vec4(clamp(vec3(216.0 + sh, 226.0 + sh, 238.0 + sh * 0.6), 0.0, 255.0) / 255.0, 1.0);
           return;
         }
-        float wv = pN2 * 8.0;
-        outColor = vec4(clamp(vec3(18.0 + wv, 44.0 + wv, 74.0 + wv), 0.0, 255.0) / 255.0, 1.0);
+        float wv = pN2 * 6.0 + pN3 * 3.0;
+        outColor = vec4(clamp(vec3(20.0 + wv, 44.0 + wv, 76.0 + wv), 0.0, 255.0) / 255.0, 1.0);
         return;
       }
       if (uIsGlobe == 1) { outColor = vec4(0.0); return; }
@@ -180,8 +413,25 @@
     float l11 = t11.r > 1.5 ? 1.0 : 0.0;
 
     float landBi;
-    if (uHasCoastHi == 1) {
-      float hgx = gx * 4.0, hgy = gy * 4.0;
+    if (uHasCoastHi == 2) {
+      // 8x Ultra-Sharp 14400x5400 (~2 km/px!) 10m OSM Coastline — exact (cw-1)/(cols-1) scale (fixes 15km NZ east shift!)
+      float hgx = gx * ((uGridDims.x * 8.0 - 1.0) / (uGridDims.x - 1.0));
+      float hgy = gy * ((uGridDims.y * 8.0 - 1.0) / (uGridDims.y - 1.0));
+      int hx0 = clamp(int(floor(hgx)), 0, cols * 8 - 2);
+      int hy0 = clamp(int(floor(hgy)), 0, rows * 8 - 2);
+      float hfx = hgx - float(hx0), hfy = hgy - float(hy0);
+      uvec2 r00 = texelFetch(uCoastHiTex, ivec2(hx0 >> 3, hy0 >> 1), 0).rg;
+      uvec2 r10 = texelFetch(uCoastHiTex, ivec2((hx0 + 1) >> 3, hy0 >> 1), 0).rg;
+      uvec2 r01 = texelFetch(uCoastHiTex, ivec2(hx0 >> 3, (hy0 + 1) >> 1), 0).rg;
+      uvec2 r11 = texelFetch(uCoastHiTex, ivec2((hx0 + 1) >> 3, (hy0 + 1) >> 1), 0).rg;
+      uint b00 = (((hy0 & 1) == 0 ? r00.r : r00.g) >> uint(7 - (hx0 & 7))) & 1u;
+      uint b10 = (((hy0 & 1) == 0 ? r10.r : r10.g) >> uint(7 - ((hx0 + 1) & 7))) & 1u;
+      uint b01 = ((((hy0 + 1) & 1) == 0 ? r01.r : r01.g) >> uint(7 - (hx0 & 7))) & 1u;
+      uint b11 = ((((hy0 + 1) & 1) == 0 ? r11.r : r11.g) >> uint(7 - ((hx0 + 1) & 7))) & 1u;
+      landBi = mix(mix(float(b00), float(b10), hfx), mix(float(b01), float(b11), hfx), hfy);
+    } else if (uHasCoastHi == 1) {
+      float hgx = gx * ((uGridDims.x * 4.0 - 1.0) / (uGridDims.x - 1.0));
+      float hgy = gy * ((uGridDims.y * 4.0 - 1.0) / (uGridDims.y - 1.0));
       int hx0 = clamp(int(floor(hgx)), 0, cols * 4 - 2);
       int hy0 = clamp(int(floor(hgy)), 0, rows * 4 - 2);
       float hfx = hgx - float(hx0), hfy = hgy - float(hy0);
@@ -194,6 +444,23 @@
       landBi = mix(mix(l00, l10, fx), mix(l01, l11, fx), fy);
     }
 
+    // Sample Real 190m OSM Metro Density + Corridor + Water Map if inside active metro bounds!
+    bool inMetroDens = false;
+    vec4 mdPx = vec4(0.0);
+    float mdEdgeFade = 0.0;
+    if (uHasMetroDens == 1) {
+      float mdu = (gx - uMetroDensBounds.x) * uMetroDensBounds.z;
+      float mdv = (gy - uMetroDensBounds.y) * uMetroDensBounds.w;
+      if (mdu >= 0.0 && mdu <= 1.0 && mdv >= 0.0 && mdv <= 1.0) {
+        inMetroDens = true;
+        mdPx = texture(uMetroDensTex, vec2(mdu, mdv));
+        float mEdge = min(min(mdu, 1.0 - mdu), min(mdv, 1.0 - mdv));
+        mdEdgeFade = clamp(mEdge / 0.045, 0.0, 1.0);
+        // Override coarse global coastline with exact 190m OSM water (Manhattan, East River, Verrazzano Narrows, Fire Island!)
+        landBi = mix(landBi, 1.0 - mdPx.b, mdEdgeFade);
+      }
+    }
+
     float fbm1 = sNoise(gx, gy, 2.8, 41);
     float fbm2 = sNoise(gx, gy, 7.5, 67);
     float fbm3 = sNoise(gx, gy, 18.0, 97);
@@ -202,18 +469,22 @@
     float fbm6 = uZoom >= 110.0 ? sNoise(gx, gy, 480.0, 227) : 0.5;
     float fbm7 = uZoom >= 320.0 ? sNoise(gx, gy, 1450.0, 281) : 0.5;
 
-    float coastVal = (uHasCoastHi == 1)
-      ? (landBi + (fbm1 - 0.5) * 0.065 + (fbm2 - 0.5) * 0.055 + (fbm3 - 0.5) * 0.038
-         + (fbm4 - 0.5) * 0.024 + (fbm5 - 0.5) * 0.015 + (fbm6 - 0.5) * 0.009 + (fbm7 - 0.5) * 0.005)
+    float coastVal = (uHasCoastHi >= 1)
+      ? (landBi + (fbm1 - 0.5) * 0.045 + (fbm2 - 0.5) * 0.040 + (fbm3 - 0.5) * 0.032
+         + (fbm4 - 0.5) * 0.022 + (fbm5 - 0.5) * 0.014 + (fbm6 - 0.5) * 0.008 + (fbm7 - 0.5) * 0.005)
       : (landBi + (fbm1 - 0.5) * 0.24 + (fbm2 - 0.5) * 0.11 + (fbm3 - 0.5) * 0.062
          + (fbm4 - 0.5) * 0.036 + (fbm5 - 0.5) * 0.020 + (fbm6 - 0.5) * 0.011 + (fbm7 - 0.5) * 0.006);
 
-    if (coastVal < 0.48) {
-      float shelf = clamp((coastVal - 0.05) / 0.43, 0.0, 1.0);
-      float shelfStep = shelf > 0.72 ? 1.0 : (shelf > 0.36 ? 0.52 : 0.14);
-      float mixS = shelf * 0.65 + shelfStep * 0.35;
-      float wave = (fbm2 - 0.5) * 5.0 + (fbm5 - 0.5) * 4.0;
-      vec3 sea = clamp(vec3(18.0 + mixS * 28.0 + wave, 44.0 + mixS * 54.0 + wave, 74.0 + mixS * 52.0 + wave), 0.0, 255.0);
+    // Check if inside flagship city_hf core so we don't early-return ocean before drawing historic bridges (e.g. London Bridge)!
+    bool inCoreBox = (uHasCoreHf == 1 && uZoom >= 40.0) &&
+      ((gx - uCoreBounds.x) * uCoreBounds.z >= 0.0 && (gx - uCoreBounds.x) * uCoreBounds.z <= 1.0 &&
+       (gy - uCoreBounds.y) * uCoreBounds.w >= 0.0 && (gy - uCoreBounds.y) * uCoreBounds.w <= 1.0);
+
+    if (coastVal < 0.48 && !inCoreBox) {
+      // Crisp Google-Earth deep coastal navy/slate water (tightened 1-2px dark-teal littoral edge, ZERO glowing cyan aura!)
+      float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
+      float wave = (fbm2 - 0.5) * 4.0 + (fbm5 - 0.5) * 3.0;
+      vec3 sea = clamp(vec3(22.0 + shelf * 14.0 + wave, 46.0 + shelf * 24.0 + wave, 78.0 + shelf * 20.0 + wave), 0.0, 255.0);
       outColor = vec4(sea / 255.0, 1.0);
       return;
     }
@@ -257,12 +528,78 @@
       else { col = vec3(92.0, 114.0, 68.0); fPot = 0.28; }
     }
 
-    // NW-lit fractal micro-relief
+    // ========================================================================================================
+    // 1.5-LEVEL QUANTIZED TERRAIN STRUCTURE & ANISOTROPIC RIDGED PIXEL-ART RELIEF (~1.16 MB global mask!)
+    // Gives real SW->NE Appalachian Ridge-and-Valley folds, Alpine crests, Hudson Highlands & walkable gullies!
+    // ========================================================================================================
+    float ridgeH = 0.0;
+    float anisoBi = 0.0;
+    float devBi = 0.0;
+    float ridgeShade = 0.0;
+    if (uHasTerrainStruct == 1) {
+      uint s00 = texelFetch(uTerrainStructTex, ivec2(ix, iy), 0).r;
+      uint s10 = texelFetch(uTerrainStructTex, ivec2(ix + 1, iy), 0).r;
+      uint s01 = texelFetch(uTerrainStructTex, ivec2(ix, iy + 1), 0).r;
+      uint s11 = texelFetch(uTerrainStructTex, ivec2(ix + 1, iy + 1), 0).r;
+
+      // Double-angle smooth interpolation of ridge strike theta in [0, pi) -> ZERO 0/180 deg seam!
+      float a00 = (float(s00 & 15u) + 0.5) * 0.39269908; // 2*pi/16 -> 2*theta
+      float a10 = (float(s10 & 15u) + 0.5) * 0.39269908;
+      float a01 = (float(s01 & 15u) + 0.5) * 0.39269908;
+      float a11 = (float(s11 & 15u) + 0.5) * 0.39269908;
+      float cs2 = mix(mix(cos(a00), cos(a10), fx), mix(cos(a01), cos(a11), fx), fy);
+      float sn2 = mix(mix(sin(a00), sin(a10), fx), mix(sin(a01), sin(a11), fx), fy);
+      float strike = 0.5 * atan(sn2, cs2);
+
+      anisoBi = mix(
+        mix(float((s00 >> 4u) & 3u), float((s10 >> 4u) & 3u), fx),
+        mix(float((s01 >> 4u) & 3u), float((s11 >> 4u) & 3u), fx),
+        fy
+      ) / 3.0;
+      devBi = mix(
+        mix(float((s00 >> 6u) & 3u) - 1.0, float((s10 >> 6u) & 3u) - 1.0, fx),
+        mix(float((s01 >> 6u) & 3u) - 1.0, float((s11 >> 6u) & 3u) - 1.0, fx),
+        fy
+      ) * 0.5;
+
+      if (anisoBi > 0.04) {
+        float cT = cos(strike), sT = sin(strike);
+        float stretch = 1.0 + anisoBi * 3.4;
+        // Strike-aligned coordinates: stretched along ridge, compressed across parallel folds!
+        float uPar  = gx * cT + gy * sT;
+        float uPerp = (-gx * sT + gy * cT) * stretch;
+
+        // Multi-octave ridged multifractal (Appalachian folds -> spurs -> walkable pixel gullies!)
+        float r1 = 1.0 - abs(2.0 * sNoise(uPar, uPerp, 1.15, 503) - 1.0); r1 *= r1;
+        float r2 = 1.0 - abs(2.0 * sNoise(uPar, uPerp, 2.85, 541) - 1.0); r2 *= r2;
+        float r3 = uZoom >= 16.0 ? (1.0 - abs(2.0 * sNoise(uPar, uPerp, 7.2, 599) - 1.0)) : 0.5; r3 *= r3;
+        float r4 = uZoom >= 95.0 ? (1.0 - abs(2.0 * sNoise(uPar, uPerp, 22.0, 647) - 1.0)) : 0.5; r4 *= r4;
+
+        ridgeH = clamp((r1 * 0.48 + r2 * 0.30 + r3 * 0.14 + r4 * 0.08 + devBi * 0.24), 0.0, 1.0) * anisoBi;
+
+        // Directional NW-lit hillshade along the real ridge folds!
+        float eps = uZoom >= 95.0 ? 0.025 : 0.075;
+        float uParNW  = (gx - eps) * cT + (gy - eps) * sT;
+        float uPerpNW = (-(gx - eps) * sT + (gy - eps) * cT) * stretch;
+        float r1NW = 1.0 - abs(2.0 * sNoise(uParNW, uPerpNW, 1.15, 503) - 1.0); r1NW *= r1NW;
+        float r2NW = 1.0 - abs(2.0 * sNoise(uParNW, uPerpNW, 2.85, 541) - 1.0); r2NW *= r2NW;
+        float rHere = r1 * 0.62 + r2 * 0.38;
+        float rNW   = r1NW * 0.62 + r2NW * 0.38;
+        ridgeShade = clamp((rHere - rNW) * (72.0 + anisoBi * 52.0), -30.0, 30.0) * anisoBi;
+      }
+    }
+
+    // NW-lit fractal micro-relief + 1.5-level anisotropic ridge hillshading
     float slopeX = mix(t10.g - t00.g, t11.g - t01.g, fy) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
     float slopeY = mix(t01.g - t00.g, t11.g - t10.g, fx) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
     float microD = (fbm4 - 0.5) * 10.0 + (fbm5 - 0.5) * 9.0 + (fbm6 - 0.5) * 8.5 + (fbm7 - 0.5) * 7.5;
-    float shade = clamp((-slopeX - slopeY) * 0.52 + (fbm3 - 0.5) * (6.0 + roughBi * 0.08) + microD, -28.0, 28.0);
+    float shade = clamp((-slopeX - slopeY) * 0.52 + ridgeShade + (fbm3 - 0.5) * (6.0 + roughBi * 0.08) + microD, -34.0, 34.0);
     col += vec3(shade, shade * 0.96, shade * 0.84);
+    // Warm sunlit cleared valley floors vs cool shaded forested crests on folded belts!
+    if (anisoBi > 0.22) {
+      float valleyLift = clamp((0.32 - ridgeH) * 24.0, -10.0, 12.0) * anisoBi;
+      col += vec3(valleyLift * 1.05, valleyLift * 0.95, valleyLift * 0.55);
+    }
 
     // HYDE Historical Agricultural Clearance
     float hClear = 0.0;
@@ -284,7 +621,9 @@
     if (fPot > 0.10) {
       float locCut = 0.24 + hClear * 0.56;
       float canopyEdge = (fbm4 - 0.5) * 0.09 + (fbm5 - 0.5) * 0.06 + (fbm6 - 0.5) * 0.04;
-      float fVal = fPot + (fbm1 - 0.5) * 0.28 + (fbm2 - 0.5) * 0.14 + canopyEdge;
+      // Ridge crests keep dense dark forest canopy; incised valleys between parallel folds clear to pasture/fields!
+      float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.58) : 0.0;
+      float fVal = fPot + ridgeForestBias + (fbm1 - 0.5) * 0.26 + (fbm2 - 0.5) * 0.14 + canopyEdge;
       if (fVal > locCut) {
         isForested = true;
         float depth = min(1.0, (fVal - locCut) / 0.22);
@@ -297,7 +636,7 @@
           if (tC > 0.64) crown += 15.0;
           else if (tNW > 0.64) crown -= 18.0;
         }
-        vec3 fCol = vec3(44.0 + crown * 0.75 + shade * 0.35, 76.0 + crown * 0.95 + shade * 0.45, 38.0 + crown * 0.55 + shade * 0.28);
+        vec3 fCol = vec3(38.0 + crown * 0.70 + shade * 0.32, 68.0 + crown * 0.88 + shade * 0.42, 34.0 + crown * 0.50 + shade * 0.25);
         col = mix(col, fCol, 0.58 + 0.36 * depth);
       } else {
         float nwStep = uZoom >= 38.0 ? 0.018 : 0.065;
@@ -350,10 +689,116 @@
     }
 
     // ========================================================================================================
-    // UNIFIED LAYER 1 + LAYER 2: 7200x2700 EVOLVING URBAN EPOCH + REAL OSM HIGHWAY/RING-ROAD SKELETON + FABRIC ATLAS
-    // Fine-grained non-uniform conurbations laced with real white/stone motorways, M25/Peripherique rings & trunks!
+    // ROAD-GRAVITY STOCHASTIC URBAN FIELD + BOTTOM-UP SCALE-CONSISTENT HIERARCHICAL PIXELATION
+    // - Beads-on-a-string density strung along real highway/rail/Roman road corridors (NOT flat blobs!)
+    // - Local street/block orientation derived from the exact gradient tangent of the road distance field!
+    // - Every zoom octave is the 2x2 quantized pixel summary of the octave beneath it -> spontaneously
+    //   reconfigures as you zoom in with ZERO macro->micro disconnect and ZERO fake tiled palazzo wallpaper!
     // ========================================================================================================
-    if (uHasUrbanEpoch == 1) {
+    // ========================================================================================================
+    // REAL 190m OSM METRO DENSITY + CORRIDORS (NYC, London, Rome, Auckland) — 100% REAL GEOGRAPHY!
+    // - Macro (18x..280x): crisp warm stone-taupe urban core, real horizontal/radial corridors & deep-green parks
+    // - Micro (280x..6000x): regional NW-lit street blocks & winding lanes matching flagship city_hf seamlessly!
+    // ========================================================================================================
+    bool handledByMetroDens = false;
+    if (inMetroDens && mdEdgeFade > 0.05) {
+      handledByMetroDens = true;
+      // Subtle 1px warm barrier-beach sand edge along outer Atlantic/Pacific surf (e.g. Fire Island, Sandy Hook!)
+      if (coastVal < 0.54 && mdPx.r < 0.25) {
+        float sandF = clamp((0.54 - coastVal) / 0.06, 0.0, 1.0) * mdEdgeFade;
+        col = mix(col, vec3(182.0, 172.0, 142.0), sandF * 0.42);
+      }
+      if (uCurYear >= uMetroDensFy) {
+        float eraProg = clamp((uCurYear - uMetroDensFy) / max(1.0, 2020.0 - uMetroDensFy), 0.0, 1.0);
+        float mdCut = (1.0 - pow(eraProg, 0.55)) * 0.92;
+        float mdDens = mdPx.r;
+        float mdRoad = mdPx.g;
+        float mdEp   = mdPx.a;
+
+        int regStM = (lonHere >= 98.0 && latHere < 45.0) ? 2
+          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
+          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
+          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
+        bool isAmerM = lonHere < -30.0 || lonHere > 140.0;
+
+        if (mdEp >= mdCut && (mdDens > 0.14 || mdRoad > 0.34)) {
+          float gr = (fbm4 - 0.5) * 12.0 + (fbm5 - 0.5) * 8.0;
+          if (mdDens > 0.18) {
+            float dNorm = clamp((mdDens - 0.18) / 0.74, 0.0, 1.0);
+            vec3 uCol;
+            if (uCurYear >= 1900.0 && (isAmerM || regStM == 1 || regStM == 2)) {
+              // Warm Google-Earth stone-taupe urban core & darker olive-taupe residential suburbs!
+              vec3 subCol  = vec3(102.0, 106.0, 90.0);
+              vec3 midCol  = vec3(148.0, 144.0, 132.0);
+              vec3 coreCol = vec3(184.0, 178.0, 166.0);
+              uCol = dNorm < 0.55 ? mix(subCol, midCol, dNorm / 0.55) : mix(midCol, coreCol, (dNorm - 0.55) / 0.45);
+            } else {
+              // Historical regional roof palette matching flagship city_hf cores (Rome terracotta, Tudor London tile/slate!)
+              vec3 rA = styleRoofColor(regStM, 0, false);
+              vec3 rB = styleRoofColor(regStM, 1, false);
+              uCol = mix(rB * 0.86, rA, dNorm);
+            }
+
+            // At street/district zoom (z >= 240x), resolve cleanly into oriented NW-lit pixel-art street blocks,
+            // winding lanes & green courtyards matching city_hf's exact heightfield look (ZERO hard cutoff seam!)
+            if (uZoom >= 240.0) {
+              float blkVis = clamp((uZoom - 240.0) / 300.0, 0.0, 1.0);
+              // Macro district angle (no Voronoi borders!) so adjacent neighborhoods have natural varied orientations
+              vec4 vAng = voronoiBlock(vec2(gx, gy) * 16.0, 0.82);
+              float dAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
+              float cA = cos(dAng), sA = sin(dAng);
+              vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
+
+              float jit = (isAmerM && uCurYear >= 1850.0) ? 0.18 : (regStM == 0 ? 0.78 : 0.82);
+              vec2 asp = (isAmerM && uCurYear >= 1850.0) ? vec2(1.0, 2.35) : vec2(1.0, 1.0);
+              float sc = clamp(uZoom * 0.24, 95.0, 340.0);
+              float oSc = 96.0 * exp2(clamp(floor(log2(sc / 96.0)), 0.0, 3.0));
+              vec2 bP = rotG * oSc * asp;
+              vec4 vB = voronoiBlock(bP, jit);
+              float dE = vB.x;
+              float lotH = hash2(int(floor(bP.x * 3.5)), int(floor(bP.y * 3.5)), 983);
+
+              vec3 micCol = uCol;
+              if (dE < 0.095) {
+                // Winding historic cobbled lane / modern street
+                micCol = uCurYear >= 1900.0 ? vec3(166.0, 164.0, 154.0) : vec3(204.0, 192.0, 160.0);
+              } else if (dE > 0.30 && dNorm < 0.82) {
+                // Leafy backyard garden / courtyard
+                micCol = (regStM == 0 && uCurYear < 1900.0) ? vec3(186.0, 174.0, 144.0) : vec3(52.0, 82.0, 40.0);
+              } else {
+                // NW-lit roof block matching city_hf heightfield shading
+                bool isModR = (uCurYear >= 1915.0) && (isAmerM || (regStM == 1 && dNorm < 0.65));
+                micCol = isModR
+                  ? mix(vec3(118.0, 120.0, 112.0), vec3(184.0, 180.0, 170.0), lotH)
+                  : styleRoofColor(regStM, lotH > 0.5 ? 1 : 0, false);
+                float dENW = voronoiBlock(bP - vec2(0.06, 0.06), jit).x;
+                float lit = (lotH - 0.5) * 18.0 + (dENW < 0.095 ? 18.0 : (dENW > 0.30 ? -18.0 : 0.0));
+                micCol += vec3(lit, lit * 0.94, lit * 0.86);
+              }
+              uCol = mix(uCol, micCol, blkVis);
+            }
+
+            uCol += vec3(gr, gr * 0.96, gr * 0.88);
+            float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
+            col = mix(col, uCol, uMix);
+          }
+          // Real 190m OSM Horizontal & Radial Corridors (LIE, Sunrise Hwy, London radials, Via Appia!)
+          if (mdRoad > 0.34) {
+            float rStr = clamp((mdRoad - 0.34) / 0.62, 0.0, 1.0);
+            vec3 rCol = (uCurYear >= 1900.0
+              ? mix(vec3(162.0, 158.0, 146.0), vec3(198.0, 192.0, 178.0), rStr)
+              : mix(vec3(184.0, 172.0, 144.0), vec3(212.0, 200.0, 166.0), rStr)) + vec3(gr * 0.4);
+            col = mix(col, rCol, (0.34 + rStr * 0.44) * mdEdgeFade);
+          }
+        } else if (mdDens < 0.10 && mdRoad < 0.20) {
+          // Deepen carved urban parks, Central Park, Watchung Mountains & Pine Barrens for rich Google-Earth contrast!
+          vec3 pkDeep = vec3(34.0 + (fbm4 - 0.5) * 12.0, 64.0 + (fbm4 - 0.5) * 16.0, 32.0 + (fbm4 - 0.5) * 10.0);
+          col = mix(col, pkDeep, 0.36 * mdEdgeFade);
+        }
+      }
+    }
+
+    if (!handledByMetroDens && uHasUrbanEpoch == 1) {
       int cols4 = cols * 4, rows4 = rows * 4;
       float ugx = gx * 4.0, ugy = gy * 4.0;
       int ux0 = int(floor(ugx)), uy0 = int(floor(ugy));
@@ -368,224 +813,110 @@
         mix(float(p01 & 63u), float(p11 & 63u), ufx),
         ufy
       );
-      uint rdHere = (ufx < 0.5 ? (ufy < 0.5 ? p00 : p01) : (ufy < 0.5 ? p10 : p11)) >> 6u;
-      // Road-driven urban influence from real OSM motorway/trunk/primary bits (bits 6..7 of urban_epoch.bin!)
-      float rdBi = mix(
-        mix(float(p00 >> 6u), float(p10 >> 6u), ufx),
-        mix(float(p01 >> 6u), float(p11 >> 6u), ufx),
-        ufy
-      ) / 3.0;
+      float r00 = float(p00 >> 6u), r10 = float(p10 >> 6u), r01 = float(p01 >> 6u), r11 = float(p11 >> 6u);
+      float rdBi = mix(mix(r00, r10, ufx), mix(r01, r11, ufx), ufy) / 3.0;
       float eraCut = eraEpochCutoff6(uCurYear);
-      // Real road corridors pull urbanisation outward into crisp linear tendrils; non-road wedges stay lush green!
-      float rdBoost = (uCurYear >= 1820.0 && epBi > 0.4) ? (rdBi * 12.0) : 0.0;
-      float epOrg = epBi + rdBoost + (fbm2 - 0.5) * 4.5 + (fbm3 - 0.5) * 3.0 + (fbm4 - 0.5) * 2.0;
 
-      if (epBi > 0.4 && epOrg >= eraCut) {
-        float density = clamp((epOrg - eraCut) / 18.0, 0.0, 1.0);
+      // Compute exact local road corridor tangent from the smooth Road-Gravity Proximity gradient!
+      vec2 rdGrad = vec2((r10 - r00) + (r11 - r01), (r01 - r00) + (r11 - r10));
+      vec2 roadTan = length(rdGrad) > 0.12 ? normalize(vec2(-rdGrad.y, rdGrad.x)) : vec2(0.94, -0.34);
+      vec2 roadNrm = vec2(-roadTan.y, roadTan.x);
+
+      // Corridor-aligned coordinates for stochastic beads-on-a-string & parallel arterial ribs
+      float cAlong  = gx * roadTan.x + gy * roadTan.y;
+      float cAcross = gx * roadNrm.x + gy * roadNrm.y;
+
+      // Stochastic town clusters strung along corridors: pinches, breaks into green gaps, re-emerges down-corridor!
+      float beadCluster = sNoise(cAlong * 2.1, cAcross * 2.9, 1.0, 811) * 0.62
+                        + sNoise(cAlong * 5.6, cAcross * 6.8, 1.0, 829) * 0.38;
+      // Subtle parallel arterial ribs flanking main trunks
+      float artRib = pow(1.0 - abs(2.0 * fract(cAcross * 3.4 + (fbm2 - 0.5) * 0.55) - 1.0), 2.2);
+
+      // Signed Road Gravity + Through-Going Corridor Density Pull + Valley-Hugging Urbanization!
+      vec2 gRotU = vec2(gx * 0.94 - gy * 0.34, gx * 0.34 + gy * 0.94);
+      vec2 corU  = gRotU * 4.8 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 1.15 + vec2(fbm2 - 0.5, fbm3 - 0.5) * 0.35;
+      float dCorU = min(abs(fract(corU.x) - 0.5), abs(fract(corU.y) - 0.5));
+      float corPull = exp(-dCorU * 9.5) * 10.5 - 2.2;
+
+      float rdGrav = (uCurYear >= 1820.0) ? ((rdBi - 0.45) * 9.5 + corPull) : ((rdBi - 0.35) * 4.5 + corPull * 0.45);
+      float valleyBoost = (anisoBi > 0.22 && ridgeH < 0.24) ? ((0.24 - ridgeH) * 18.0 * anisoBi) : 0.0;
+      float ridgeSup = ridgeH * 18.0;
+      float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * 11.5 + (fbm3 - 0.5) * 2.8;
+
+      if (epBi > 2.0 && epOrg >= eraCut) {
+        float uPot = clamp((epOrg - eraCut) / 16.0, 0.0, 1.0);
+        // Core lock so dense downtowns (Manhattan/London/Paris/Rome/Nanchang) stay solid & unmistakable
+        if (epBi >= 28.0) uPot = max(uPot, clamp((epBi - 22.0) / 14.0, 0.58, 0.96));
+
         int regSt = (lonHere >= 98.0 && latHere < 45.0) ? 2
           : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
           : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
           : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
 
-        if (uHasFabricAtlas == 1 && uZoom >= 1150.0) {
-          // Only ramp in 1140-texel/unit heightfield fabric once uZoom >= 1150x (100% Nyquist-safe, ZERO static at 400x-1000x!)
-          float fabVis = clamp((uZoom - 1150.0) / 350.0, 0.0, 1.0);
-          int fabSlot = (uCurYear >= 1935.0 && density < 0.48) ? 5 : regSt;
-          vec2 fuvRaw = vec2(gx, gy) * 4.45;
-          ivec2 dCell = ivec2(floor(fuvRaw * 2.0));
-          int rotId = int(hash2(dCell.x, dCell.y, 821) * 4.0) & 3;
-          vec2 offJ = vec2(hash2(dCell.x, dCell.y, 823), hash2(dCell.x, dCell.y, 827));
-          vec2 lf = fract(fuvRaw * 2.0);
-          vec2 rlf = rotId == 0 ? lf : (rotId == 1 ? vec2(lf.y, 1.0 - lf.x) : (rotId == 2 ? vec2(1.0 - lf.x, 1.0 - lf.y) : vec2(1.0 - lf.y, lf.x)));
-          ivec2 tc = ivec2(mod(floor((rlf * 0.5 + offJ) * 256.0), 256.0));
-          vec4 fp = texelFetch(uFabricAtlas, ivec3(tc, fabSlot), 0) * 255.0;
-          int fMat = int(fp.r + 0.5);
-          float hVal = fp.g / 25.0;
-          float blkDens = fp.b / 255.0;
-          float blkVar = fp.a / 255.0;
-
-          bool built = (density > 0.52) ? true : ((fMat == 3 || fMat == 4 || fMat == 2) ? (density > 0.20) : (blkDens >= (1.0 - density) * 0.92));
-          if (built) {
-            vec3 fCol;
-            if (fMat == 2) {
-              fCol = vec3(212.0, 198.0, 164.0);
-            } else if (fMat == 3 || fMat == 4 || fMat == 5) {
-              fCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(220.0, 208.0, 174.0);
-            } else if (fMat == 6 || fMat == 0) {
-              bool isTr = hash2(tc.x, tc.y, 719) > 0.64;
-              fCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
-            } else {
-              bool isModR = (fabSlot == 5) || (uCurYear >= 1940.0 && density < 0.55 && blkVar > 0.55);
-              fCol = styleRoofColor(regSt, fMat == 8 ? 1 : 0, isModR);
-            }
-            ivec2 tcNW = (tc + 255) & 255;
-            ivec2 tcSE = (tc + 1) & 255;
-            ivec2 tcNW2 = (tc + 254) & 255;
-            float hNW = texelFetch(uFabricAtlas, ivec3(tcNW, fabSlot), 0).g * 10.2;
-            float hSE = texelFetch(uFabricAtlas, ivec3(tcSE, fabSlot), 0).g * 10.2;
-            float hNW2 = texelFetch(uFabricAtlas, ivec3(tcNW2, fabSlot), 0).g * 10.2;
-            float gr = (hash2(tc.x, tc.y, 19) - 0.5) * 12.0;
-            float lit = clamp((hVal - hNW) * 15.0 - (hSE - hVal) * 9.0, -32.0, 32.0);
-            fCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-            if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) fCol *= vec3(0.66, 0.66, 0.68);
-            float fMix = clamp(density * 1.55, 0.0, 1.0) * fabVis;
-            col = mix(col, fCol, fMix);
-          }
-        } else {
-          // Coherent Google-Earth Mathematical Urban Structure (ZERO white-noise static, ZERO solid grey smear!):
-          // 1. Coherent macro-scale greenbelts, wooded ridges & parks (40-55% of suburban footprint stays rich deep green!)
-          float greenBelt = fbm2 * 0.45 + fbm3 * 0.35 + fbm4 * 0.20;
-          // 2. Coherent arterial street grid (gently terrain-warped linear corridors where bright concrete strips concentrate!)
-          float aFreq = uZoom < 45.0 ? 8.0 : (uZoom < 140.0 ? 18.0 : (uZoom < 400.0 ? 42.0 : 90.0));
-          vec2 wG = vec2(gx, gy) * aFreq + vec2(fbm2 - 0.5, fbm3 - 0.5) * 1.35;
-          // Rotate slightly (~18 deg) so corridors feel natural, not N-S wallpaper
-          vec2 rG = vec2(wG.x * 0.95 - wG.y * 0.31, wG.x * 0.31 + wG.y * 0.95);
-          float dX = abs(fract(rG.x) - 0.5);
-          float dY = abs(fract(rG.y) - 0.5);
-          float onGridLine = (dX < 0.075 || dY < 0.075) ? 1.0 : 0.0;
-          // Commercial/concrete strip clustering tightly along the arterial grid & real OSM road corridors!
-          float nearCorridor = exp(-min(dX, dY) * 8.0);
-          float stripDensity = clamp(density * 0.65 + nearCorridor * 0.45 + rdBi * 0.35 - greenBelt * 0.55, 0.0, 1.0);
-
-          // 3. Crisp quantized fractal threshold separating built-up concrete corridors from leafy wooded interiors
-          bool isCore = (epBi > 32.0 && greenBelt < 0.62);
-          bool isBuilt = isCore || (stripDensity > 0.46 && greenBelt < 0.56 + density * 0.14);
-
-          if (isBuilt) {
-            vec3 uCol;
-            if (uCurYear >= 1900.0 && (regSt == 1 || regSt == 2)) {
-              // Cool Google-Earth silver-grey concrete: brighter along arterial spines & dense downtowns, olive-grey in suburbs
-              uCol = onGridLine > 0.5 ? vec3(178.0, 178.0, 172.0)
-                : (isCore ? vec3(162.0, 164.0, 160.0) : mix(vec3(122.0, 130.0, 118.0), vec3(156.0, 158.0, 154.0), stripDensity));
-            } else if (regSt == 0) {
-              uCol = onGridLine > 0.5 ? vec3(196.0, 184.0, 156.0) : mix(vec3(154.0, 126.0, 96.0), vec3(184.0, 114.0, 82.0), stripDensity);
-            } else if (regSt == 3) {
-              uCol = onGridLine > 0.5 ? vec3(202.0, 188.0, 156.0) : mix(vec3(168.0, 150.0, 120.0), vec3(196.0, 168.0, 132.0), stripDensity);
-            } else {
-              uCol = onGridLine > 0.5 ? vec3(186.0, 180.0, 164.0) : mix(vec3(136.0, 132.0, 120.0), vec3(166.0, 156.0, 142.0), stripDensity);
-            }
-            // Subtle coherent block-level NW shading (NO 1-pixel salt-and-pepper static!)
-            ivec2 bId = ivec2(floor(rG * 2.0));
-            float bShade = (hash2(bId.x, bId.y, 317) - 0.5) * 18.0;
-            uCol += vec3(bShade, bShade * 0.96, bShade * 0.92);
-            float uBlend = onGridLine > 0.5 ? 0.72 : (isCore ? 0.80 : clamp(0.45 + stripDensity * 0.35, 0.0, 0.78));
-            col = mix(col, uCol, uBlend);
-          } else {
-            // Leafy wooded suburban canopy / greenbelts threading through the city (deepens Google Earth green/grey interplay!)
-            vec3 treeCol = vec3(52.0 + (fbm4 - 0.5) * 16.0, 82.0 + (fbm4 - 0.5) * 20.0, 44.0 + (fbm4 - 0.5) * 12.0);
-            col = mix(col, treeCol, 0.42);
-          }
+        bool isAmer = lonHere < -30.0;
+        col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+      } else if (uZoom >= 55.0 && uCurYear >= -500.0 && hClear > 0.22 && !isForested && roughBi < 120.0) {
+        // Subtle through-going rural country roads continuing seamlessly from city boulevards into cleared valleys!
+        float pxInR = (uPixStep * 0.55) / max(uZoom / 4.8, 1.0);
+        float laneW = max(0.010, min(0.032, pxInR));
+        if (dCorU < laneW) {
+          float rFade = clamp((uZoom - 55.0) / 55.0, 0.0, 1.0) * clamp((hClear - 0.22) / 0.35, 0.0, 1.0);
+          vec3 laneCol = uCurYear >= 1910.0 ? vec3(172.0, 168.0, 156.0) : vec3(174.0, 160.0, 128.0);
+          col = mix(col, laneCol, 0.52 * rFade);
         }
       }
     }
 
-    // Flagship z=11 45km Metro Conurbation Heightfield (Rome+Tiber, London+Thames, Paris+Seine, Constantinople+Bosphorus!)
+    // Coarse 10km road_sdf raster overlay disabled (real curved pixel-snapped polylines in app.js render 100% continuous roads!)
+    if (false && uHasRoadSdf == 1 && uZoom >= 7.5 && uZoom <= 92.0 && uCurYear >= -300.0) {
+      float rdZoomFade = uZoom <= 48.0 ? 1.0 : clamp(1.0 - (uZoom - 48.0) / 44.0, 0.0, 1.0);
+      vec2 rUv = clamp((vec2(gx, gy) + 0.5) / uGridDims, 0.0, 1.0);
+      vec2 rSdf = texture(uRoadSdfTex, rUv).rg * 6.0; // distance in 3600x1350 cells
+      float dRoad = uCurYear >= 1845.0 ? min(rSdf.g, rSdf.r + 1.8) : rSdf.r;
+      // Crisp thin centerline threshold (tightens as zoom rises so roads NEVER bloat into wide bands!)
+      float halfW = clamp(1.15 / max(uZoom * 0.28, 1.0), 0.04, 0.24);
+
+      if (dRoad < halfW * 1.65) {
+        vec3 baseRd = uCurYear >= 1900.0 ? vec3(198.0, 196.0, 186.0) : vec3(214.0, 198.0, 162.0);
+        float polTintAmt = 0.0;
+        vec3 polCol = baseRd;
+        if (uHasPolityColor == 1 && uPolityWeight > 0.04) {
+          vec4 pSample = texture(uPolityColorTex, rUv);
+          if (pSample.a > 0.5) {
+            polCol = pSample.rgb * 255.0;
+            polTintAmt = 0.85 * clamp(uPolityWeight, 0.0, 1.0);
+          }
+        }
+        vec3 rdCol = mix(baseRd, polCol, polTintAmt);
+        if (dRoad < halfW) {
+          col = mix(col, rdCol, 0.84 * rdZoomFade);
+        } else {
+          col = mix(col, vec3(20.0, 24.0, 22.0), 0.38 * rdZoomFade);
+        }
+      }
+    }
+
+    // Flagship z=11 Metro OSM Rivers & Estuaries ONLY (Thames Estuary, Tiber, Seine, Bosphorus — mat==1!)
+    // Smoothly bilinearly anti-aliased so rivers/estuaries are crisp & accurate with ZERO 112m urban TV-static squares!
     if (uHasMetroHf == 1 && uZoom >= 4.0) {
       float uf = (gx - uMetroBounds.x) * uMetroBounds.z;
       float vf = (gy - uMetroBounds.y) * uMetroBounds.w;
       if (uf >= 0.0 && uf <= 1.0 && vf >= 0.0 && vf <= 1.0) {
-        ivec2 md = ivec2(uMetroDims);
-        int hx = clamp(int(floor(uf * uMetroDims.x)), 0, md.x - 1);
-        int hy = clamp(int(floor(vf * uMetroDims.y)), 0, md.y - 1);
-        vec4 px = texelFetch(uMetroHfTex, ivec2(hx, hy), 0) * 255.0;
-        int mat = int(px.r + 0.5);
-        float hVal = px.g / 25.0;
-        float ep = px.b;
-        float rdEra = px.a;
-        float eraCut = uMetroParams.x * 255.0;
-        bool ok = (mat > 0);
-        if (mat == 5 && uCurYear < 1950.0) ok = false;
-        if (mat == 4 && (ep < eraCut - 8.0 || uCurYear < 1650.0)) ok = false;
-        if (mat == 3) {
-          if (rdEra > 0.5 && rdEra < 1.5 && (ep < eraCut - 16.0 || uCurYear < 1200.0)) ok = false;
-          if (rdEra < 0.5 && (ep < eraCut - 42.0 || uCurYear < -300.0)) ok = false;
-        }
-        if ((mat == 7 || mat == 8 || mat == 2) && ep < eraCut) ok = false;
-        if (mat == 6 && ep < eraCut - 22.0) ok = false;
-
-        if (ok) {
-          float edgeD = min(min(uf, 1.0 - uf), min(vf, 1.0 - vf)) + (fbm2 - 0.5) * 0.08;
-          float boxFade = edgeD >= 0.14 ? 1.0 : max(0.0, edgeD / 0.14);
-          float edgeFade = boxFade;
-          if (mat != 1 && !(mat == 3 && rdEra < 0.5)) {
-            float rNorm = length(vec2((uf - uMetroParams.z) / 0.50, (vf - uMetroParams.w) / 0.46)) + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.09;
-            float radFade = rNorm <= 0.56 ? 1.0 : max(0.0, 1.0 - (rNorm - 0.56) / 0.44);
-            edgeFade = min(radFade, boxFade);
-          }
-          float metroVis = clamp((uZoom - 3.5) / 6.5, 0.0, 1.0);
-          if (edgeFade > 0.01) {
-            int st = int(uMetroParams.y + 0.5);
-            vec3 mCol;
-            if (mat == 1) {
-              bool hiW = (((hx + hy) % 5) == 0 && hash2(hx, hy, 41) > 0.58);
-              mCol = hiW ? vec3(56.0, 114.0, 152.0) : vec3(34.0, 84.0, 124.0);
-            } else if (mat == 2) mCol = vec3(198.0, 186.0, 152.0);
-            else if (mat == 5) mCol = vec3(210.0, 216.0, 224.0);
-            else if (mat == 3) mCol = uCurYear >= 1900.0 ? vec3(210.0, 204.0, 188.0) : vec3(220.0, 208.0, 174.0);
-            else if (mat == 4) mCol = uCurYear >= 1900.0 ? vec3(190.0, 186.0, 176.0) : vec3(204.0, 192.0, 164.0);
-            else if (mat == 6) {
-              float tF = uZoom >= 600.0 ? 480.0 : 180.0;
-              bool isTr = hash2(int(floor(gx * tF)), int(floor(gy * tF)), 719) > 0.62;
-              mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
-            } else {
-              // Rationally extend city_hf's exact 18m pixel-art heightfield architecture DIRECTLY inside metro_hf's real OSM blocks,
-              // aligned to radial/diagonal street bearings (atan(vf-cyV, uf-cxU)) so outer palazzos & townhouses follow diagonal streets naturally!
-              if (uZoom >= 140.0) {
-                float radAng = atan(vf - uMetroParams.w, uf - uMetroParams.z) + (hash2(hx >> 3, hy >> 3, 911) - 0.5) * 0.45;
-                float cA = cos(radAng), sA = sin(radAng);
-                vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
-                ivec2 pC = ivec2(floor(rotG * 1140.0));
-                // Group into organic 3x3 / 4x3 building footprints with 1-texel warm stone/grey alley underlay between blocks!
-                ivec2 bCell = pC >> 2;
-                ivec2 bLoc = pC & 3;
-                float bHash = hash2(bCell.x, bCell.y, 577);
-                bool mergeX = hash2(bCell.x >> 1, bCell.y, 619) > 0.52 && (bCell.x & 1) == 1;
-                bool mergeY = hash2(bCell.x, bCell.y >> 1, 631) > 0.52 && (bCell.y & 1) == 1;
-                bool isAlley = ((!mergeX && bLoc.x == 0) || (!mergeY && bLoc.y == 0));
-                bool isGarden = !isAlley && bHash < (ep < 140.0 ? 0.24 : 0.10);
-                // Compute true 3D heightfield value (0.3 on stone alley, 0.8 on garden, 2.5..5.6 on roofs) + NW/SE neighbors!
-                float hHere = isAlley ? 0.3 : (isGarden ? 0.8 : (2.4 + bHash * 3.2 + (bLoc.x == 2 && bLoc.y == 2 ? 0.7 : 0.0)));
-                ivec2 pNW = pC - ivec2(1, 1);
-                ivec2 bNW = pNW >> 2, lNW = pNW & 3;
-                float bhNW = hash2(bNW.x, bNW.y, 577);
-                bool mXNW = hash2(bNW.x >> 1, bNW.y, 619) > 0.52 && (bNW.x & 1) == 1;
-                bool mYNW = hash2(bNW.x, bNW.y >> 1, 631) > 0.52 && (bNW.y & 1) == 1;
-                bool aNW = ((!mXNW && lNW.x == 0) || (!mYNW && lNW.y == 0));
-                float fhNW = aNW ? 0.3 : (bhNW < (ep < 140.0 ? 0.24 : 0.10) ? 0.8 : (2.4 + bhNW * 3.2 + (lNW.x == 2 && lNW.y == 2 ? 0.7 : 0.0)));
-                ivec2 pSE = pC + ivec2(1, 1);
-                ivec2 bSE = pSE >> 2, lSE = pSE & 3;
-                float bhSE = hash2(bSE.x, bSE.y, 577);
-                bool mXSE = hash2(bSE.x >> 1, bSE.y, 619) > 0.52 && (bSE.x & 1) == 1;
-                bool mYSE = hash2(bSE.x, bSE.y >> 1, 631) > 0.52 && (bSE.y & 1) == 1;
-                bool aSE = ((!mXSE && lSE.x == 0) || (!mYSE && lSE.y == 0));
-                float fhSE = aSE ? 0.3 : (bhSE < (ep < 140.0 ? 0.24 : 0.10) ? 0.8 : (2.4 + bhSE * 3.2 + (lSE.x == 2 && lSE.y == 2 ? 0.7 : 0.0)));
-
-                if (isAlley) {
-                  mCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(216.0, 204.0, 172.0);
-                } else if (isGarden) {
-                  bool isTr = hash2(pC.x, pC.y, 719) > 0.58;
-                  mCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
-                } else {
-                  bool isOutMod = uCurYear >= 1925.0 && ep < 135.0 && hash2(bCell.x, bCell.y, 521) > 0.46;
-                  mCol = styleRoofColor(st, (mat == 8 || bHash > 0.55) ? 1 : 0, isOutMod);
-                }
-                float gr = (hash2(pC.x, pC.y, 19) - 0.5) * 12.0;
-                float fLit = clamp((hHere - fhNW) * 14.0 - (fhSE - hHere) * 8.0, -30.0, 30.0);
-                mCol += vec3(gr + fLit, gr + fLit * 0.92, gr * 0.8 + fLit * 0.80);
-                if (fhNW > hHere + 0.9) mCol *= vec3(0.66, 0.66, 0.68);
-              } else {
-                bool isOutMod = uCurYear >= 1915.0 && ep < 135.0 && hash2(hx >> 1, hy >> 1, 521) > 0.48;
-                mCol = styleRoofColor(st, mat == 8 ? 1 : 0, isOutMod);
-                float hNW = (hx > 0 && hy > 0) ? texelFetch(uMetroHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
-                float hSE = (hx < md.x - 1 && hy < md.y - 1) ? texelFetch(uMetroHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
-                float gr = (hash2(hx, hy, 29) - 0.5) * 10.0;
-                float lit = clamp((hVal - hNW) * 14.0 - (hSE - hVal) * 8.0, -28.0, 28.0);
-                mCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-                if (hNW > hVal + 0.9) mCol *= vec3(0.68, 0.68, 0.70);
-              }
-            }
-            col = mix(col, mCol, edgeFade * metroVis);
-          }
+        vec2 mf = vec2(uf * uMetroDims.x - 0.5, vf * uMetroDims.y - 0.5);
+        ivec2 m0 = clamp(ivec2(floor(mf)), ivec2(0), ivec2(uMetroDims) - 2);
+        vec2 fr = clamp(mf - vec2(m0), 0.0, 1.0);
+        float w00 = (texelFetch(uMetroHfTex, m0, 0).r * 255.0 > 0.5 && texelFetch(uMetroHfTex, m0, 0).r * 255.0 < 1.5) ? 1.0 : 0.0;
+        float w10 = (texelFetch(uMetroHfTex, m0 + ivec2(1, 0), 0).r * 255.0 > 0.5 && texelFetch(uMetroHfTex, m0 + ivec2(1, 0), 0).r * 255.0 < 1.5) ? 1.0 : 0.0;
+        float w01 = (texelFetch(uMetroHfTex, m0 + ivec2(0, 1), 0).r * 255.0 > 0.5 && texelFetch(uMetroHfTex, m0 + ivec2(0, 1), 0).r * 255.0 < 1.5) ? 1.0 : 0.0;
+        float w11 = (texelFetch(uMetroHfTex, m0 + ivec2(1, 1), 0).r * 255.0 > 0.5 && texelFetch(uMetroHfTex, m0 + ivec2(1, 1), 0).r * 255.0 < 1.5) ? 1.0 : 0.0;
+        float watBi = mix(mix(w00, w10, fr.x), mix(w01, w11, fr.x), fr.y) + (fbm4 - 0.5) * 0.14;
+        float edgeD = min(min(uf, 1.0 - uf), min(vf, 1.0 - vf));
+        float boxFade = edgeD >= 0.08 ? 1.0 : max(0.0, edgeD / 0.08);
+        float metroVis = clamp((uZoom - 3.5) / 6.5, 0.0, 1.0);
+        if (watBi > 0.46 && boxFade > 0.01) {
+          float wv = (fbm5 - 0.5) * 14.0;
+          vec3 watCol = vec3(32.0 + wv * 0.5, 82.0 + wv * 0.8, 122.0 + wv);
+          col = mix(col, watCol, clamp((watBi - 0.46) * 6.0, 0.0, 1.0) * boxFade * metroVis);
         }
       }
     }
@@ -602,18 +933,34 @@
         int mat = int(px.r + 0.5);
         float hVal = px.g / 25.0;
         float ep = px.b;
-        float rDist = length((vec2(uf, vf) - 0.5) * 2.0) + (fbm2 - 0.5) * 0.18;
-        // Keep iconic historic monuments (Colosseum, Forum, Circus Maximus, Pantheon, Hagia Sophia, etc. -> mat==2)
-        // and the inner historic core permanently locked (rDist <= 0.74 -> edgeFade = 1.0) so they NEVER disappear or get swallowed by generic fabric!
+        float rDist = length((vec2(uf, vf) - 0.5) * 2.0) + (fbm2 - 0.5) * 0.28 + (fbm3 - 0.5) * 0.14;
+        // Keep iconic historic monuments permanently locked, while feathering the outer core organically (0.56..0.98)
+        // so city_hf dissolves seamlessly into the surrounding 190m regional street fabric (ZERO hard circular cutoff!)
         bool isLandmark = (mat == 2) || (hVal >= 4.8 && rDist < 0.85);
-        float edgeFade = isLandmark ? 1.0 : (rDist <= 0.72 ? 1.0 : max(0.0, 1.0 - (rDist - 0.72) / 0.28));
+        float edgeFade = isLandmark ? 1.0 : (rDist <= 0.56 ? 1.0 : max(0.0, 1.0 - (rDist - 0.56) / 0.42));
         float coreVis = clamp((uZoom - 40.0) / 50.0, 0.0, 1.0);
         float eraCut = uCoreParams.x * 255.0;
-        bool activeCore = isLandmark || (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
-        if (edgeFade > 0.01 && activeCore && !(mat == 0 && rDist > 0.52)) {
+        float peakCut = uCoreParams.z * 255.0;
+        bool isLiving = isLandmark || (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
+        // Historical shrinkage (e.g. Rome's disabitato in 700 CE!): formerly built areas don't disappear —
+        // they become overgrown ruins (weathered stone foundations, broken roads, intact monuments & green vines)!
+        bool isRuin = !isLiving && (ep >= peakCut);
+        if (edgeFade > 0.01 && (isLiving || isRuin) && !(mat == 0 && rDist > 0.52)) {
           int st = int(uCoreParams.y + 0.5);
           vec3 cCol;
-          if (mat == 1) {
+          if (isRuin) {
+            float rHash = hash2(hx, hy, 613);
+            if (mat == 3 || mat == 4) {
+              // Broken ancient road trace partially overgrown with grass
+              cCol = rHash > 0.45 ? vec3(172.0, 164.0, 138.0) : vec3(74.0, 102.0, 56.0);
+            } else if ((mat == 7 || mat == 8) && rHash > 0.62) {
+              // Weathered pale stone ruin walls & rubble foundations
+              cCol = vec3(164.0, 156.0, 138.0);
+            } else {
+              // Overgrown meadow, vineyards & trees reclaiming the disabitato
+              cCol = rHash > 0.48 ? vec3(56.0, 88.0, 44.0) : vec3(86.0, 114.0, 62.0);
+            }
+          } else if (mat == 1) {
             bool hiW = (((hx + hy) % 5) == 0 && hash2(hx, hy, 41) > 0.58);
             cCol = hiW ? vec3(56.0, 114.0, 152.0) : vec3(34.0, 84.0, 124.0);
           } else if (mat == 2) cCol = vec3(212.0, 198.0, 164.0);
@@ -657,13 +1004,17 @@
       this.u = {};
       const names = [
         "uRes", "uPixStep", "uZoom", "uCurYear", "uGridDims", "uGridBounds",
-        "uIsGlobe", "uGlobeCenter", "uGlobeRad", "uGlobeAngles",
+        "uIsGlobe", "uGlobeCenter", "uGlobeRad", "uGlobeAngles", "uGlobeRoll",
         "uTerrainTex", "uTactileTex", "uCoastHiTex", "uHasCoastHi",
         "uHydeTex", "uHasHyde", "uProjMeshTex",
         "uUrbanEpochTex", "uHasUrbanEpoch",
+        "uTerrainStructTex", "uHasTerrainStruct",
+        "uRoadSdfTex", "uHasRoadSdf",
+        "uPolityColorTex", "uHasPolityColor", "uPolityWeight",
         "uFabricAtlas", "uHasFabricAtlas",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
-        "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams"
+        "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
+        "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
 
@@ -673,8 +1024,12 @@
       this.texCoastHi = this._mkTex(gl.NEAREST);
       this.texHyde = this._mkTex(gl.LINEAR);
       this.texUrbanEpoch = this._mkTex(gl.NEAREST);
+      this.texTerrainStruct = this._mkTex(gl.NEAREST);
+      this.texRoadSdf = this._mkTex(gl.LINEAR);
+      this.texPolityColor = this._mkTex(gl.NEAREST);
       this.texMetroHf = this._mkTex(gl.NEAREST);
       this.texCoreHf = this._mkTex(gl.NEAREST);
+      this.texMetroDens = this._mkTex(gl.LINEAR);
       this.texProjMesh = this._mkTex(gl.NEAREST);
 
       // 256x256x6 RGBA8 Calibrated Urban Fabric Atlas Texture2DArray
@@ -693,19 +1048,31 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
       gl.bindTexture(gl.TEXTURE_2D, this.texUrbanEpoch);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, 1, 1, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(2));
+      gl.bindTexture(gl.TEXTURE_2D, this.texTerrainStruct);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, 1, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, u1);
+      gl.bindTexture(gl.TEXTURE_2D, this.texRoadSdf);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array([255, 255]));
+      gl.bindTexture(gl.TEXTURE_2D, this.texPolityColor);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
       gl.bindTexture(gl.TEXTURE_2D, this.texMetroHf);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCoreHf);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
+      gl.bindTexture(gl.TEXTURE_2D, this.texMetroDens);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
 
       this.meshData = new Float32Array((MESH_N + 1) * (MESH_N + 1) * 2);
       this.uploadedBase = false;
-      this.uploadedCoastHi = false;
+      this.uploadedCoastHi = 0;
       this.uploadedUrbanEpoch = false;
+      this.uploadedTerrainStruct = false;
+      this.uploadedRoadSdf = false;
+      this.uploadedPolityKey = "";
       this.uploadedFabricAtlas = false;
       this.uploadedHydeKey = "";
       this.uploadedMetroKey = "";
       this.uploadedCoreKey = "";
+      this.uploadedMetroDensKey = "";
       this.ready = true;
     }
 
@@ -746,7 +1113,7 @@
       return p;
     }
 
-    render(app, ctx, W, H, curYear, activeMetroHf, activeCoreHf) {
+    render(app, ctx, W, H, curYear, activeMetroHf, activeCoreHf, activeMetroDens) {
       if (!this.ready) return false;
       const gl = this.gl;
       if (this.canvas.width !== W || this.canvas.height !== H) {
@@ -766,10 +1133,14 @@
       }
       if (!this.uploadedBase) return false;
 
-      if (!this.uploadedCoastHi && app.coastHiRes && app.coastHiRes.length === (cols * 4 * rows * 4) / 8) {
+      if (this.uploadedCoastHi < 2 && app.coastHiRes8x && app.coastHiRes8x.length === (cols * 8 * rows * 8) / 8) {
+        gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, cols, rows * 4, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, app.coastHiRes8x);
+        this.uploadedCoastHi = 2;
+      } else if (this.uploadedCoastHi === 0 && app.coastHiRes && app.coastHiRes.length === (cols * 4 * rows * 4) / 8) {
         gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, (cols * 4) >> 3, rows * 4, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, app.coastHiRes);
-        this.uploadedCoastHi = true;
+        this.uploadedCoastHi = 1;
       }
 
       // Layer 1: Upload ONE global 7200x2700 urban_epoch.bin packed as 3600x2700 RG8UI (fits <= 4096 on ALL GPUs!)
@@ -777,6 +1148,47 @@
         gl.bindTexture(gl.TEXTURE_2D, this.texUrbanEpoch);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, cols * 2, rows * 4, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, app.urbanEpoch);
         this.uploadedUrbanEpoch = true;
+      }
+
+      // 1.5-Level Quantized Terrain Structure & Deviation Mask (1800x675 R8UI, 1.16 MB, uploaded ONCE!)
+      if (!this.uploadedTerrainStruct && app.terrainStruct && app.terrainStruct.length === cols * rows) {
+        gl.bindTexture(gl.TEXTURE_2D, this.texTerrainStruct);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, cols, rows, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, app.terrainStruct);
+        this.uploadedTerrainStruct = true;
+      }
+
+      // Era-Aware Real Road Distance Field (3600x1350 RG8, GL_LINEAR, uploaded ONCE!)
+      if (!this.uploadedRoadSdf && app.roadSdf && app.roadSdf.length === cols * 2 * rows * 2 * 2) {
+        gl.bindTexture(gl.TEXTURE_2D, this.texRoadSdf);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, cols * 2, rows * 2, 0, gl.RG, gl.UNSIGNED_BYTE, app.roadSdf);
+        this.uploadedRoadSdf = true;
+      }
+
+      // Active Polity Color Grid (1800x675 RGBA8, updated ONLY on decade change!)
+      if (app.opts && app.opts.polities && typeof app.ensurePolityNetworks === "function") {
+        app.ensurePolityNetworks(curYear);
+      }
+      const polCache = app.polNetCache;
+      const hasPolityColor = !!(app.curPolGrid && polCache && polCache.rgbByPid);
+      if (hasPolityColor) {
+        const pKey = `${curYear}_${app.polNetKey || ""}`;
+        if (this.uploadedPolityKey !== pKey) {
+          this.uploadedPolityKey = pKey;
+          const nP = cols * rows;
+          if (!this._polBuf || this._polBuf.length !== nP * 4) this._polBuf = new Uint8Array(nP * 4);
+          const src = app.curPolGrid, dst = this._polBuf, rgbMap = polCache.rgbByPid;
+          for (let i = 0; i < nP; i++) {
+            const pid = src[i];
+            const o = i * 4;
+            if (pid > 0) {
+              const rgb = rgbMap.get(pid);
+              if (rgb) { dst[o] = rgb[0]; dst[o + 1] = rgb[1]; dst[o + 2] = rgb[2]; dst[o + 3] = 255; continue; }
+            }
+            dst[o] = 0; dst[o + 1] = 0; dst[o + 2] = 0; dst[o + 3] = 0;
+          }
+          gl.bindTexture(gl.TEXTURE_2D, this.texPolityColor);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, dst);
+        }
       }
 
       // Layer 2: Upload 6-style 256x256x6 calibrated heightfield fabric atlas ONCE!
@@ -820,6 +1232,11 @@
         gl.bindTexture(gl.TEXTURE_2D, this.texCoreHf);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, activeCoreHf.w, activeCoreHf.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, activeCoreHf.buf);
       }
+      if (activeMetroDens && this.uploadedMetroDensKey !== activeMetroDens.key) {
+        this.uploadedMetroDensKey = activeMetroDens.key;
+        gl.bindTexture(gl.TEXTURE_2D, this.texMetroDens);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, activeMetroDens.w, activeMetroDens.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, activeMetroDens.buf);
+      }
 
       const isGlobe = app.projection === "globe";
       if (!isGlobe) {
@@ -857,6 +1274,7 @@
         gl.uniform2f(u.uGlobeCenter, gcx, gcy);
         gl.uniform1f(u.uGlobeRad, rows * 0.46 * app.zoom);
         gl.uniform3f(u.uGlobeAngles, app.globeLon * Math.PI / 180, Math.cos(latR), Math.sin(latR));
+        gl.uniform1f(u.uGlobeRoll, (app.globeRoll || 0) * Math.PI / 180);
       }
 
       const bind2D = (unit, tex, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); };
@@ -868,14 +1286,22 @@
       bind2D(6, this.texMetroHf, u.uMetroHfTex);
       bind2D(7, this.texCoreHf, u.uCoreHfTex);
       bind2D(8, this.texProjMesh, u.uProjMeshTex);
+      bind2D(9, this.texTerrainStruct, u.uTerrainStructTex);
+      bind2D(10, this.texRoadSdf, u.uRoadSdfTex);
+      bind2D(11, this.texPolityColor, u.uPolityColorTex);
+      bind2D(12, this.texMetroDens, u.uMetroDensTex);
 
       gl.activeTexture(gl.TEXTURE5);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
       gl.uniform1i(u.uFabricAtlas, 5);
 
-      gl.uniform1i(u.uHasCoastHi, this.uploadedCoastHi ? 1 : 0);
+      gl.uniform1i(u.uHasCoastHi, this.uploadedCoastHi);
       gl.uniform1i(u.uHasHyde, hasHyde ? 1 : 0);
       gl.uniform1i(u.uHasUrbanEpoch, this.uploadedUrbanEpoch ? 1 : 0);
+      gl.uniform1i(u.uHasTerrainStruct, this.uploadedTerrainStruct ? 1 : 0);
+      gl.uniform1i(u.uHasRoadSdf, this.uploadedRoadSdf ? 1 : 0);
+      gl.uniform1i(u.uHasPolityColor, hasPolityColor ? 1 : 0);
+      gl.uniform1f(u.uPolityWeight, (app.opts && app.opts.polities) ? (app.netWeight || 0.65) : 0.0);
       gl.uniform1i(u.uHasFabricAtlas, this.uploadedFabricAtlas ? 1 : 0);
 
       gl.uniform1i(u.uHasMetroHf, activeMetroHf ? 1 : 0);
@@ -890,7 +1316,14 @@
         const cm = activeCoreHf.meta;
         gl.uniform4f(u.uCoreBounds, cm.gx0, cm.gy0, 1.0 / (cm.gx1 - cm.gx0), 1.0 / (cm.gy1 - cm.gy0));
         gl.uniform2f(u.uCoreDims, activeCoreHf.w, activeCoreHf.h);
-        gl.uniform2f(u.uCoreParams, activeCoreHf.eraCut / 255.0, STYLE_MAP[activeCoreHf.style] ?? 0);
+        const pkCut = activeCoreHf.peakCut !== undefined ? activeCoreHf.peakCut : activeCoreHf.eraCut;
+        gl.uniform3f(u.uCoreParams, activeCoreHf.eraCut / 255.0, STYLE_MAP[activeCoreHf.style] ?? 0, pkCut / 255.0);
+      }
+      gl.uniform1i(u.uHasMetroDens, activeMetroDens ? 1 : 0);
+      if (activeMetroDens) {
+        const dm = activeMetroDens.meta;
+        gl.uniform4f(u.uMetroDensBounds, dm.gx0, dm.gy0, 1.0 / (dm.gx1 - dm.gx0), 1.0 / (dm.gy1 - dm.gy0));
+        gl.uniform1f(u.uMetroDensFy, activeMetroDens.fy);
       }
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
