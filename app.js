@@ -1966,6 +1966,38 @@ class AtlasApp {
           }
           return arr;
         };
+        // Chronological road-formation model: each DARMC & al-Thurayya segment has a historically calibrated construction year
+        // radiating from Italy/Greece (Via Appia 312 BCE -> Gaul 50 BCE -> Britain/Limes 50-110 CE) and Levant/Iraq (640 -> 800 CE)!
+        const getRoadBuiltYear = (cacheKey, lon, lat, tier) => {
+          const tierLag = tier * 22;
+          if (cacheKey === "darmc") {
+            const dRome = Math.hypot((lon - 12.5) * 0.75, lat - 41.9);
+            // Core Roman Italy (Via Appia 312 BCE, Flaminia 220 BCE, Aemilia 187 BCE)
+            if (lon >= 8.5 && lon <= 18.5 && lat >= 36.8 && lat <= 45.2) return -280 + dRome * 28 + tierLag;
+            // Hellenistic Greece, Aegean & Western Anatolia (Via Egnatia 146 BCE)
+            if (lon >= 19.0 && lon <= 36.5 && lat >= 34.5 && lat <= 42.2) return -210 + tierLag;
+            // Levant & Nile Delta
+            if (lon >= 29.0 && lon <= 39.5 && lat >= 28.0 && lat <= 37.5) return -120 + tierLag;
+            // Hispania & Narbonensis (Southern Gaul: Via Domitia 118 BCE)
+            if ((lon < 5.5 && lat < 44.2) || (lon >= -10.0 && lon <= 3.5 && lat < 43.8)) return -145 + tierLag;
+            // North Africa (Carthage / Numidia)
+            if (lat < 37.2 && lon >= -8.0 && lon <= 25.0) return -110 + tierLag;
+            // Interior Gaul & Alpine passes (Caesar / Agrippa 50 BCE - 20 CE)
+            if (lon >= -5.5 && lon <= 7.8 && lat >= 44.2 && lat <= 51.0) return -35 + (lat - 44.2) * 8 + tierLag;
+            // Britannia (Claudian/Flavian 45 - 85 CE)
+            if (lon >= -7.0 && lon <= 2.2 && lat > 50.0) return 45 + (lat - 50.0) * 9 + tierLag;
+            // Germania, Raetia, Noricum, Pannonia & Danube Limes (15 - 115 CE)
+            if (lon > 7.8 && lat >= 45.0) return 20 + Math.max(0, lon - 7.8) * 5.5 + tierLag;
+            return -60 + dRome * 9 + tierLag;
+          }
+          // al-Thurayya Islamic Barid & Caravan Road Network (640 -> 820 CE)
+          const dDam = Math.hypot((lon - 38.0) * 0.85, lat - 33.5);
+          if (lon >= 34.0 && lon <= 48.0 && lat >= 21.0 && lat <= 37.5) return 635 + dDam * 5 + tierLag;
+          if (lon >= 25.0 && lon < 34.0 && lat >= 24.0 && lat <= 33.0) return 655 + tierLag; // Egypt
+          if (lon > 48.0 && lon <= 65.0) return 680 + (lon - 48.0) * 5 + tierLag; // Iran / Khorasan
+          if (lon > 65.0) return 730 + (lon - 65.0) * 6 + tierLag; // Transoxiana / Sind
+          return 705 + Math.max(0, 25.0 - lon) * 3.2 + tierLag; // Maghreb & Al-Andalus
+        };
         const drawDendriticRoads = (list, cacheKey) => {
           if (!list || !list.length || !polPixH) return;
           const projArr = getRoadProj(cacheKey, list);
@@ -1984,6 +2016,8 @@ class AtlasApp {
             if (gx < 0 || gx >= this.cols || gy < 0 || gy >= this.rows) continue;
             const pixIdx = gy * this.cols + gx;
             const pid = polPixH[pixIdx];
+            // Pre-urban / tribal migration substrates (pid >= 9000, e.g. Celts in 190 BCE) NEVER light up imperial paved Roman roads!
+            if (pid <= 0 || pid >= 9000) continue;
             if (this.hoverPolity && pid !== this.hoverPolity) continue;
             const dens = hydeOff >= 0 ? (this.hydeClear[hydeOff + pixIdx] / 255.0) : 0.45;
             const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
@@ -1991,6 +2025,8 @@ class AtlasApp {
             const tier = score >= 0.72 ? 0 : (score >= 0.44 ? 1 : (score >= 0.22 ? 2 : 3));
             if (tier === 2 && z < 5.0) continue;
             if (tier === 3 && z < 14.0) continue;
+            const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
+            if (curYrH < yBuilt) continue;
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
             rec[tier].push(i);
@@ -2185,6 +2221,27 @@ class AtlasApp {
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
           const gGrid = this.world.grid;
+          // Chronological modern rail & highway diffusion (radiates historically from Britain/W. Europe/US East -> Global!)
+          const getModBuiltYear = (cacheKey, lon, lat) => {
+            if (cacheKey === "road_major") {
+              // Modern paved highway / motorway boom
+              if ((lon >= -10 && lon <= 20 && lat >= 38 && lat <= 59) || (lon >= -125 && lon <= -65 && lat >= 25 && lat <= 49)) return 1925;
+              if ((lon >= 125 && lon <= 148 && lat >= 30 && lat <= 45) || (lon >= 110 && lon <= 179 && lat <= -10)) return 1940;
+              if (lon >= 20 && lon <= 65 && lat >= 40 && lat <= 62) return 1938;
+              return 1955;
+            }
+            const subLag = cacheKey === "rail_reg" ? 20 : 0;
+            // Railways: Britain & NW Europe (1835-1855) -> Central/S. Europe & US East (1850-1865) -> US West/India/Russia (1865-1895) -> Trans-Siberian/China/Africa (1895-1925)
+            if (lon >= -8 && lon <= 12 && lat >= 45 && lat <= 58) return 1840 + subLag;
+            if (lon >= -85 && lon <= -66 && lat >= 36 && lat <= 46) return 1845 + subLag;
+            if (lon >= -10 && lon <= 26 && lat >= 36 && lat <= 60) return 1855 + subLag;
+            if (lon >= -125 && lon < -85 && lat >= 25 && lat <= 52) return 1868 + subLag;
+            if (lon > 26 && lon <= 52 && lat >= 45 && lat <= 62) return 1865 + subLag; // European Russia
+            if (lon >= 68 && lon <= 90 && lat >= 8 && lat <= 32) return 1862 + subLag; // British India
+            if (lon >= 128 && lon <= 146 && lat >= 30 && lat <= 44) return 1875 + subLag; // Meiji Japan
+            if (lon > 52 && lat >= 45) return 1895 + Math.min(20, (lon - 52) * 0.25) + subLag; // Trans-Siberian
+            return 1892 + subLag;
+          };
           const drawModLayer = (list, cacheKey, lw, op, withGlow = false, withCasing = false) => {
             if (!list || !list.length) return;
             let projArr = null;
@@ -2210,15 +2267,17 @@ class AtlasApp {
             for (let i = 0; i < list.length; i++) {
               const pts = list[i];
               if (!pts || pts.length < 2) continue;
+              const mid = pts[pts.length >> 1];
+              if (curYrM < getModBuiltYear(cacheKey, mid[0], mid[1])) continue;
               const rp = projArr ? projArr[i] : null;
               const lastIdx = (pts.length - 1) * 2;
               const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
               const [xL, yL] = rp ? this.projToScreen(rp[lastIdx], rp[lastIdx + 1]) : this.projToScreen(...this.latLonToProj(pts[pts.length - 1][1], pts[pts.length - 1][0]));
               if ((x0 < -40 && xL < -40) || (x0 > W + 40 && xL > W + 40) || (y0 < -40 && yL < -40) || (y0 > H + 40 && yL > H + 40)) continue;
-              const mid = pts[pts.length >> 1];
               const gx = Math.min(this.cols - 1, Math.max(0, Math.round((mid[0] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (this.cols - 1))));
               const gy = Math.min(this.rows - 1, Math.max(0, Math.round((mid[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (this.rows - 1))));
               const pid = polPixM ? polPixM[gy * this.cols + gx] : 0;
+              if (pid >= 9000) continue;
               if (!byPid.has(pid)) byPid.set(pid, []);
               byPid.get(pid).push(i);
             }
