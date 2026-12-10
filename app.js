@@ -370,7 +370,7 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
-      optJson("data/osm_regional_roads.json?v=3").then((orr) => {
+      optJson("data/osm_regional_roads.json?v=4").then((orr) => {
         if (orr && orr.roads && orr.roads.length) {
           this.osmRegRoads = orr;
           this.staticFrameKey = null;
@@ -2115,12 +2115,12 @@ class AtlasApp {
                 const osmB = (this.osmRegRoads && this.osmRegRoads.bbox) ? this.osmRegRoads.bbox : null;
                 const inOB = (lo, la) => osmB && lo >= osmB[0] + 0.04 && lo <= osmB[2] - 0.04 && la >= osmB[1] + 0.04 && la <= osmB[3] - 0.04;
                 const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                let prevInO = z >= 6.0 && inOB(pts[0][0], pts[0][1]);
+                let prevInO = z >= 9.5 && inOB(pts[0][0], pts[0][1]);
                 ctx.moveTo(x0, y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  const curInO = z >= 6.0 && inOB(pts[k][0], pts[k][1]);
+                  const curInO = z >= 9.5 && inOB(pts[k][0], pts[k][1]);
                   if (Math.hypot(xk - px, yk - py) > maxJump || curInO || prevInO) {
                     ctx.moveTo(xk, yk);
                   } else if (k + 1 < pts.length) {
@@ -2204,7 +2204,7 @@ class AtlasApp {
       //       models road birth/contraction/rebirth over time, and spawns hierarchical subsidiary urban streets at z >= 52x!
       const osmBbox = (this.osmRegRoads && this.osmRegRoads.bbox) ? this.osmRegRoads.bbox : null;
       const inOsmBbox = (lon, lat) => osmBbox && lon >= osmBbox[0] + 0.04 && lon <= osmBbox[2] - 0.04 && lat >= osmBbox[1] + 0.04 && lat <= osmBbox[3] - 0.04;
-      if (this.osmRegRoads && curYrH0 >= -400 && z >= 6.0 && this.netWeight > 0.05) {
+      if (this.osmRegRoads && curYrH0 >= -400 && z >= 9.5 && this.netWeight > 0.05) {
         const isGlobeO = this.projection === "globe";
         const gG = this.world.grid;
         const rawList = this.osmRegRoads.roads;
@@ -2230,32 +2230,36 @@ class AtlasApp {
           });
         }
         const polPixO = this.curPolGrid;
-        // Tier-aware polity-to-stone blend: polity color cuts out cleanly at mid-regional zoom so street/city views aren't dominated,
-        // while major inter-city arteries (tier 0) still carry their era tech casing!
+        // 4-Tier Unified Hierarchy:
+        //   0 = National Expressways / Inter-City Spines (>= 9.5x)
+        //   1 = Regional Trunks & Market Highways (>= 22x)
+        //   2 = Primary Regional Roads (>= 40x)
+        //   3 = Secondary Urban Collectors (>= 68x)
         const roadBlendByTier = [
-          z <= 36 ? 0.0 : Math.min(0.92, (z - 36) / 69.0),     // tier 0: polity color to 36x, clean stone by 105x
-          z <= 24 ? 0.0 : Math.min(1.0, (z - 24) / 46.0),      // tier 1: polity color to 24x, clean stone by 70x
-          z <= 20 ? 0.25 : Math.min(1.0, 0.25 + (z - 20) / 24.0), // tier 2: stone by 44x
+          z <= 36 ? 0.0 : Math.min(0.92, (z - 36) / 69.0),
+          z <= 28 ? 0.0 : Math.min(0.96, (z - 28) / 56.0),
+          z <= 24 ? 0.15 : Math.min(1.0, 0.15 + (z - 24) / 36.0),
+          1.0,
         ];
-        const wScaleO = z <= 36 ? Math.max(0.58, zScale * 0.62) : Math.min(2.0, 0.72 + Math.log2(z / 36.0) * 0.36);
-        // Crisp dendritic taper: tier 0 trunks emphasized >> tier 1 primary >> tier 2 secondary!
-        const tierW = [Math.max(1.4, 1.85 * wScaleO), Math.max(0.82, 1.02 * wScaleO), Math.max(0.50, 0.58 * wScaleO)];
-        const tierOp = [0.95, 0.84, 0.70];
+        const wScaleO = z <= 36 ? Math.max(0.52, zScale * 0.56) : Math.min(1.9, 0.68 + Math.log2(z / 36.0) * 0.34);
+        const tierW = [Math.max(1.3, 1.75 * wScaleO), Math.max(0.9, 1.15 * wScaleO), Math.max(0.62, 0.78 * wScaleO), Math.max(0.45, 0.52 * wScaleO)];
+        const tierOp = [0.95, 0.86, 0.76, 0.66];
         // Group by (pid, tier, decayFlag) so post-Roman decaying feeders render faintly while active spines stay crisp!
         const byGroup = new Map();
         const subStreetSeeds = [];
         for (let i = 0; i < rawList.length; i++) {
           const item = rawList[i];
-          const tier = item[0];
+          const tier = Math.min(3, item[0]);
           const yBorn = item.length >= 5 ? item[1] : 1845;
           const yReborn = item.length >= 5 ? item[2] : 0;
           const eraCode = item.length >= 5 ? item[3] : 4;
           if (curYrH0 < yBorn) continue;
           const isDecayed = yReborn > 0 && curYrH0 >= 450 && curYrH0 < yReborn;
           if (isDecayed && z < 28.0) continue;
-          // Clean hierarchical zoom gating: tier 0 (trunks/motorways) >= 6x, tier 1 (primary) >= 18x, tier 2 (secondary) >= 45x
-          if (tier === 1 && z < 18.0) continue;
-          if (tier === 2 && z < 45.0) continue;
+          // Clean 4-tier zoom gating so England matches continental density at 9x and unfolds hierarchically!
+          if (tier === 1 && z < 22.0) continue;
+          if (tier === 2 && z < 40.0) continue;
+          if (tier === 3 && z < 68.0) continue;
           const flat = getFlat(item);
           if (isGlobeO) {
             const n = flat.length >> 1;
@@ -2665,11 +2669,11 @@ class AtlasApp {
                 const pts = list[idx];
                 const rp = projArr ? projArr[idx] : null;
                 let [px, py] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                let prevInOsm = z >= 6.0 && inOsmBbox(pts[0][0], pts[0][1]);
+                let prevInOsm = z >= 9.5 && inOsmBbox(pts[0][0], pts[0][1]);
                 ctx.moveTo(px, py);
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  const curInOsm = z >= 6.0 && inOsmBbox(pts[k][0], pts[k][1]);
+                  const curInOsm = z >= 9.5 && inOsmBbox(pts[k][0], pts[k][1]);
                   const segL = Math.hypot(xk - px, yk - py);
                   if (segL > maxJump || curInOsm || prevInOsm) {
                     // Hand off seamlessly to real OSM roads inside OSM coverage bbox (ZERO crude straight-line clash!)
@@ -2727,20 +2731,20 @@ class AtlasApp {
               }
             }
           };
-          // Connected 3-tier sleek dendritic hierarchy (boldest trunks emphasized, subsidiary limbs delicately tapered!):
+          // Connected 3-tier sleek dendritic hierarchy (slimmed ~35% at 4x-18x so Europe stays crisp and never heavy!):
           // Tier 2: Tertiary Local Branches
-          if (curYrM >= 1885 && z >= 10.5) {
-            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 10.5) / 4.0);
-            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.50, Math.min(0.95, 0.56 * zScale)), 0.54 * regProg, false, true);
+          if (curYrM >= 1885 && z >= 12.0) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 12.0) / 4.0);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.38, Math.min(0.70, 0.40 * zScale)), 0.48 * regProg, false, true);
           }
           // Tier 1: Secondary Regional Arteries
-          if (curYrM >= 1920 && z >= 3.5) {
-            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 3.5) / 2.5);
-            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.78, Math.min(1.45, 0.88 * zScale)), 0.68 * hwyProg, false, true);
+          if (curYrM >= 1920 && z >= 4.5) {
+            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 4.5) / 3.0);
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.55, Math.min(1.02, 0.62 * zScale)), 0.62 * hwyProg, false, true);
           }
-          // Tier 0: Primary Continental Trunk Corridors (clearly emphasized over tapered branches!)
+          // Tier 0: Primary Continental Trunk Corridors (sleek, clearly emphasized over delicate branches!)
           const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
-          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.45, Math.min(2.75, 1.68 * zScale)), 0.88 * railProg, true, true);
+          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.05, Math.min(1.95, 1.18 * zScale)), 0.84 * railProg, true, true);
         }
       }
 
@@ -2945,9 +2949,9 @@ class AtlasApp {
             }
           };
           // Sleek dendritic taper: delicate distal twigs -> tapered mid-branches -> emphasized primary core trunks!
-          drawTier(minorList, Math.max(0.50, Math.min(1.15, 0.56 * zScale * wBoost)), 0.52, false);
-          drawTier(branchList, Math.max(0.85, Math.min(1.95, 1.08 * zScale * wBoost * Math.min(1.1, effDom))), 0.80, false);
-          drawTier(trunkList, Math.max(1.45, Math.min(3.40, 1.95 * zScale * wBoost * effDom)), 0.96, true);
+          drawTier(minorList, Math.max(0.40, Math.min(0.85, 0.42 * zScale * wBoost)), 0.48, false);
+          drawTier(branchList, Math.max(0.65, Math.min(1.40, 0.78 * zScale * wBoost * Math.min(1.08, effDom))), 0.76, false);
+          drawTier(trunkList, Math.max(1.10, Math.min(2.45, 1.42 * zScale * wBoost * effDom)), 0.94, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
