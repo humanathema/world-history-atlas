@@ -6359,9 +6359,15 @@ class AtlasApp {
         const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
         if ((ux < -80 && vx < -80) || (ux > W + 80 && vx > W + 80) || (uy < -80 && vy < -80) || (uy > H + 80 && vy > H + 80)) continue;
         if (isSea) seaEdges.push(e);
-        else if (curYrRoute >= 1840 && (isRoad || days <= 10)) railEdges.push(e);
-        else if (isRoad && curYrRoute >= -400) roadEdges.push(e);
-        else trailEdges.push(e);
+        else {
+          // NEVER draw coarse 20km grid-stepped straight land lines when real curved modernTransport (1845+)
+          // or real DARMC/al-Thurayya histRoads (-250..1845 in Europe/Med/MENA) exist, or at regional/city zoom (z >= 8)!
+          if (curYrRoute >= 1845 && this.modernTransport) continue;
+          if (this.zoom >= 8.0) continue;
+          if (curYrRoute >= -250 && this.histRoads && nu.lon >= -12 && nu.lon <= 78 && nu.lat >= 12 && nu.lat <= 58) continue;
+          if (isRoad && curYrRoute >= -400) roadEdges.push(e);
+          else trailEdges.push(e);
+        }
       }
 
       const maxJump = 120 * this.zoom;
