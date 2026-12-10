@@ -2010,9 +2010,8 @@ class AtlasApp {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
         const dimOther = this.hoverPolity > 0 && !isHov;
-        // Blend polity routes naturally into the tactile landscape at regional/city zoom, and dial back abstract graph spokes
-        // slightly in modern eras (>= 1935) where real geographic highways & railways lead the eye!
-        const macroFade = (z <= 30 ? 1.0 : Math.max(0.62, 1.0 - (z - 30) / 160.0)) * (hasModHwys && !isHov ? 0.56 : 1.0);
+        // Blend polity routes softly into the landscape at regional/city zoom so they don't dominate as bright neon wire spokes!
+        const macroFade = (z <= 24 ? 1.0 : Math.max(0.38, 1.0 - (z - 24) / 90.0)) * (hasModHwys && !isHov ? 0.52 : 1.0);
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
         const caseMul = (isHov ? 0.88 : (dimOther ? 0.15 : baseCaseA)) * macroFade;
         const wBoost = isHov ? 1.28 : 1.0;

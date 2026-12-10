@@ -369,11 +369,19 @@
         ufy
       );
       uint rdHere = (ufx < 0.5 ? (ufy < 0.5 ? p00 : p01) : (ufy < 0.5 ? p10 : p11)) >> 6u;
+      // Road-driven urban influence from real OSM motorway/trunk/primary bits (bits 6..7 of urban_epoch.bin!)
+      float rdBi = mix(
+        mix(float(p00 >> 6u), float(p10 >> 6u), ufx),
+        mix(float(p01 >> 6u), float(p11 >> 6u), ufx),
+        ufy
+      ) / 3.0;
       float eraCut = eraEpochCutoff6(uCurYear);
-      float epOrg = epBi + (fbm2 - 0.5) * 3.5 + (fbm3 - 0.5) * 1.8;
+      // Real road corridors pull urbanisation outward into crisp linear tendrils; non-road wedges stay lush green!
+      float rdBoost = (uCurYear >= 1820.0 && epBi > 0.4) ? (rdBi * 12.0) : 0.0;
+      float epOrg = epBi + rdBoost + (fbm2 - 0.5) * 4.5 + (fbm3 - 0.5) * 3.0 + (fbm4 - 0.5) * 2.0;
 
-      if (epBi > 0.8 && epOrg >= eraCut) {
-        float density = clamp((epOrg - eraCut) / 15.0, 0.0, 1.0);
+      if (epBi > 0.4 && epOrg >= eraCut) {
+        float density = clamp((epOrg - eraCut) / 18.0, 0.0, 1.0);
         int regSt = (lonHere >= 98.0 && latHere < 45.0) ? 2
           : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
           : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
@@ -429,25 +437,49 @@
             col = mix(col, fCol, fMix);
           }
         } else {
-          // Google-Earth-accurate satellite urban reflectance at macro/regional zoom (< 420x):
-          // Cool silver-grey concrete in modern cores, leafy olive-grey suburban sheen in outer rings (NEVER solid brick-brown carpet!)
-          int txU = int(floor(gx * 84.0)), tyU = int(floor(gy * 84.0));
-          float tLit = (hash2(txU, tyU, 521) - 0.5) * 16.0;
-          vec3 uCol;
-          if (uCurYear >= 1900.0 && (regSt == 1 || regSt == 2)) {
-            // Modern NW Europe / North America / East Asia: crisp cool silver-grey concrete core -> leafy grey-green outer suburb
-            uCol = mix(vec3(114.0, 124.0, 108.0), vec3(162.0, 164.0, 160.0), density);
-          } else if (regSt == 0) {
-            // Mediterranean: warm stone & subtle terracotta core
-            uCol = mix(vec3(138.0, 124.0, 102.0), vec3(176.0, 126.0, 96.0), density);
-          } else if (regSt == 3) {
-            uCol = mix(vec3(162.0, 146.0, 118.0), vec3(192.0, 168.0, 132.0), density);
-          } else {
-            uCol = mix(vec3(128.0, 126.0, 112.0), vec3(160.0, 150.0, 136.0), density);
+          // Multi-Scale Quantized Pixel-Art Fractal Urbanism (ZERO blurry grey blobs, ZERO static!)
+          // Mirrors Google Earth's exact interplay of deep green canopy/parks and crisp silver-grey road-implied urban fabric!
+          // 1. Scale-locked structural pixel grid (~2-4 screen px per structural cell at every zoom!)
+          float sFreq = uZoom < 30.0 ? 28.0 : (uZoom < 75.0 ? 64.0 : (uZoom < 170.0 ? 140.0 : 280.0));
+          int sxU = int(floor(gx * sFreq)), syU = int(floor(gy * sFreq));
+          float sH = hash2(sxU, syU, 577);
+          float sNW = hash2(sxU - 1, syU - 1, 577);
+
+          // 2. Implied branching arterial/street skeleton (fractal ridge lines + real OSM road influence)
+          float ridgeA = 1.0 - abs(fbm4 * 2.0 - 1.0);
+          float ridgeB = 1.0 - abs(fbm5 * 2.0 - 1.0);
+          float artWeb = max(pow(ridgeA, 4.0), pow(ridgeB, 4.0) * 0.85);
+          bool onArtery = (artWeb > 0.68 && density > 0.16) || (rdBi > 0.62 && artWeb > 0.42);
+
+          // 3. Crisp fractal threshold + internal green park/woodland pockets punching cleanly through!
+          float parkPocket = fbm3 * 0.52 + fbm4 * 0.48;
+          float fracEdge = density + (fbm3 - 0.5) * 0.52 + (fbm4 - 0.5) * 0.36 + (fbm5 - 0.5) * 0.24 + artWeb * 0.28 + rdBi * 0.22;
+          bool inGreenGap = (!onArtery) && (parkPocket > 0.48 + density * 0.34);
+
+          if (fracEdge > 0.44 && !inGreenGap) {
+            // Crisp quantized pixel-art urban block / arterial!
+            vec3 uCol;
+            if (uCurYear >= 1900.0 && (regSt == 1 || regSt == 2)) {
+              // Cool Google-Earth silver-grey concrete (brighter along implied arteries & dense downtown cores)
+              uCol = onArtery ? vec3(186.0, 186.0, 180.0)
+                : mix(vec3(128.0, 134.0, 124.0), vec3(168.0, 170.0, 166.0), clamp(density * 1.15, 0.0, 1.0));
+            } else if (regSt == 0) {
+              uCol = onArtery ? vec3(198.0, 186.0, 158.0) : mix(vec3(148.0, 124.0, 98.0), vec3(182.0, 118.0, 86.0), density);
+            } else if (regSt == 3) {
+              uCol = onArtery ? vec3(204.0, 190.0, 156.0) : mix(vec3(166.0, 148.0, 118.0), vec3(194.0, 168.0, 130.0), density);
+            } else {
+              uCol = onArtery ? vec3(188.0, 182.0, 166.0) : mix(vec3(134.0, 130.0, 118.0), vec3(164.0, 154.0, 140.0), density);
+            }
+            // Crisp NW-lit pixel-art micro-heightfield contrast hinting at underlying street blocks!
+            float mLit = (sH - sNW) * 28.0;
+            uCol += vec3(mLit, mLit * 0.96, mLit * 0.90);
+            if (sNW > sH + 0.38) uCol *= vec3(0.76, 0.76, 0.78);
+            float uBlend = onArtery ? 0.82 : clamp(0.58 + density * 0.30, 0.0, 0.86);
+            col = mix(col, uCol, uBlend);
+          } else if (fracEdge > 0.34 && inGreenGap) {
+            // Subtle darker wooded park/tree-canopy interplay inside urban gaps (deepens green-vs-grey contrast!)
+            col *= vec3(0.86, 0.92, 0.84);
           }
-          // Gentle, realistic opacity: leafy suburbs blend 18-40% over forest/pasture; dense downtown cores reach 72%
-          float uBlend = clamp(density * density * 0.56 + density * 0.18, 0.0, 0.74);
-          col = mix(col, uCol + vec3(tLit, tLit * 0.96, tLit * 0.92), uBlend);
         }
       }
     }
