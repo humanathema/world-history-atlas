@@ -7733,16 +7733,33 @@ class AtlasApp {
           ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.8, Math.min(4.8, 1.5 + popScale * 1.1)), 0, Math.PI * 2); ctx.fill();
         }
       }
-      // Dual-Color Substrate -> Incoming Wave Admixture Synthesis Zones
+      // Lineage Color-Blended Contact Zones: visually distinguish Elite Dominance vs. Balanced Admixture vs. Mass Replacement!
       for (const tr of (this.persistSubs.transitions || [])) {
         if (yr < tr.y0 || yr > tr.y1) continue;
         const [sx, sy] = this.gridToScreen(tr.gx, tr.gy);
         if (!Number.isFinite(sx) || sx < 16 || sx > W - 16 || sy < 16 || sy > H - 16) continue;
-        const r = Math.max(8, Math.min(22, 8 + this.zoom * 1.4));
-        ctx.strokeStyle = tr.color_early + "aa"; ctx.lineWidth = 2.0;
-        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI); ctx.stroke();
-        ctx.strokeStyle = tr.color_late + "cc"; ctx.lineWidth = 2.0;
-        ctx.beginPath(); ctx.arc(sx, sy, r, Math.PI, Math.PI * 2); ctx.stroke();
+        const r = Math.max(9, Math.min(26, 9 + this.zoom * 1.5));
+        if (tr.mode === "elite_dominance") {
+          // Substrate color fills the territory (persistent majority), while incoming elite color crowns the outer rim!
+          ctx.fillStyle = tr.color_early + "44";
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = tr.color_late + "ee"; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.stroke();
+        } else if (tr.mode === "mass_replacement") {
+          // Incoming color fills solidly with a tiny fading inner remnant of the older substrate
+          ctx.fillStyle = tr.color_late + "55";
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = tr.color_early + "88";
+          ctx.beginPath(); ctx.arc(sx, sy, r * 0.28, 0, Math.PI * 2); ctx.fill();
+        } else {
+          // Balanced Admixture: TRUE RGB blended fill + dual-color split outer ring!
+          ctx.fillStyle = (tr.color_blend || tr.color_late) + "4c";
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = tr.color_early + "bb"; ctx.lineWidth = 2.0;
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI); ctx.stroke();
+          ctx.strokeStyle = tr.color_late + "dd"; ctx.lineWidth = 2.0;
+          ctx.beginPath(); ctx.arc(sx, sy, r, Math.PI, Math.PI * 2); ctx.stroke();
+        }
       }
     }
 
@@ -9371,8 +9388,9 @@ class AtlasApp {
         yrInsp >= tr.y0 && yrInsp <= tr.y1 && Math.hypot(tr.lat - latNum, tr.lon - lonNum) < 3.2
       );
       if (nearTr) {
-        html += `<div class="insp-badge">🧬 Substrate + Wave Synthesis (${formatYear(nearTr.y0)}–${formatYear(nearTr.y1)})</div>`;
-        html += `<div class="insp-row"><span class="insp-k">Admixture</span><span class="insp-v">${nearTr.label}</span></div>`;
+        const mLbl = nearTr.mode === "elite_dominance" ? "Elite Dominance (Rim Overlay)" : (nearTr.mode === "mass_replacement" ? "Mass Replacement" : "Balanced Admixture (RGB Blend)");
+        html += `<div class="insp-badge">🧬 ${mLbl} (${formatYear(nearTr.y0)}–${formatYear(nearTr.y1)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Lineage Mix</span><span class="insp-v">${nearTr.label}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Successor</span><span class="insp-v">${nearTr.successor_hint}</span></div>`;
       } else {
         const nearDom = (this.persistSubs.domains || []).find(d =>
@@ -9435,11 +9453,16 @@ class AtlasApp {
       }
     }
     if (this.deepGenealogyABC && this.opts.meso) {
-      const abc = this.deepGenealogyABC.abc_posterior_2000_worlds;
-      const topSc = this.prosoScenarios && this.prosoScenarios.scenarios_ranked && this.prosoScenarios.scenarios_ranked[0];
-      html += `<div class="insp-badge">🧬 2,000-World ABC &amp; Two-Hop Milieu (48.7k People)</div>`;
-      html += `<div class="insp-row"><span class="insp-k">Mig / Elite / Sub</span><span class="insp-v">${abc.params.migration_mult.mean}× · Elite ${Math.round(abc.params.elite_dominance.mean*100)}% · Sub ${Math.round(abc.params.substrate_inertia.mean*100)}%</span></div>`;
-      if (topSc) html += `<div class="insp-row"><span class="insp-k">Top Timeline</span><span class="insp-v">${topSc.id} (P=${topSc.posterior_prob}, CN shift +${topSc.pred_china_south_shift_pp}pp)</span></div>`;
+      const hr = this.deepGenealogyABC.hierarchical_regional_abc;
+      if (hr) {
+        html += `<div class="insp-badge">🧬 Hierarchical Regional ABC (log BF = +${hr.log_bayes_factor_regional_vs_universal})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Model Test</span><span class="insp-v">Region-specific mechanisms decisively beat a universal model</span></div>`;
+        const rKey = lonNum > 95 ? "China_Imperial_CHGIS" : (lonNum > 52 ? "Steppe_CentralAsia" : (latNum < 15 && lonNum > -18 && lonNum < 52 ? "Africa_Bantu_Expansion" : "Europe_LateAntique"));
+        const rg = hr.regimes && hr.regimes[rKey];
+        if (rg) {
+          html += `<div class="insp-row"><span class="insp-k">${rg.label}</span><span class="insp-v">${rg.inferred_mode.replace(/_/g, " ")} · Mig ${rg.params.migration_mult.mean}× · Elite ${Math.round(rg.params.elite_dominance.mean*100)}% · Sub ${Math.round(rg.params.substrate_inertia.mean*100)}%</span></div>`;
+        }
+      }
     }
 
     document.getElementById("inspContent").innerHTML = html;
