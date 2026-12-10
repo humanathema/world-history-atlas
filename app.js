@@ -1771,60 +1771,49 @@ class AtlasApp {
       });
     }
 
-    // Active conquest / organic growth corridors (multi-hop BFS wave outward from frontier into newly conquered provinces!)
-    // Ensures BOTH 1st-hop border conquests AND 2nd/3rd-hop interior edges inside a newly acquired province animate smoothly!
+    // Active conquest / organic growth corridors (strict single-parent spanning-tree sequencing -> ZERO auxiliary starbursts!)
+    // Each newly acquired/founded node gets AT MOST ONE shortest persistent parent edge so the arc it follows genuinely persists!
     const conquests = []; // [e, pid, reverseFlag, hop]
-    const seenConqEdge = new Set();
     const nextYr = yr + 10;
-    // Build adjacency of all edges that will belong to a polity nextYr but are NOT yet owned by it at yr
     const pendingEdges = [];
-    const hopByNode = new Map(); // node -> hop (0 = already owned by nextPu at yr)
+    const hopByNode = new Map();
     for (let i = 0; i < globalBackbone.length; i++) {
-      const [e] = globalBackbone[i];
+      const [e, cost] = globalBackbone[i];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
       if (e[3] && e[2] > 12) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
-      const ek = u < v ? u * 65536 + v : v * 65536 + u;
-      if (seenConqEdge.has(ek)) continue;
       const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
       const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
       if (!uNextActive || !vNextActive) continue;
       const alreadyOwned = pu > 0 && pu === pv && activeNode[u] && activeNode[v];
       if (alreadyOwned) continue;
       if (nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
-        seenConqEdge.add(ek);
         if (pu === nextPu && activeNode[u]) hopByNode.set(u, 0);
         if (pv === nextPu && activeNode[v]) hopByNode.set(v, 0);
-        pendingEdges.push([e, nextPu]);
+        pendingEdges.push([cost, e, nextPu]);
       }
     }
-    // Propagate wave-depth hops (1 -> 2 -> 3) into newly conquered multi-node provinces so interior edges grow outward!
+    // Sort by shortest cost so each newly acquired node strictly picks its single shortest persistent tree parent!
+    pendingEdges.sort((a, b) => a[0] - b[0]);
+    const claimedTarget = new Set();
     for (let pass = 1; pass <= 3; pass++) {
       for (let i = 0; i < pendingEdges.length; i++) {
-        if (!pendingEdges[i]) continue;
-        const [e, pid] = pendingEdges[i];
+        const [, e, pid] = pendingEdges[i];
         const u = e[0], v = e[1];
         const hu = hopByNode.get(u), hv = hopByNode.get(v);
-        if (hu !== undefined && hu === pass - 1 && (hv === undefined || hv >= pass)) {
+        if (hu === pass - 1 && hv === undefined && !claimedTarget.has(v)) {
+          claimedTarget.add(v);
+          hopByNode.set(v, pass);
           conquests.push([e, pid, false, pass]);
-          if (hv === undefined) hopByNode.set(v, pass);
-          pendingEdges[i] = null;
-        } else if (hv !== undefined && hv === pass - 1 && (hu === undefined || hu >= pass)) {
+        } else if (hv === pass - 1 && hu === undefined && !claimedTarget.has(u)) {
+          claimedTarget.add(u);
+          hopByNode.set(u, pass);
           conquests.push([e, pid, true, pass]);
-          if (hu === undefined) hopByNode.set(u, pass);
-          pendingEdges[i] = null;
         }
       }
-    }
-    // Any remaining brand-new polity / island emergence edges grow from higher-urbanization seed outward (hop 1)
-    for (let i = 0; i < pendingEdges.length; i++) {
-      if (!pendingEdges[i]) continue;
-      const [e, pid] = pendingEdges[i];
-      const rev = (this.world.nodes[e[1]].u0 || 0) > (this.world.nodes[e[0]].u0 || 0);
-      conquests.push([e, pid, rev, 1]);
     }
 
     const rgbByPid = new Map();
@@ -2089,20 +2078,15 @@ class AtlasApp {
             if (tier === 3 && z < 1.2) continue;
             const yBuilt = getRoadBuiltYear(cacheKey, mid[0], mid[1], tier);
             if (curYrH < yBuilt) {
-              // Newly constructing road arriving on next decade -> animate 0% -> 100% at 60fps in drawConquestTendrils!
-              if (curYrH + 10 >= yBuilt && this._activeRoadGrowth.length < 360) {
+              // Only animate roads that genuinely lock into the persistent network on the next decade tick (at matching weight!)
+              if (this.playing && curYrH + 10 >= yBuilt && this._activeRoadGrowth.length < 240) {
                 const rawR = this.polRgb.get(pid);
-                if (rawR) this._activeRoadGrowth.push([pts, getStyleRgb(pid, rawR, mid[0], mid[1]) || rawR, Math.max(1.1, 1.5 * zScale)]);
+                if (rawR) {
+                  const spW = tier === 0 ? Math.max(2.0, 2.4 * zScale) : (tier === 1 ? Math.max(1.0, 1.2 * zScale) : Math.max(0.65, 0.78 * zScale));
+                  this._activeRoadGrowth.push([pts, getStyleRgb(pid, rawR, mid[0], mid[1]) || rawR, spW]);
+                }
               }
               continue;
-            }
-            // Newly conquered road segment whose cell flips to a new polity on next decade -> animate its takeover at 60fps!
-            if (this.nextPolGrid && this._activeRoadGrowth.length < 360) {
-              const nextPidH = this.nextPolGrid[pixIdx];
-              if (nextPidH > 0 && nextPidH < 9000 && nextPidH !== pid) {
-                const rawR = this.polRgb.get(nextPidH);
-                if (rawR) this._activeRoadGrowth.push([pts, getStyleRgb(nextPidH, rawR, mid[0], mid[1]) || rawR, Math.max(1.1, 1.5 * zScale)]);
-              }
             }
             let rec = byPid.get(pid);
             if (!rec) { rec = [[], [], [], []]; byPid.set(pid, rec); }
@@ -6560,8 +6544,8 @@ class AtlasApp {
     }
 
   drawConquestTendrils(ctx, W, H) {
-    // Smooth along-network overland frontier growth ONLY (never sea chords or long starbursts!)
-    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
+    // Only animate edge growth while actually playing (NEVER leave frozen half-grown stubs on screen when paused!)
+    if (!this.playing || !this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
     const hasConq = !!(this.polNetCache && this.polNetCache.conquests && this.polNetCache.conquests.length);
     const hasRoadG = !!(this._activeRoadGrowth && this._activeRoadGrowth.length);
     if (!hasConq && !hasRoadG) return;
@@ -6570,9 +6554,9 @@ class AtlasApp {
     const z = this.zoom;
     const zScale = Math.min(2.1, Math.max(0.75, 0.72 + Math.log1p(z) * 0.34));
     const maxJump = 125 * z;
-    // Cubic ease-out for silky organic slime-mold tendril propagation at 1x, 3x, and 6x!
-    const rawT = this.playing ? Math.max(0.06, Math.min(1.0, this.playFrac)) : 0.45;
-    const growFrac = this.playing ? (1 - Math.pow(1 - rawT, 3)) : 0.45;
+    // Linear-eased continuous extension across the decade so edge hits 100% seamlessly right as the next decade locks it in!
+    const rawT = Math.max(0.02, Math.min(1.0, this.playFrac));
+    const growFrac = 1 - Math.pow(1 - rawT, 2);
     const baseAlpha = Math.max(0.0, Math.min(1.0, this.netWeight * 1.35));
     const baseCaseA = Math.min(1.0, this.netWeight * 1.15);
 
@@ -6580,10 +6564,19 @@ class AtlasApp {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const conqList = (this.polNetCache && this.polNetCache.conquests) ? this.polNetCache.conquests : [];
+    let maxHop = 1;
+    for (let i = 0; i < conqList.length; i++) {
+      const h = conqList[i][3] || 1;
+      if (h > maxHop) maxHop = h;
+    }
+    const phaseLen = 1.0 / maxHop;
     for (let i = 0; i < conqList.length; i++) {
       const [e, pid, rev, hop = 1] = conqList[i];
-      const hopGrow = Math.max(0.0, Math.min(1.0, growFrac * 1.42 - (hop - 1) * 0.24));
-      if (hopGrow <= 0.02) continue;
+      // Strict cumulative node-to-node sequencing: hop k starts ONLY once hop k-1 has reached the intermediate node!
+      const hopStart = (hop - 1) * phaseLen;
+      const hopRaw = Math.max(0.0, Math.min(1.0, (rawT - hopStart) / phaseLen));
+      const hopGrow = 1 - Math.pow(1 - hopRaw, 2);
+      if (hopGrow <= 0.01) continue;
       const isSeaE = Boolean(e[3] === "sea" || e[3] === 1 || e[4] === 1);
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
@@ -6624,19 +6617,15 @@ class AtlasApp {
       const rgb = isCentersC
         ? this.getLineageColor(pid, this.world.polities[pid]?.name || "", nu.lon, nu.lat)
         : rawRgb;
-      const lwG = Math.max(1.3, 1.55 * zScale);
+      const lwG = Math.max(1.0, Math.min(2.1, 1.15 * zScale));
       if (isSeaE) ctx.setLineDash([4, 4]);
-      ctx.lineWidth = lwG + 1.8;
-      ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
+      ctx.lineWidth = lwG + 1.4;
+      ctx.strokeStyle = `rgba(6, 10, 16, ${(0.58 * baseCaseA).toFixed(2)})`;
       ctx.stroke();
       ctx.lineWidth = lwG;
-      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)}, ${Math.min(255, rgb[1] + 55)}, ${Math.min(255, rgb[2] + 55)}, ${(0.95 * baseAlpha).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(0.90 * baseAlpha).toFixed(2)})`;
       ctx.stroke();
       if (isSeaE) ctx.setLineDash([]);
-      // Luminous frontier tip pulse (makes active expansion immediately legible!)
-      const tipR = Math.max(1.8, lwG * 0.95);
-      ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 105)}, ${Math.min(255, rgb[1] + 105)}, ${Math.min(255, rgb[2] + 105)}, ${(0.96 * baseAlpha).toFixed(2)})`;
-      ctx.beginPath(); ctx.arc(tipX, tipY, tipR, 0, Math.PI * 2); ctx.fill();
     }
     // 60fps smooth growth of newly constructing/conquered real-road segments (DARMC, Al-Thurayya, modernTransport, OSM)!
     if (this._activeRoadGrowth && this._activeRoadGrowth.length) {
@@ -6668,14 +6657,12 @@ class AtlasApp {
           tipX = pts[k][0]; tipY = pts[k][1];
           acc += seg;
         }
-        ctx.lineWidth = lwR + 1.5;
-        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.58 * baseCaseA).toFixed(2)})`;
+        ctx.lineWidth = lwR + 1.2;
+        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.52 * baseCaseA).toFixed(2)})`;
         ctx.stroke();
         ctx.lineWidth = lwR;
-        ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 45)}, ${Math.min(255, rgb[1] + 45)}, ${Math.min(255, rgb[2] + 45)}, ${(0.94 * baseAlpha).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(0.88 * baseAlpha).toFixed(2)})`;
         ctx.stroke();
-        ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 100)}, ${Math.min(255, rgb[1] + 100)}, ${Math.min(255, rgb[2] + 100)}, ${(0.95 * baseAlpha).toFixed(2)})`;
-        ctx.beginPath(); ctx.arc(tipX, tipY, Math.max(1.6, lwR * 0.85), 0, Math.PI * 2); ctx.fill();
       }
     }
     ctx.restore();
