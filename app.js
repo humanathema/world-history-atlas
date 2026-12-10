@@ -8753,7 +8753,6 @@ class AtlasApp {
       // Deep Prehistory Seeded Populations from Out-of-Africa Southern Coastal & Inland Dispersals (-64,000 -> -2,200 BCE)
       ["S. Yemen & Arabian Coast Foragers", -64000, -9000, 13.5, 44.5, 16.5, 53.5, 1.8, 4.2,  8, 18, [92,186,224], 211, null, null],
       ["AASI South & Deccan India",         -56000, -2200, 10.5, 76.5, 22.5, 81.5, 3.8, 4.6, 10, 26, [82,184,212], 213, null, [-5400, -2600, "admixture", [226,180,88]]],
-      ["Paleo East Asia (Yellow/Yangtze)",  -48000, -5400, 27.5,108.0, 36.5,116.5, 3.6, 5.2, 10, 24, [110,188,218],217, null, null],
       ["Amur / NE Siberia -> Beringia",     -40000,-15000, 48.0,130.0, 62.5,164.0, 3.8, 7.5,  8, 18, [96,198,192], 219, ["beringia_amer", 0], null],
       ["Sahul & New Guinea Foragers",       -50000, -7000,-12.5,133.0, -5.5,144.0, 3.6, 5.5,  8, 18, [112,196,152],221, null, null],
       // South Asia, Pakistan & Pre-Islamic Iranic Substrates (Zagros -> Mehrgarh/Baloch/Indus -> Gandhara/Iranic)
@@ -8780,9 +8779,11 @@ class AtlasApp {
       ["Cameroon-Congo Bantu Hearth",  -1600,   600,  4.5, 11.5, -1.5, 16.5, 2.6, 4.8, 10, 22, [186,154,104], 191, ["bantu_east_south", 0], null],
       ["Great Lakes Urewe Ironworkers", -800,  1400,  0.5, 30.5, -3.5, 32.5, 2.6, 4.2, 10, 24, [192,158,102], 193, ["bantu_east_south", 1], null],
       ["Zambezi & Swahili Iron Age",     100,  1500,-12.0, 35.0,-20.0, 30.8, 3.2, 5.0, 10, 24, [196,162, 98], 197, null, [900, 1450, "admixture", [68,196,164]]],
-      // China & East Asia Organic Neolithic Hearths (feeding into Shang -> Zhou -> Warring States -> Han!)
-      ["Yangshao / Longshan Hearth",   -5500, -1550, 34.8,109.5, 36.2,116.5, 2.0, 5.0, 12, 28, [218,142,102], 201, null, null],
-      ["Hemudu / Liangzhu Yangtze",    -5500, -1100, 30.5,120.2, 30.2,113.5, 1.8, 4.5, 10, 24, [210,148,108], 203, null, null],
+      // China & East Asia CONTINUOUS In-Place Evolution (Paleo Yellow/Yangtze Foragers -> Millet/Wet-Rice Neolithic -> Yangshao/Hemudu -> Shang/Zhou!)
+      [yr < -8000 ? "Paleo Yellow River Foragers" : (yr < -5500 ? "Peiligang / Cishan Millet" : "Yangshao / Longshan Hearth"),
+        -46000, -1550, 34.8,109.5, 36.2,116.5, 2.2, 5.0,  8, 28, [110,188,218], 201, null, [-8500, -4500, "replacement", [218,132,92]]],
+      [yr < -8000 ? "Paleo Yangtze Foragers" : (yr < -5500 ? "Shangshan / Kuahuqiao Rice" : "Hemudu / Liangzhu Yangtze"),
+        -46000, -1100, 30.5,120.2, 30.2,113.5, 2.0, 4.6,  8, 24, [106,186,214], 203, null, [-8500, -4500, "replacement", [212,144,102]]],
       // Nordic Continuum: Battle-Axe/Corded Ware -> Nordic Bronze Age -> Vendel & Old Norse Petty Kingdoms -> Viking/Varangian Waves!
       ["Nordic Bronze Age",            -2100,  -550, 55.6, 11.2, 58.6, 14.5, 2.0, 4.0,  8, 18, [168,158,118], 11, null, null],
       ["Old Norse Petty Kingdoms",      -550,   920, 56.2, 10.6, 60.2, 16.5, 2.4, 5.4, 14, 28, [148,176,204], 17, ["viking_varangian", 0], null],
@@ -8809,7 +8810,7 @@ class AtlasApp {
       const cLon = lo0 + (lo1 - lo0) * 0.5;
       const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.72));
       let coreRgb = rgb, ringRgb = rgb, mixFrac = 0.0, mech = null;
-      if (inMix && yr >= inMix[0] && yr <= inMix[1]) {
+      if (inMix && yr >= inMix[0]) {
         mixFrac = Math.min(1.0, (yr - inMix[0]) / Math.max(1, inMix[1] - inMix[0]));
         mech = inMix[2];
         const inR = inMix[3];
