@@ -212,25 +212,21 @@
     lHash = 0.5;
 
     if (isOrganic) {
-      // Continuous Gently-Curving Long-Avenue Street Hierarchy (replaces stained-glass Voronoi polygon mosaic!)
-      vec2 bpC = bp + vec2(sin(bp.y * 0.14) * 0.55 + cos(bp.y * 0.06) * 0.45,
-                           cos(bp.x * 0.14) * 0.55 - sin(bp.x * 0.06) * 0.45);
-      // Tier-1 Long Continuous Primary Boulevards (every 4 blocks, wide & unmistakable!)
+      // Coherent 2-Tier Skeleton Street Hierarchy (Primary Long Avenues + Branching Secondary Streets + Street-Aligned Houses!)
+      vec2 bpC = bp + vec2(sin(bp.y * 0.08) * 0.35, cos(bp.x * 0.08) * 0.35);
       vec2 bvdF = abs(fract(bpC * 0.25) - 0.5);
       float dBvd = min(bvdF.x, bvdF.y);
-      // Tier-2 Secondary Cross-Streets & Collector Lanes (staggered per superblock for natural T-junctions!)
       ivec2 sbId = ivec2(floor(bpC * 0.25));
-      float sbShift = (hash2(sbId.x, sbId.y, 607) - 0.5) * 0.38;
-      vec2 stP = bpC + vec2(sbShift, -sbShift * 0.7);
+      float sbShift = (hash2(sbId.x, sbId.y, 607) - 0.5) * 0.32;
+      vec2 stP = bpC + vec2(sbShift, -sbShift * 0.65);
       vec2 stF = abs(fract(stP) - 0.5);
       float dSt = min(stF.x, stF.y);
-      float dE = min(dBvd * 2.2, dSt);
+      float dE = min(dBvd * 2.4, dSt);
       ivec2 bid = ivec2(floor(stP));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      // Wide Primary Boulevards + Narrower Secondary Streets
-      float stW = mix(0.115, 0.088, dNorm);
-      if (dBvd < 0.048 || dSt < stW) {
+      float stW = mix(0.095, 0.075, dNorm);
+      if (dBvd < 0.052 || dSt < stW) {
         mat = 3; // Street / avenue
         return 0.0;
       }
@@ -247,9 +243,9 @@
         return tH > 0.64 ? 1.45 : 0.22;
       }
 
-      // Coherent, legible street-fronting building footprints (larger clean parcels -> ZERO TV-static confetti!)
-      vec2 lotSub = blkSeed > 0.52 ? vec2(1.75, 1.35) : vec2(1.35, 1.75);
-      vec2 lotP = bp * lotSub;
+      // Coherent, legible street-fronting building footprints aligned identically to stP!
+      vec2 lotSub = blkSeed > 0.52 ? vec2(2.0, 1.5) : vec2(1.5, 2.0);
+      vec2 lotP = stP * lotSub;
       vec2 lf = fract(lotP);
       ivec2 lid = ivec2(floor(lotP));
       lHash = hash2(lid.x, lid.y, 983);
@@ -884,20 +880,7 @@
       return mix(bgCol, rCol, clamp(0.80 + uPot * 0.14, 0.0, 0.94));
     }
 
-    // 1. TIER-1 REGIONAL ENTRY SPINE (real uRoadSdfTex highway/Roman road/rail cutting cleanly into town!)
-    //    + AXIS-ALIGNED CIVIC TRUNKS (crisp straight geometry — ZERO wavy domain warp!)
-    if (uHasRoadSdf == 1 && zoom >= 110.0 && curYear >= -300.0) {
-      vec2 rUvC = clamp((gPos + 0.5) / uGridDims, 0.0, 1.0);
-      vec2 rSdfC = texture(uRoadSdfTex, rUvC).rg * 6.0;
-      float dRegC = curYear >= 1845.0 ? min(rSdfC.g, rSdfC.r + 1.4) : rSdfC.r;
-      float regHalfW = clamp(0.85 * uPixStep / max(zoom * 0.65, 1.0), 0.0025, 0.012);
-      if (dRegC < regHalfW * 1.45) {
-        vec3 t1Core = curYear >= 1900.0 ? vec3(222.0, 218.0, 206.0) : vec3(228.0, 214.0, 180.0);
-        vec3 t1Case = curYear >= 1900.0 ? vec3(82.0, 80.0, 74.0) : vec3(108.0, 96.0, 74.0);
-        vec3 t1Col = (dRegC < regHalfW) ? t1Core : t1Case;
-        return mix(bgCol, t1Col, 0.94);
-      }
-    }
+    // 1. COHERENT CITY SKELETON AXIS (coarse 10km uRoadSdfTex blobs completely removed!)
     float cM0 = cos(uMorphParams.x), sM0 = sin(uMorphParams.x);
     vec2 gRot = vec2(gPos.x * cM0 - gPos.y * sM0, gPos.x * sM0 + gPos.y * cM0);
     vec2 corP = gRot * 4.8;
@@ -936,7 +919,8 @@
     ivec2 mCid   = ivec2(floor(vMac.z + 0.5), floor(vMac.w + 0.5));
 
     float dType = hash2(mCid.x, mCid.y, 733);
-    float randAngM = hash2(mCid.x, mCid.y, 743) * 3.14159265;
+    // Gentle +/- 18 deg district angle variation around the city's primary axis (ZERO chaotic 0..180 deg Voronoi chopping!)
+    float randAngM = uMorphParams.x + (hash2(mCid.x, mCid.y, 743) - 0.5) * 0.62;
     float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 

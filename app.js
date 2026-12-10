@@ -364,6 +364,13 @@ class AtlasApp {
         this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
       }
       if (ten) this.transportEcon = ten;
+      optJson("data/osm_regional_roads.json?v=1").then((orr) => {
+        if (orr && orr.roads && orr.roads.length) {
+          this.osmRegRoads = orr;
+          this.staticFrameKey = null;
+          this.render();
+        }
+      }).catch(() => {});
       Promise.all([
         optJson("data/migration_polities_meta.json?v=1"),
         this.fetchRetry("data/migration_polities_rle.bin?v=1", 2).then((r) => r && r.ok ? r.arrayBuffer() : null),
@@ -1926,12 +1933,9 @@ class AtlasApp {
       //     - 4 tapering tiers driven by BOTH segment span AND local HYDE rural/urban embedding density
       //       (hydeClear) so regions deeply embedded in a civilization bloom with rich space-filling
       //       polity foliage hugging the real roads, while sparse frontiers stay delicate & thin!
-      // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) in pre-modern eras (< 1845 CE),
-      //     rendered cleanly in pixel-art polity-tinted ribbons up to z < 160x (replacing abstract graph spokes!)
+      // 0a. Real Archaeological Roads (DARMC Roman + al-Thurayya Islamic) — also kept as historic countryside roads in Europe/MENA at z >= 14!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
-      // Render real curved archaeological & modern road polylines snapped to the pixel-art grid (100% continuous,
-      // morphing from polity-highlighted regional arteries into physical stone/macadam thoroughfares on zoom!)
-      if (this.histRoads && curYrH0 < 1845 && z >= 1.1 && this.netWeight > 0.05) {
+      if (this.histRoads && (curYrH0 < 1845 || z >= 14.0) && z >= 1.1 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -2021,15 +2025,14 @@ class AtlasApp {
                 const pts = list[idx];
                 const rp = projArr ? projArr[idx] : null;
                 const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
-                ctx.moveTo(usePixNet ? snapP(x0) : x0, usePixNet ? snapP(y0) : y0);
+                ctx.moveTo(x0, y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
-                  if (Math.hypot(xk - px, yk - py) > maxJump || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
-                    ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                  if (Math.hypot(xk - px, yk - py) > maxJump) {
+                    ctx.moveTo(xk, yk);
                   } else {
-                    if (usePixNet && pixSubDepth > 0) tracePixSeg(px, py, xk, yk, (pid * 131 + idx * 31 + k) & 65535, pixSubDepth, 0.16);
-                    else ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                    ctx.lineTo(xk, yk);
                     anyH = true;
                   }
                   px = xk; py = yk;
@@ -2059,8 +2062,83 @@ class AtlasApp {
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
-      // 0a-2. Real curved Natural Earth 10m Railroads (>= 1845 CE) & Major Highways (>= 1935 CE), fading out cleanly above z=40x so coarse vertices never look like spokes!
-      if (this.modernTransport && z >= 2.0 && z < 40.0 && this.netWeight > 0.05) {
+      // 0a-1. Real World-Locked Regional OSM Motorways / Trunks / Primary Roads (>= 1845 CE):
+      //       100% persistent across ALL zooms (2x -> 4000x), zero screen-space wiggle, zero river-bridge gaps!
+      if (this.osmRegRoads && curYrH0 >= 1845 && z >= 1.8 && this.netWeight > 0.05) {
+        if (!this._osmRegProj || this._osmRegProjKey !== this.projection) {
+          this._osmRegProjKey = this.projection;
+          this._osmRegProj = this.osmRegRoads.roads.map(([tier, flat]) => {
+            const n = flat.length >> 1;
+            const out = new Float32Array(flat.length);
+            let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+            for (let k = 0; k < n; k++) {
+              const [px, py] = this.latLonToProj(flat[k * 2 + 1], flat[k * 2]);
+              out[k * 2] = px; out[k * 2 + 1] = py;
+              if (px < minX) minX = px; if (px > maxX) maxX = px;
+              if (py < minY) minY = py; if (py > maxY) maxY = py;
+            }
+            const mid = (n >> 1) * 2;
+            const gG = this.world.grid;
+            const gx = Math.min(this.cols - 1, Math.max(0, Math.round((flat[mid] - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1))));
+            const gy = Math.min(this.rows - 1, Math.max(0, Math.round((flat[mid + 1] - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1))));
+            return { tier, pts: out, minX, maxX, minY, maxY, cellIdx: gy * this.cols + gx };
+          });
+        }
+        const polPixO = this.curPolGrid;
+        const roadBlendO = z <= 14 ? 0.0 : Math.min(0.92, (z - 14) / 48.0);
+        const wScaleO = z <= 28 ? zScale : Math.min(3.2, 1.0 + Math.log2(z / 28.0) * 0.45);
+        const tierW = [Math.max(1.5, 1.9 * wScaleO), Math.max(1.0, 1.25 * wScaleO), Math.max(0.75, 0.9 * wScaleO)];
+        const tierOp = [0.92, 0.78, 0.64];
+        const byPidTier = new Map();
+        for (let i = 0; i < this._osmRegProj.length; i++) {
+          const r = this._osmRegProj[i];
+          if (r.tier === 1 && z < 3.2) continue;
+          if (r.tier === 2 && z < 8.0) continue;
+          const [sx0, sy0] = this.projToScreen(r.minX, r.minY);
+          const [sx1, sy1] = this.projToScreen(r.maxX, r.maxY);
+          if (Math.max(sx0, sx1) < -40 || Math.min(sx0, sx1) > W + 40 || Math.max(sy0, sy1) < -40 || Math.min(sy0, sy1) > H + 40) continue;
+          const pid = polPixO ? polPixO[r.cellIdx] : 0;
+          const key = pid * 4 + r.tier;
+          let arr = byPidTier.get(key);
+          if (!arr) { arr = []; byPidTier.set(key, arr); }
+          arr.push(r.pts);
+        }
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        for (const [key, list] of byPidTier.entries()) {
+          const tier = key & 3, pid = key >> 2;
+          const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+          ctx.beginPath();
+          for (let i = 0; i < list.length; i++) {
+            const p = list[i];
+            const [x0, y0] = this.projToScreen(p[0], p[1]);
+            ctx.moveTo(x0, y0);
+            let px = x0, py = y0;
+            for (let k = 2; k < p.length; k += 2) {
+              const [xk, yk] = this.projToScreen(p[k], p[k + 1]);
+              if (Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
+              else ctx.lineTo(xk, yk);
+              px = xk; py = yk;
+            }
+          }
+          const lw = tierW[tier];
+          const op = tierOp[tier] * Math.max(baseAlpha, roadBlendO * 0.85);
+          if (roadBlendO > 0.15 || tier === 0) {
+            ctx.lineWidth = lw + (roadBlendO > 0.2 ? 2.2 : 1.2);
+            ctx.strokeStyle = `rgba(34, 38, 30, ${(0.52 * op).toFixed(2)})`;
+            ctx.stroke();
+          }
+          const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendO) + 216 * roadBlendO) : 216;
+          const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendO) + 210 * roadBlendO) : 210;
+          const cb = rgb ? Math.round(rgb[2] * (1 - roadBlendO) + 194 * roadBlendO) : 194;
+          ctx.lineWidth = lw;
+          ctx.strokeStyle = `rgba(${cr},${cg},${cb},${op.toFixed(2)})`;
+          ctx.stroke();
+        }
+      }
+
+      // 0a-2. Coarse Natural Earth 10m Railroads/Highways: macro/continental scale ONLY (z < 20x) so coarse 20km chords NEVER draw wire spokes at regional/city zoom!
+      //       At regional/city zoom, real 190m OSM metro_density corridors + dense DARMC roads provide authentic curved roads!
+      if (this.modernTransport && z >= 2.0 && z < 20.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
@@ -2147,6 +2225,9 @@ class AtlasApp {
                   // Skip any segment that cuts across open water (no road/rail wires shooting across Long Island Sound / Channel!)
                   if (segL > maxJump || !isLandGrid(midLon, midLat) || (usePixNet && inLoadedCore((px + xk) * 0.5, (py + yk) * 0.5))) {
                     ctx.moveTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
+                  } else if (segL > 14.0) {
+                    const subD = segL > 85.0 ? 4 : (segL > 36.0 ? 3 : 2);
+                    tracePixSeg(px, py, xk, yk, (idx * 31 + k) & 65535, subD, 0.14);
                   } else {
                     ctx.lineTo(usePixNet ? snapP(xk) : xk, usePixNet ? snapP(yk) : yk);
                   }
@@ -7856,19 +7937,25 @@ class AtlasApp {
       }
     }
 
-    // 1. Active Pre-Urban Migration Network Veins (ONLY while actively moving y0..y1 — dissolves cleanly into curPolGrid once settled!)
+    // 1. Active Pre-Urban & Demographic Migration Network Veins (ONLY while actively moving y0..y1;
+    //    skip redundant imperial-conquest waves like arab_exp / mongol_eurasia already shown by Cliopatria polities!)
     if (this.opts.bayesMig && this.bayesMig && this.bayesMig.waves) {
+      const skipEmpireDup = new Set(["arab_exp", "mongol_eurasia"]);
+      const placedMigLbl = [];
       for (const wv of this.bayesMig.waves) {
-        if (yr < wv.y0 || yr > wv.y1) continue;
+        if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1) continue;
         const active = true;
         const prog = Math.max(0.15, Math.min(1.0, (yr - wv.y0) / Math.max(120, wv.y1 - wv.y0)));
         const branches = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, share: 1.0, name: wv.name }];
-        for (const br of branches) {
+        let lblPt = null;
+        for (let bi = 0; bi < branches.length; bi++) {
+          const br = branches[bi];
           const pts = br.pts;
           if (!pts || pts.length < 2) continue;
           const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
           const spts = [];
           for (let k = 0; k <= maxK; k++) spts.push(this.gridToScreen(pts[k][0], pts[k][1]));
+          if (bi === 0 && spts.length >= 2) lblPt = spts[Math.floor(spts.length * 0.65)];
           const trace = () => traceSmooth(spts);
           const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
           ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -7909,6 +7996,20 @@ class AtlasApp {
             ctx.strokeStyle = wv.color + (isSub ? "66" : "99");
             ctx.setLineDash([]);
             traceSmooth(ospts); ctx.stroke();
+          }
+        }
+        // Crisp, collision-free label for every active migration wave so it's immediately clear!
+        if (this.opts.labels && lblPt && Number.isFinite(lblPt[0]) && lblPt[0] > 40 && lblPt[0] < W - 40 && lblPt[1] > 30 && lblPt[1] < H - 30) {
+          if (!placedMigLbl.some(([px, py]) => Math.abs(px - lblPt[0]) < 130 && Math.abs(py - lblPt[1]) < 24)) {
+            placedMigLbl.push(lblPt);
+            const shortNm = wv.name.split("(")[0].replace(/->/g, "→").trim().slice(0, 30);
+            ctx.font = "700 10.5px Inter, system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.lineWidth = 3.2; ctx.strokeStyle = "rgba(6, 10, 16, 0.90)";
+            ctx.strokeText(shortNm, lblPt[0], lblPt[1] - 8);
+            ctx.fillStyle = wv.color;
+            ctx.fillText(shortNm, lblPt[0], lblPt[1] - 8);
+            ctx.textAlign = "left";
           }
         }
         // Hypothesis Posterior Probes (zoom-gated >= 2.6 so world view stays crisp!)
@@ -9838,10 +9939,14 @@ class AtlasApp {
           this.camY = this.dragStart[3] - rdy / this.zoom;
         }
         scheduleRender();
-      } else if (!this.pinnedInsp) {
-        const rect = this.canvas.getBoundingClientRect();
-        const [gx, gy] = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
-        this.updateInspector(gx, gy);
+      } else if (!this.pinnedInsp && !this.playing) {
+        const nowInsp = performance.now();
+        if (!this._lastInspMs || nowInsp - this._lastInspMs >= 75) {
+          this._lastInspMs = nowInsp;
+          const rect = this.canvas.getBoundingClientRect();
+          const [gx, gy] = this.screenToGrid(e.clientX - rect.left, e.clientY - rect.top);
+          this.updateInspector(gx, gy);
+        }
       }
     });
     window.addEventListener("mouseup", (e) => {
