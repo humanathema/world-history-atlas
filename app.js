@@ -8292,31 +8292,31 @@ class AtlasApp {
       ctx.setLineDash([]);
     }
 
-    // 1. QUIET EARTHY HINTERLAND SETTLEMENTS (river-valley anchored, NO neon fireflies!)
-    //    Visibly seeded by earlier waves, feed demographic "juice" into launching waves, and shift color by ABC mechanism on contact!
-    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nMin, nMax, rgb, seed, launchFeed, incomingMix]
-    //    launchFeed: [yStart, yEnd, dstLat, dstLon, waveRgb]  |  incomingMix: [yStart, yEnd, mech, inRgb]
+    // 1. STRUCTURED HINTERLAND SETTLEMENT NETWORKS & AGRICULTURAL CLEARINGS
+    //    - Connected local village trackway web (MST + local loops) + hillfort/oppidum centers + subtle forest clearings
+    //    - Mass-conserving tributary filaments converging directly into the EXACT live tail of launching migration waves!
+    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nMin, nMax, rgb, seed, feedWaveSpec, incomingMix]
+    //    feedWaveSpec: [waveId, branchIdx]  |  incomingMix: [yStart, yEnd, mech, inRgb]
     const hinterlands = [
       ["Nordic Bronze Age",        -1800,  -550, 56.0, 10.4, 55.2, 11.0, 1.8, 3.4,  8, 14, [168,158,118], 11, null, null],
       ["Jastorf Germanic",          -600,   -50, 53.4, 10.4, 52.3, 11.0, 1.8, 3.6, 12, 22, [176,162,116], 23, null, null],
-      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.6, 50.6, 10.8, 1.7, 3.5, 18, 28, [184,158,112], 37, [150, 380, 48.2, 14.0, [245,158,11]], [350, 430, "elite_dominance", [244,114,82]]],
-      ["Wielbark / Przeworsk",       -80,   390, 52.6, 18.2, 51.0, 20.0, 1.8, 3.8, 16, 26, [188,154,108], 51, [160, 390, 46.5, 22.0, [245,158,11]], [360, 420, "elite_dominance", [244,114,82]]],
+      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.6, 50.6, 10.8, 1.7, 3.5, 16, 26, [184,158,112], 37, ["germanic_volker", 0], [350, 430, "elite_dominance", [244,114,82]]],
+      ["Wielbark / Przeworsk",       -80,   390, 52.6, 18.2, 51.0, 20.0, 1.8, 3.8, 15, 24, [188,154,108], 51, ["germanic_volker", 1], [360, 420, "elite_dominance", [244,114,82]]],
       ["Balto-Slavic Forest",      -1600,  -250, 53.2, 25.8, 52.8, 27.0, 2.0, 4.4,  8, 14, [146,168,142], 67, null, null],
-      ["Zarubintsy / Kiev Culture", -250,   490, 51.8, 28.5, 51.3, 29.6, 1.9, 4.2, 12, 24, [140,172,146], 83, [440, 520, 50.5, 23.0, [52,211,153]], [370, 450, "admixture", [218,162,102]]],
-      ["Prague-Korchak Slavs",       420,   865, 51.0, 23.8, 52.0, 28.5, 2.2, 5.2, 18, 30, [132,174,152], 97, [480, 740, 48.0, 18.0, [52,211,153]], [820, 882, "elite_dominance", [56,189,248]]],
-      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.6, 47.9,  7.8, 1.8, 4.0, 12, 22, [154,168,128], 113, [-550, -400, 47.5, 3.5, [16,185,129]], null],
-      ["La Tène Oppida",            -480,   -30, 48.1,  4.8, 48.5,  2.8, 2.0, 4.6, 16, 26, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
+      ["Zarubintsy / Kiev Culture", -250,   520, 51.8, 28.5, 51.3, 29.6, 1.9, 4.2, 12, 22, [140,172,146], 83, ["slavic_exp", 0], [370, 450, "admixture", [218,162,102]]],
+      ["Prague-Korchak Slavs",       420,   865, 51.0, 23.8, 52.0, 28.5, 2.2, 5.2, 16, 26, [132,174,152], 97, ["slavic_exp", 1], [820, 882, "elite_dominance", [56,189,248]]],
+      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.6, 47.9,  7.8, 1.8, 4.0, 12, 20, [154,168,128], 113, ["celtic_latene", 0], null],
+      ["La Tène Oppida",            -480,   -30, 48.1,  4.8, 48.5,  2.8, 2.0, 4.6, 15, 24, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
       ["Finno-Ugric Taiga",        -1800,  1100, 60.0, 34.0, 59.4, 40.5, 2.2, 6.5,  7, 13, [144,158,164], 149, null, null],
     ];
 
-    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed, launchFeed, inMix] of hinterlands) {
+    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed, feedSpec, inMix] of hinterlands) {
       if (yr < y0 || yr > y1) continue;
       const t = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
       const fade = Math.min(1.0, (yr - y0) / 140.0, (y1 - yr) / 140.0);
       const cLat = la0 + (la1 - la0) * t;
       const cLon = lo0 + (lo1 - lo0) * t;
       const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.75));
-      // Mechanism-driven color interaction when an incoming wave contacts these settlements!
       let coreRgb = rgb, ringRgb = rgb, mixFrac = 0.0, mech = null;
       if (inMix && yr >= inMix[0] && yr <= inMix[1]) {
         mixFrac = Math.min(1.0, (yr - inMix[0]) / Math.max(1, inMix[1] - inMix[0]));
@@ -8342,7 +8342,6 @@ class AtlasApp {
         const h1 = hash2(seed, k * 7 + 1, 521) - 0.5;
         const h2 = hash2(seed, k * 7 + 2, 547) - 0.5;
         const h3 = hash2(seed, k * 7 + 3, 577);
-        // Anchored river-valley farmsteads (minimal local Wanderniederlassung drift — NO frantic orbiting!)
         const pLat = cLat + h1 * sLa * 1.7;
         const pLon = cLon + h2 * sLo * 1.7;
         if (isStateOccupied(pLat, pLon)) continue;
@@ -8351,54 +8350,109 @@ class AtlasApp {
         pts.push([sx, sy, h3]);
       }
       if (pts.length < 3) continue;
-      // Quiet local inter-hamlet paths inside the cluster
-      ctx.lineWidth = 0.65;
-      ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.16 * fade * zoomFade).toFixed(3)})`;
-      ctx.beginPath();
+
+      // 1a. Subtle cleared agricultural/pasture footprint nestled into the forest around each settlement pocket
       for (let i = 0; i < pts.length; i++) {
-        for (let j = i + 1; j < pts.length; j++) {
-          const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
-          if (d < 22 * Math.min(1.5, 0.7 + this.zoom * 0.13)) {
-            ctx.moveTo(pts[i][0], pts[i][1]);
-            ctx.lineTo(pts[j][0], pts[j][1]);
+        const [sx, sy, sz] = pts[i];
+        const clrR = Math.max(4.5, (5.5 + sz * 5.0 + t * 2.5) * Math.min(1.8, 0.65 + this.zoom * 0.14));
+        ctx.fillStyle = `rgba(156, 152, 98, ${(0.085 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, clrR, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // 1b. Connected Local Settlement Network (Prim MST + short local loops -> structured tribal web, not random dots!)
+      const nP = pts.length;
+      const inTree = new Uint8Array(nP);
+      inTree[0] = 1;
+      const webEdges = [];
+      for (let step = 1; step < nP; step++) {
+        let bestD = 1e9, bu = -1, bv = -1;
+        for (let u = 0; u < nP; u++) {
+          if (!inTree[u]) continue;
+          for (let v = 0; v < nP; v++) {
+            if (inTree[v]) continue;
+            const d = Math.hypot(pts[u][0] - pts[v][0], pts[u][1] - pts[v][1]);
+            if (d < bestD) { bestD = d; bu = u; bv = v; }
           }
         }
+        if (bv < 0) break;
+        inTree[bv] = 1;
+        if (bestD < 75 * Math.min(2.2, 0.7 + this.zoom * 0.18)) webEdges.push([bu, bv]);
+      }
+      ctx.lineWidth = Math.max(0.65, Math.min(1.2, 0.65 + this.zoom * 0.05));
+      ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.32 * fade * zoomFade).toFixed(3)})`;
+      ctx.beginPath();
+      for (let i = 0; i < webEdges.length; i++) {
+        const a = pts[webEdges[i][0]], b = pts[webEdges[i][1]];
+        const mx = (a[0] + b[0]) * 0.5 + ((i & 1) ? 3 : -3);
+        const my = (a[1] + b[1]) * 0.5 + ((i & 1) ? -2 : 2);
+        ctx.moveTo(a[0], a[1]);
+        ctx.quadraticCurveTo(mx, my, b[0], b[1]);
       }
       ctx.stroke();
 
-      // Converging surge filaments ONLY during the brief initial launch burst (first ~65 yrs of launchFeed)
-      // so settlements visibly surge together into the launching migration wavefront, then fade cleanly!
-      if (launchFeed && yr >= launchFeed[0] && yr <= Math.min(launchFeed[1], launchFeed[0] + 65)) {
-        const lfT = (yr - launchFeed[0]) / 65.0;
-        const lfFade = Math.sin(lfT * Math.PI);
-        const [tx, ty] = ll2s(launchFeed[2], launchFeed[3]);
-        const lRgb = launchFeed[4];
-        if (Number.isFinite(tx) && lfFade > 0.05) {
-          ctx.lineWidth = 0.85;
-          ctx.strokeStyle = `rgba(${lRgb[0]},${lRgb[1]},${lRgb[2]},${(0.30 * lfFade * zoomFade).toFixed(3)})`;
-          ctx.beginPath();
-          for (let i = 0; i < Math.min(pts.length, 5); i++) {
-            const [px, py] = pts[i];
-            const mx = (px + tx) * 0.5 + (i % 2 === 0 ? 6 : -6);
-            const my = (py + ty) * 0.5;
-            ctx.moveTo(px, py);
-            ctx.quadraticCurveTo(mx, my, tx, ty);
+      // 1c. Mass-Conserving Tributary Convergence directly into the EXACT live tail of the launching migration wave!
+      //     (Total cumulative thickness of converging tributaries === thickness of the migration wavefront arrow!)
+      if (feedSpec && this.bayesMig && this.bayesMig.waves) {
+        const wv = this.bayesMig.waves.find((w) => w.id === feedSpec[0]);
+        if (wv && yr >= wv.y0 && yr <= wv.y1) {
+          const brs = wv.branches && wv.branches.length ? wv.branches : [{ pts: wv.pts, y0: wv.y0, y1: wv.y1 }];
+          const br = brs[Math.min(feedSpec[1], brs.length - 1)];
+          const bY0 = br.y0 ?? wv.y0, bY1 = br.y1 ?? wv.y1;
+          const bProg = (yr - bY0) / Math.max(80, bY1 - bY0);
+          // Only feed tributaries while the wave's tail is still near the origin (bProg <= 0.42), fading smoothly as the tail moves on!
+          if (br.pts && br.pts.length >= 2 && bProg >= 0.0 && bProg <= 0.42) {
+            const maxK = Math.max(1, Math.min(br.pts.length - 1, Math.ceil(Math.max(0.12, bProg) * (br.pts.length - 1))));
+            const tailLen = Math.max(5, Math.floor(br.pts.length * 0.34));
+            const minK = Math.max(0, maxK - tailLen);
+            const [tx, ty] = this.gridToScreen(br.pts[minK][0], br.pts[minK][1]);
+            const [nx, ny] = this.gridToScreen(br.pts[Math.min(br.pts.length - 1, minK + 1)][0], br.pts[Math.min(br.pts.length - 1, minK + 1)][1]);
+            if (Number.isFinite(tx) && Number.isFinite(nx)) {
+              const popW = Math.max(0.65, Math.min(1.6, 0.55 + Math.log10(Math.max(5, wv.pop_k || 50)) * 0.45));
+              const waveLw = Math.max(1.2, Math.min(2.6, 1.3 * popW));
+              const tribFade = Math.min(1.0, (0.42 - bProg) / 0.16);
+              // Pick the 4 settlements closest to the wave's tail so tributaries cleanly join & form the arrow!
+              const ranked = pts.map((p) => [Math.hypot(p[0] - tx, p[1] - ty), p]).sort((a, b) => a[0] - b[0]).slice(0, 4);
+              const nTrib = ranked.length;
+              const tribLw = Math.max(0.45, waveLw / Math.max(1, nTrib)); // Strict mass/thickness conservation!
+              const tanX = tx - nx, tanY = ty - ny;
+              const tanL = Math.hypot(tanX, tanY) || 1;
+              ctx.save();
+              ctx.lineCap = "round";
+              ctx.lineWidth = tribLw;
+              ctx.strokeStyle = wv.color;
+              ctx.globalAlpha = 0.72 * tribFade * zoomFade;
+              ctx.beginPath();
+              for (let i = 0; i < nTrib; i++) {
+                const [dist, p] = ranked[i];
+                if (dist > 140 * Math.min(2.0, 0.7 + this.zoom * 0.16)) continue;
+                // Smooth tangent-aligned merge into the exact tail of the migration wave!
+                const cx = tx + (tanX / tanL) * Math.min(dist * 0.45, 28);
+                const cy = ty + (tanY / tanL) * Math.min(dist * 0.45, 28);
+                ctx.moveTo(p[0], p[1]);
+                ctx.quadraticCurveTo(cx, cy, tx, ty);
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
           }
-          ctx.stroke();
         }
       }
 
-      // Quiet, earthy settlement specks (NO neon radial halos!)
+      // 1d. Village & Hillfort/Oppidum Nodes along the connected web
       for (let i = 0; i < pts.length; i++) {
         const [sx, sy, sz] = pts[i];
-        const r = Math.max(1.1, (1.15 + sz * 1.15 + t * 0.55) * Math.min(1.4, 0.7 + this.zoom * 0.12));
+        const isHillfort = sz > 0.80;
+        const r = Math.max(1.1, (isHillfort ? 2.1 : (1.1 + sz * 0.9 + t * 0.45)) * Math.min(1.4, 0.7 + this.zoom * 0.12));
         if (mech === "elite_dominance" && mixFrac > 0.15) {
-          // Outer ring shifts to incoming elite lineage while inner core keeps local substrate color!
           ctx.strokeStyle = `rgba(${ringRgb[0]},${ringRgb[1]},${ringRgb[2]},${(0.70 * fade * zoomFade).toFixed(3)})`;
           ctx.lineWidth = 1.1;
           ctx.beginPath(); ctx.arc(sx, sy, r + 1.0, 0, Math.PI * 2); ctx.stroke();
+        } else if (isHillfort) {
+          ctx.strokeStyle = `rgba(22, 20, 14, ${(0.65 * fade * zoomFade).toFixed(3)})`;
+          ctx.lineWidth = 1.0;
+          ctx.beginPath(); ctx.arc(sx, sy, r + 0.6, 0, Math.PI * 2); ctx.stroke();
         }
-        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.54 * fade * zoomFade).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${((isHillfort ? 0.82 : 0.56) * fade * zoomFade).toFixed(3)})`;
         ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
       }
       if (this.opts.labels && this.zoom >= 3.0 && fade > 0.40) {
