@@ -1780,6 +1780,7 @@ class AtlasApp {
     // (never phantom allEdges starbursts!), picking the single strongest persistent corridor into each emerging/conquered node!
     const conquests = []; // [e, pid, reverseFlag]
     const bestConqForTarget = new Map(); // targetNode -> [cost, e, pid, rev]
+    const nextYr = yr + 10;
     for (let i = 0; i < globalBackbone.length; i++) {
       const [e, cost] = globalBackbone[i];
       const u = e[0], v = e[1];
@@ -1788,15 +1789,17 @@ class AtlasApp {
       if (pu >= 9000 || pv >= 9000) continue;
       if (e[3] && e[2] > 10) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
-      // Case 1: Territory conquest or expansion into a previously stateless/newly founded node along globalBackbone
-      if (pu > 0 && pu !== pv && nextPv === pu) {
+      // Case 1: Territory conquest or expansion into a previously stateless node along globalBackbone
+      // Case 2: Newly founded/awakened city node inside an existing polity (!activeNode -> nextActive)
+      const uNew = !activeNode[u] && (this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr);
+      const vNew = !activeNode[v] && (this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr);
+      if (pu > 0 && ((pu !== pv && nextPv === pu) || (vNew && activeNode[u] && nextPv === pu))) {
         const cur = bestConqForTarget.get(v);
         if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, pu, false]);
-      } else if (pv > 0 && pu !== pv && nextPu === pv) {
+      } else if (pv > 0 && ((pu !== pv && nextPu === pv) || (uNew && activeNode[v] && nextPu === pv))) {
         const cur = bestConqForTarget.get(u);
         if (!cur || cost < cur[0]) bestConqForTarget.set(u, [cost, e, pv, true]);
       } else if (pu === 0 && pv === 0 && nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
-        // Case 2: Newly emerging urban link awakening inside a growing polity along canonical globalBackbone
         const cur = bestConqForTarget.get(v);
         if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, nextPu, false]);
       }
@@ -8098,6 +8101,25 @@ class AtlasApp {
     if (/(frank|meroving|caroling|france|french)/.test(nm)) return [94, 156, 214];
     // 3. Kievan Rus' -> Muscovy -> Tsardom of Russia -> Russian Empire -> USSR -> Russia
     if (/(kievan rus|muscov|tsardom of russia|russian |ussr|soviet)/.test(nm)) return [166, 122, 202];
+    // 4. Turkic Steppe -> Islamification (Seljuk/Ghaznavid) -> Ottoman Imperial Core -> Republic of Turkey (ZERO abrupt flip!)
+    if (/(seljuk|ghaznav|karakhan|khwarazm|rum\b)/.test(nm)) {
+      // Smooth Islamification blend from Steppe Bronze [202,138,80] -> Islamo-Turkic Bronze-Emerald [118,168,124]
+      const islT = Math.max(0.0, Math.min(1.0, (yr - 930) / 180.0));
+      return [
+        Math.round(202 - 84 * islT),
+        Math.round(138 + 30 * islT),
+        Math.round(80 + 44 * islT),
+      ];
+    }
+    if (/(ottoman|turkey|turkish republic)/.test(nm)) {
+      // Continuous Anatolian-Ottoman -> Republican Turkey lineage (gentle imperial teal-bronze -> modern civic teal-slate 1923->1965)
+      const repT = yr <= 1923 ? 0.0 : Math.min(1.0, (yr - 1923) / 45.0);
+      return [
+        Math.round(92 + 12 * repT),
+        Math.round(174 - 8 * repT),
+        Math.round(142 + 18 * repT),
+      ];
+    }
 
     let base = [110, 162, 208]; // Default Mediterranean / Western steel-blue
     if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|egypt|pharaoh|kush|uruk|mitanni|median)/.test(nm)) {
@@ -8155,9 +8177,23 @@ class AtlasApp {
       const southWeight = lat < 39.5 ? 1.0 : (lat < 41.2 ? 0.62 : 0.36);
       return [62, 184, 150, Math.min(0.82, timeFade * southWeight)];
     }
-    // 4. Umayyad / Fatimid / Ottoman Mediterranean rule over Greco-Roman / Byzantine coastal networks
-    if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ottoman|ayyubid|mamluk|seljuk)/.test(nm)) {
-      return [142, 148, 212, 0.66]; // Enduring Greco-Roman Mediterranean substrate braided with Islamic emerald
+    // 4. Seljuk / Ottoman synthesis over Byzantine/Roman imperial civil substrate + late-imperial multi-ethnic fragmentation!
+    if (yr >= 1070 && yr <= 1922 && /(seljuk|ottoman)/.test(nm)) {
+      // Late Ottoman (1800-1922): as Constantinople loses dominance, distal provinces show diverging multi-ethnic braids!
+      if (yr >= 1800) {
+        if (lat >= 40.5 && lon <= 26.5) return [168, 122, 204, 0.78]; // Balkan Orthodox/Slavic-Greek divergence
+        if (lat < 35.5) return [62, 186, 148, 0.72];                 // Arab/Levantine divergence
+      }
+      // Early-to-Peak Ottoman (1299-1800): incoming Islamo-Turkic/nomad culture fused with enduring Byzantine imperial bureaucracy & population
+      return [138, 134, 210, yr < 1600 ? 0.72 : 0.48];
+    }
+    // 4b. Late Austro-Hungarian multi-ethnic centrifugal braiding (1815-1918 CE)
+    if (yr >= 1815 && yr <= 1918 && /(austria|habsburg|austro)/.test(nm)) {
+      if (lon >= 17.0) return [188, 136, 198, 0.64]; // Hungarian / Slavic / Balkan multi-ethnic strands
+    }
+    // 4c. Umayyad / Fatimid / Ayyubid / Mamluk Mediterranean rule over Greco-Roman / Byzantine coastal networks
+    if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ayyubid|mamluk)/.test(nm)) {
+      return [142, 148, 212, 0.66];
     }
     // 5. Varangian / Kievan Rus' over East Slavic forest-steppe substrate (860-1150 CE)
     if (yr >= 860 && yr <= 1150 && /(kievan rus|novgorod)/.test(nm)) {
@@ -8573,6 +8609,7 @@ class AtlasApp {
       ["Huns",               340,  465, 48.2, 52.0, 47.2, 20.5, 2.0, 6.8, 18, [218,128, 84], 283],
       ["Avars",              540,  796, 47.5, 46.0, 47.2, 19.5, 1.8, 5.0, 16, [208,144, 90], 293],
       ["Göktürks",           550,  745, 46.5, 96.0, 45.5, 72.0, 2.5,11.0, 22, [212,154, 92], 307],
+      ["Oghuz / Seljuk Turkic",850,1150, 44.5, 62.0, 39.0, 46.0, 2.4, 8.5, 20, [156,166,108], 313],
       ["Khazars",            650,  969, 47.2, 46.5, 46.8, 42.5, 2.2, 5.8, 16, [202,162,102], 317],
       ["Pechenegs",          860, 1091, 48.2, 52.0, 46.6, 30.5, 2.0, 6.2, 16, [208,150, 94], 331],
       ["Cumans / Kipchaks", 1040, 1240, 49.0, 62.0, 47.5, 36.0, 2.3,10.0, 20, [212,158, 98], 347],
