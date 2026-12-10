@@ -6063,7 +6063,9 @@ class AtlasApp {
     }
 
   drawConquestTendrils(ctx, W, H) {
-    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
+    // In Shifting Centers mode, the persistent real road/maritime network itself shifts hue & hub brightness smoothly
+    // (eliminates noisy ephemeral "epi-network" starbursts popping in and out on Cliopatria decade flickers!)
+    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || this.visualStyle !== "network") return;
     if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
     const cache = this.polNetCache;
     const z = this.zoom;
@@ -8069,52 +8071,46 @@ class AtlasApp {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
-    // A. POINTS OF CONFLICT / CONTESTED FRONTIER EDGES RIGHT ON THE REAL NETWORK
-    //    Where two rival real polities meet along an active corridor (e.g. Rome vs Carthage, Rome vs Parthia,
-    //    Byzantium vs Caliphate, Cold War frontier), pulse a subtle warm ember tension spark on that exact edge!
+    // A. LOCAL CONTESTED FRONTIER PIPS ONLY (ZERO long-range straight orange spiderweb lines across seas/continents!)
+    //    Marks only genuine short overland border crossings between rival civilizational lineages with a subtle ember pip.
     const polPix = this.curPolGrid;
-    if (polPix && this.world && this.world.edges && this.world.nodes && this.zoom >= 1.6) {
+    if (polPix && this.world && this.world.edges && this.world.nodes && this.zoom >= 2.2) {
       const nodes = this.world.nodes;
       const edges = this.world.edges;
-      const maxJ = 95 * this.zoom;
       const pulseF = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
       const getNodePid = (n) => {
         const gx = Math.max(0, Math.min(this.cols - 1, Math.round(n.gx)));
         const gy = Math.max(0, Math.min(this.rows - 1, Math.round(n.gy)));
         return polPix[gy * this.cols + gx];
       };
-      ctx.beginPath();
       const sparks = [];
-      for (let i = 0; i < edges.length; i++) {
+      for (let i = 0; i < edges.length && sparks.length < 18; i++) {
         const e = edges[i];
+        // Skip sea/maritime edges (e[3] === 'sea' or e[4] === 1) and long-range links (> 4.5 deg)!
+        if (e[3] === "sea" || e[4] === 1) continue;
         const nu = nodes[e[0]], nv = nodes[e[1]];
         if (!nu || !nv) continue;
+        if (Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat) > 4.2) continue;
         const pu = getNodePid(nu), pv = getNodePid(nv);
         if (pu <= 0 || pv <= 0 || pu >= 9000 || pv >= 9000 || pu === pv) continue;
-        // Skip intra-lineage friendly neighbors at modern peace/EU scale; highlight genuine rival frontiers!
-        const [x0, y0] = this.gridToScreen(nu.gx, nu.gy);
-        const [x1, y1] = this.gridToScreen(nv.gx, nv.gy);
-        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
-        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) continue;
-        const d = Math.hypot(x1 - x0, y1 - y0);
-        if (d > maxJ || d < 4) continue;
         const linU = this.getLineageColor(pu, this.world.polities[pu]?.name || "", nu.lon, nu.lat);
         const linV = this.getLineageColor(pv, this.world.polities[pv]?.name || "", nv.lon, nv.lat);
         const colorDiff = Math.abs(linU[0] - linV[0]) + Math.abs(linU[1] - linV[1]) + Math.abs(linU[2] - linV[2]);
-        if (colorDiff < 85 && yr >= 1950) continue; // Only show major rival-bloc frontiers in modern era
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        if (sparks.length < 28) sparks.push([(x0 + x1) * 0.5, (y0 + y1) * 0.5]);
+        if (colorDiff < 95) continue; // Only genuine rival-lineage frontiers
+        const [x0, y0] = this.gridToScreen(nu.gx, nu.gy);
+        const [x1, y1] = this.gridToScreen(nv.gx, nv.gy);
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+        if (mx < 16 || mx > W - 16 || my < 16 || my > H - 16) continue;
+        if (sparks.some(([sx, sy]) => Math.hypot(sx - mx, sy - my) < 28)) continue;
+        sparks.push([mx, my]);
       }
-      ctx.lineWidth = Math.max(1.2, 1.5 * Math.min(1.4, this.zoom * 0.35));
-      ctx.strokeStyle = `rgba(251, 146, 60, ${((0.22 + 0.16 * pulseF) * zoomFade).toFixed(3)})`;
-      ctx.stroke();
       for (let i = 0; i < sparks.length; i++) {
         const [mx, my] = sparks[i];
-        ctx.fillStyle = `rgba(249, 115, 22, ${((0.28 + 0.22 * pulseF) * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(mx, my, 3.2 + pulseF * 1.6, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(254, 215, 170, ${(0.78 * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(mx, my, 1.3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(249, 115, 22, ${((0.26 + 0.18 * pulseF) * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 3.0 + pulseF * 1.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(254, 215, 170, ${(0.76 * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 1.2, 0, Math.PI * 2); ctx.fill();
       }
     }
 
