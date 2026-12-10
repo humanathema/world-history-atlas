@@ -880,7 +880,7 @@
       vec2 rUvC = clamp((gPos + 0.5) / uGridDims, 0.0, 1.0);
       vec2 rSdfC = texture(uRoadSdfTex, rUvC).rg * 6.0;
       float dRegC = curYear >= 1845.0 ? min(rSdfC.g, rSdfC.r + 1.4) : rSdfC.r;
-      float regHalfW = clamp(2.1 * uPixStep / max(zoom * 0.28, 1.0), 0.018, 0.095);
+      float regHalfW = clamp(0.85 * uPixStep / max(zoom * 0.65, 1.0), 0.0025, 0.012);
       if (dRegC < regHalfW * 1.45) {
         vec3 t1Core = curYear >= 1900.0 ? vec3(222.0, 218.0, 206.0) : vec3(228.0, 214.0, 180.0);
         vec3 t1Case = curYear >= 1900.0 ? vec3(82.0, 80.0, 74.0) : vec3(108.0, 96.0, 74.0);
