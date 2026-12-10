@@ -46,8 +46,14 @@ html, body, #app {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  gap: 12px;
+  gap: 10px;
   z-index: 20;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.hud-top::-webkit-scrollbar {
+  display: none;
 }
 
 .brand {
@@ -89,6 +95,7 @@ html, body, #app {
   padding: 6px 11px;
   border-radius: 6px;
   font-size: 11.5px;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -128,7 +135,11 @@ html, body, #app {
 .hud-left {
   top: 72px;
   left: 12px;
-  width: 215px;
+  width: 224px;
+  max-height: calc(100vh - 154px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139, 173, 214, 0.35) transparent;
   border-radius: 10px;
   padding: 12px;
   z-index: 15;
@@ -140,10 +151,18 @@ html, body, #app {
 .hud-right {
   top: 72px;
   right: 12px;
-  width: 250px;
+  width: 260px;
+  max-height: calc(100vh - 154px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139, 173, 214, 0.35) transparent;
   border-radius: 10px;
   padding: 12px;
   z-index: 15;
+}
+
+.adv-section summary::-webkit-details-marker {
+  display: none;
 }
 
 .panel-title {

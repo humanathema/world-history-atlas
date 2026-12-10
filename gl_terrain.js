@@ -82,6 +82,8 @@
   uniform int uHasMetroDens;
   uniform vec4 uMetroDensBounds;            // (gx0, gy0, invGx, invGy)
   uniform float uMetroDensFy;
+  uniform vec4 uMorphParams;                // (axisRad, gridness, blkScale, isPort) from 64-city empirical study
+  uniform vec4 uMorphCenter;                // (centerGx, centerGy, planType, cbdRadiusG) — 4-byte city plan DNA!
 
   float hash2(int x, int y, int s) {
     uint h = uint(x) * 374761393u ^ uint(y) * 668265263u ^ uint(s) * 1442695041u;
@@ -189,11 +191,232 @@
     return vec4(sd2 - sd1, sd1, bestCell.x, bestCell.y);
   }
 
+  // Procedural Macro-Structures determined purely by (city density, era, terrain, cell hash) — 0 bytes stored!
+  // Synthesizes: Oval Stadiums / Roman Amphitheatres, Civic Monuments/Palaces, CBD Commercial Towers,
+  // Industrial Parks/Warehouses, and Suburban/Fringe Airports at realistic ~1.5 km spacing!
+  vec3 evalMacroStructure(vec2 gPos, vec2 rotG, float dNorm, float curYear, float zoom, int regSt, float roughBi, vec3 bgCol, out bool hit) {
+    hit = false;
+    if (zoom < 140.0) return bgCol;
+    float mFade = clamp((zoom - 140.0) / 160.0, 0.0, 1.0);
+    // ~1.5 km macro-structure cell grid
+    vec2 mCell = gPos * 12.0;
+    ivec2 mId = ivec2(floor(mCell));
+    vec2 mLoc = fract(mCell) - 0.5;
+    float hKind = hash2(mId.x, mId.y, 1213);
+    float hAng  = hash2(mId.x, mId.y, 1307) * 3.14159265;
+    float cM = cos(hAng), sM = sin(hAng);
+    vec2 p = vec2(mLoc.x * cM - mLoc.y * sM, mLoc.x * sM + mLoc.y * cM);
+
+    // 1. OVAL STADIUM (1905+) OR ROMAN AMPHITHEATRE (-100..450 CE) — rare mid-ring landmark (~3.5% of cells -> 1-2 per metro!)
+    bool isModernStad = (curYear >= 1905.0) && (dNorm >= 0.28 && dNorm <= 0.78) && (hKind > 0.965);
+    bool isRomanAmph  = (curYear >= -100.0 && curYear <= 450.0) && (regSt == 0) && (dNorm >= 0.35 && dNorm <= 0.85) && (hKind > 0.96);
+    if (isModernStad || isRomanAmph) {
+      vec2 ov = p * vec2(1.0, 1.32);
+      float r = length(ov);
+      if (r < 0.24) {
+        hit = true;
+        vec3 sCol;
+        if (r < 0.125) {
+          sCol = isModernStad ? vec3(52.0, 136.0, 56.0) : vec3(208.0, 188.0, 146.0);
+        } else if (r < 0.195) {
+          float rimLit = clamp((-ov.x - ov.y) * 90.0, -24.0, 24.0);
+          sCol = (isModernStad ? vec3(212.0, 210.0, 204.0) : vec3(196.0, 174.0, 142.0)) + vec3(rimLit);
+        } else {
+          sCol = isModernStad ? vec3(128.0, 130.0, 126.0) : vec3(186.0, 174.0, 146.0);
+        }
+        return mix(bgCol, sCol, mFade * 0.94);
+      }
+    }
+
+    // 2. CIVIC MONUMENT / CATHEDRAL / PALACE / PUBLIC BUILDING — selective dense core landmark (~6% of core cells)
+    if (dNorm >= 0.56 && hKind >= 0.80 && hKind <= 0.86) {
+      vec2 ap = abs(p);
+      if (ap.x < 0.22 && ap.y < 0.22) {
+        hit = true;
+        vec3 cCol = curYear >= 1900.0 ? vec3(182.0, 178.0, 168.0) : vec3(204.0, 194.0, 166.0);
+        bool inMain = (ap.x < 0.14 && ap.y < 0.08) || (ap.x < 0.08 && ap.y < 0.14);
+        bool inCourt = (ap.x < 0.045 && ap.y < 0.045) && (regSt == 0 || regSt == 2 || regSt == 3);
+        if (inMain && !inCourt) {
+          cCol = (regSt == 0) ? vec3(224.0, 212.0, 186.0) : (curYear >= 1900.0 ? vec3(218.0, 216.0, 208.0) : vec3(212.0, 202.0, 178.0));
+          if (p.x < 0.0 && p.y < 0.0) cCol += vec3(20.0, 19.0, 16.0);
+          else if (p.x > 0.06 || p.y > 0.06) cCol *= vec3(0.74, 0.74, 0.78);
+        } else if (p.x > 0.06 && p.y > 0.06 && p.x < 0.17 && p.y < 0.17) {
+          cCol *= 0.74;
+        }
+        return mix(bgCol, cCol, mFade * 0.92);
+      }
+    }
+
+    // 3. CBD COMMERCIAL SKYSCRAPER / LARGE OFFICE COMPLEXES (1905+, dense downtown core)
+    if (curYear >= 1905.0 && dNorm >= 0.70 && hKind >= 0.42 && hKind < 0.72) {
+      vec2 sp = fract(rotG * 54.0);
+      ivec2 sid = ivec2(floor(rotG * 54.0));
+      float sH = hash2(sid.x, sid.y, 1429);
+      if (sH > 0.48 && sp.x > 0.14 && sp.x < 0.84 && sp.y > 0.14 && sp.y < 0.84) {
+        hit = true;
+        vec3 tCol = mix(vec3(156.0, 162.0, 168.0), vec3(222.0, 222.0, 218.0), sH);
+        if (sp.x < 0.28 || sp.y < 0.28) tCol += vec3(22.0, 22.0, 20.0);
+        else if (sp.x > 0.70 || sp.y > 0.70) tCol *= vec3(0.62, 0.64, 0.68);
+        return mix(bgCol, tCol, mFade * 0.90);
+      }
+    }
+
+    // 4. INDUSTRIAL PARKS & LOGISTICS WAREHOUSES (1860+, mid-ring, huge white/grey flat roofs + asphalt yards)
+    if (curYear >= 1860.0 && dNorm >= 0.26 && dNorm <= 0.68 && hKind >= 0.16 && hKind < 0.38) {
+      vec2 ap = abs(p);
+      if (ap.x < 0.34 && ap.y < 0.28) {
+        hit = true;
+        vec3 iCol = vec3(114.0, 118.0, 114.0);
+        vec2 wp = fract((p + 0.5) * vec2(4.0, 3.0));
+        if (wp.x > 0.14 && wp.x < 0.86 && wp.y > 0.18 && wp.y < 0.82) {
+          iCol = vec3(216.0, 216.0, 210.0);
+          if (wp.x < 0.24 || wp.y < 0.28) iCol += vec3(14.0);
+          else if (wp.x > 0.78 || wp.y > 0.74) iCol *= 0.74;
+        }
+        return mix(bgCol, iCol, mFade * 0.88);
+      }
+    }
+
+    // 5. AIRPORT (1930+, flat outer urban fringe — crisp intersecting runways + terminal + grass infield!)
+    if (curYear >= 1930.0 && dNorm >= 0.08 && dNorm <= 0.36 && roughBi < 48.0 && hKind < 0.075) {
+      vec2 ap = abs(p);
+      if (ap.x < 0.44 && ap.y < 0.38) {
+        hit = true;
+        vec3 aCol = vec3(74.0, 108.0, 56.0);
+        bool rwy1 = (ap.y < 0.036 && ap.x < 0.40);
+        bool rwy2 = (abs(p.x * 0.707 + p.y * 0.707) < 0.030 && abs(p.x * 0.707 - p.y * 0.707) < 0.32);
+        bool taxi = (abs(p.y - 0.095) < 0.016 && ap.x < 0.34);
+        bool term = (p.y > 0.11 && p.y < 0.19 && ap.x < 0.14);
+        if (rwy1 || rwy2 || taxi) {
+          aCol = vec3(68.0, 72.0, 76.0);
+          if ((rwy1 && ap.y < 0.008 && fract(p.x * 38.0) > 0.45) || (rwy1 && ap.x > 0.36)) {
+            aCol = vec3(218.0, 218.0, 212.0);
+          }
+        } else if (term) {
+          aCol = vec3(210.0, 208.0, 202.0);
+        }
+        return mix(bgCol, aCol, mFade * 0.94);
+      }
+    }
+    return bgCol;
+  }
+
   // 2-Level Through-Going Corridors + Oriented Neighborhood Quilt + Bright Rectangular Industrial Chunks!
   // - ZERO cracked-mud Voronoi cell outlines: macro Voronoi assigns neighborhood street angle & coherent land-use ONLY!
   // - Long, continuous, gently-curved through-going parkways (wooded green ribbons + expressway) & commercial boulevards!
   // - Punctuated by large crisp bright-white / blue-steel rectangular industrial & commercial complexes near junctions!
   vec3 evalDistrictQuiltCity(vec2 gPos, vec2 cFrame, float uPot, int regSt, bool isAmer, float curYear, float zoom, float fbm1, float fbm2, float fbm3, vec3 bgCol) {
+    // 0. HIGH-GRIDNESS SURVEYED COLONIAL / ORTHOGONAL GRID CITIES (Palmerston North, Christchurch, Chicago, Toronto, Kyoto, Xi'an!)
+    //    Draws razor-sharp, straight orthogonal avenues (~400m) + cross-streets (~110m) + street-aligned individual footprints
+    //    locked to the city's exact measured axis uMorphParams.x (ZERO wiggly parkways, ZERO blue-steel blob carpets!)
+    float gridness0 = clamp(uMorphParams.y, 0.0, 1.0);
+    if (gridness0 >= 0.68 && curYear >= 1840.0 && zoom >= 160.0) {
+      float cG = cos(uMorphParams.x), sG = sin(uMorphParams.x);
+      vec2 relC = (uMorphCenter.x > -900.0) ? (gPos - uMorphCenter.xy) : gPos;
+      vec2 gGrid = vec2(relC.x * cG - relC.y * sG, relC.x * sG + relC.y * cG);
+      float blkM = clamp(uMorphParams.z, 0.65, 1.45);
+
+      // 0a. CRUCIFIX CENTRAL SQUARE, TIGHT CBD CLUSTER & PARALLEL RAILWAY INDUSTRIAL ESTATE (Basic-Principles Town Genome!)
+      bool isCrucifix = (uMorphCenter.z > 0.5 && uMorphCenter.z < 1.5 && uMorphCenter.x > -900.0);
+      float distC = length(gGrid);
+      // Tight central CBD cluster (~1.0 km around The Square) + tapering commercial arms along the 4 crucifix avenues!
+      float cruxArmW = mix(0.018, 0.005, clamp(distC / 0.16, 0.0, 1.0));
+      bool inCbdCore = isCrucifix && (distC < 0.036 || (min(abs(gGrid.x), abs(gGrid.y)) < cruxArmW && distC < 0.14));
+      // Parallel Railway Corridor & Industrial Estate (~2.1 km NW of The Square along the grid axis, e.g. Tremaine Ave / NIMT!)
+      float railDist = abs(gGrid.y + 0.088);
+      bool onRailTrack = isCrucifix && (curYear >= 1875.0) && (railDist < 0.0045) && (abs(gGrid.x) < 0.28);
+      bool inRailInd   = isCrucifix && (curYear >= 1910.0) && (railDist >= 0.0045 && railDist < 0.032) && (abs(gGrid.x) < 0.22);
+
+      if (isCrucifix) {
+        // Iconic tree-lined Central Square (e.g. Palmerston North's The Square / Christchurch Cathedral Square!)
+        if (abs(gGrid.x) < 0.013 && abs(gGrid.y) < 0.013) {
+          float sqBorder = max(abs(gGrid.x), abs(gGrid.y));
+          if (sqBorder > 0.010) return mix(bgCol, vec3(208.0, 204.0, 194.0), 0.94);
+          float trH = hash2(int(floor(gGrid.x * 900.0)), int(floor(gGrid.y * 900.0)), 719);
+          if (length(gGrid) < 0.0038) return mix(bgCol, vec3(232.0, 226.0, 212.0), 0.96);
+          return mix(bgCol, trH > 0.45 ? vec3(42.0, 96.0, 44.0) : vec3(74.0, 124.0, 58.0), 0.94);
+        }
+        // Railway corridor & marshalling yard (warm brown-tan gravel ballast + steel rail lines!)
+        if (onRailTrack) {
+          float tie = fract(gGrid.x * 480.0);
+          vec3 rCol = (railDist < 0.0016) ? vec3(92.0, 86.0, 80.0) : (tie > 0.5 ? vec3(156.0, 132.0, 102.0) : vec3(138.0, 118.0, 92.0));
+          return mix(bgCol, rCol, 0.92);
+        }
+        // The 4 Crucifix Grand Avenues radiating from The Square
+        float cruxW = clamp(2.0 * uPixStep / max(zoom, 1.0), 0.0026, 0.007);
+        if ((abs(gGrid.x) < cruxW || abs(gGrid.y) < cruxW) && distC < 0.28) {
+          return mix(bgCol, vec3(206.0, 202.0, 192.0), 0.92);
+        }
+      }
+
+      // Industrial Estate flanking the railway corridor: huge bright-white flat-roofed warehouse sheds + dark asphalt yards!
+      if (inRailInd) {
+        vec2 whP = gGrid * vec2(78.0, 115.0);
+        vec2 wf = fract(whP);
+        ivec2 wid = ivec2(floor(whP));
+        float wH = hash2(wid.x, wid.y, 1129);
+        if (wH > 0.34 && wf.x > 0.14 && wf.x < 0.86 && wf.y > 0.16 && wf.y < 0.84) {
+          vec3 wCol = mix(vec3(206.0, 206.0, 200.0), vec3(238.0, 236.0, 230.0), wH);
+          if (wf.x < 0.26 || wf.y < 0.28) wCol += vec3(12.0);
+          else if (wf.x > 0.78 || wf.y > 0.76) wCol *= 0.74;
+          return mix(bgCol, wCol, 0.92);
+        }
+        return mix(bgCol, vec3(126.0, 128.0, 122.0), 0.84);
+      }
+
+      // Major arterial avenues (~500 m spacing) & secondary cross-streets (~110 m spacing)
+      vec2 aveP = gGrid * 20.0;
+      vec2 aveF = fract(aveP);
+      float aveW = clamp(1.4 * uPixStep / max(zoom / 20.0, 1.0), 0.032, 0.11);
+      bool onAve = (aveF.x < aveW || aveF.y < aveW);
+      if (onAve) {
+        vec3 aveCol = inCbdCore ? vec3(198.0, 194.0, 184.0) : vec3(166.0, 166.0, 158.0);
+        return mix(bgCol, aveCol, 0.84);
+      }
+      // Secondary street grid (~110 m blocks) with screen-space minimum street width (>= 1.2 px)
+      float stFreq = 92.0 * blkM;
+      vec2 stP = gGrid * stFreq;
+      vec2 stF = fract(stP);
+      ivec2 stId = ivec2(floor(stP));
+      float blkH = hash2(stId.x, stId.y, 907);
+      float stW = clamp(1.25 * uPixStep / max(zoom / stFreq, 1.0), 0.11, 0.22);
+      bool onSt = (stF.x < stW || stF.y < stW);
+      if (onSt) {
+        vec3 stCol = inCbdCore ? vec3(168.0, 168.0, 162.0) : vec3(132.0, 136.0, 128.0);
+        return mix(bgCol, stCol, 0.78);
+      }
+      // Block interior: occasional green sports park / school oval (~11%)!
+      if (blkH < 0.11 && !inCbdCore) {
+        vec3 pkCol = blkH < 0.05 ? vec3(166.0, 134.0, 74.0) : vec3(52.0, 96.0, 46.0); // Sports turf / dry summer park
+        return mix(bgCol, pkCol, 0.82);
+      }
+      // 80%+ Fine-Grain Leafy Residential vs Tight Bright Commercial CBD Cluster!
+      bool isCbd = inCbdCore || (!isCrucifix && uPot > 0.82);
+      bool isCourt = (!isCbd) && (stF.x > 0.36 && stF.x < 0.78 && stF.y > 0.36 && stF.y < 0.78);
+      if (isCourt) {
+        // Lush leafy backyard gardens & trees inside residential blocks!
+        float gH = hash2(stId.x * 3, stId.y * 3, 719);
+        return mix(bgCol, gH > 0.45 ? vec3(44.0, 78.0, 38.0) : vec3(66.0, 94.0, 48.0), 0.84);
+      }
+      // Individual street-facing building footprints (4x3 residential house lots vs 2x2 large commercial buildings!)
+      vec2 lotP = stP * (isCbd ? vec2(2.0, 2.0) : vec2(4.0, 3.0));
+      vec2 lf = fract(lotP);
+      ivec2 lid = ivec2(floor(lotP));
+      float lH = hash2(lid.x, lid.y, 983);
+      if (lf.x < 0.18 || lf.y < 0.18) {
+        // Green side yards & driveway gaps between residential houses!
+        return mix(bgCol, isCbd ? vec3(114.0, 116.0, 112.0) : vec3(54.0, 82.0, 44.0), 0.78);
+      }
+      vec3 rCol = isCbd
+        ? mix(vec3(188.0, 190.0, 184.0), vec3(234.0, 232.0, 226.0), lH)
+        : (lH > 0.74 ? mix(vec3(148.0, 92.0, 72.0), vec3(174.0, 112.0, 84.0), (lH - 0.74) / 0.26)
+                     : (lH < 0.35 ? mix(vec3(84.0, 92.0, 86.0), vec3(114.0, 118.0, 112.0), lH / 0.35)
+                                  : mix(vec3(122.0, 124.0, 116.0), vec3(156.0, 152.0, 144.0), (lH - 0.35) / 0.39)));
+      if (lf.x < 0.32 || lf.y < 0.32) rCol += vec3(16.0, 15.0, 12.0);
+      else if (lf.x > 0.80 || lf.y > 0.80) rCol *= vec3(0.72, 0.73, 0.76);
+      return mix(bgCol, rCol, clamp(0.80 + uPot * 0.14, 0.0, 0.94));
+    }
+
     // 1. LONG, CONTINUOUS THROUGH-GOING CORRIDORS (100% smooth C-infinity world space -> ZERO horizontal tile seams!)
     vec2 gRot = vec2(gPos.x * 0.94 - gPos.y * 0.34, gPos.x * 0.34 + gPos.y * 0.94);
     // Use 4.8 spacing so major corridors sit ~4-6 km apart (matching LIE / Sunrise Hwy / Southern State Pkwy!)
@@ -216,7 +439,8 @@
     // At macro zoom (134x), keep explicit road lines subtle so corridors are IMPLIED by the clustering of urban elements!
     float lineVis = clamp((zoom - 90.0) / 280.0, 0.25, 0.88);
     if (uPot > 0.24 && dMin < pkwyHalfW) {
-      bool isParkway = (corSeed > 0.52) && (curYear >= 1900.0 || !isAmer);
+      // Only large megacities (uPot > 0.58) get wide NYC-style wooded parkway ribbons; small/mid towns stay compact!
+      bool isParkway = (uPot > 0.58) && (corSeed > 0.52) && (curYear >= 1900.0 || !isAmer);
       if (isParkway) {
         if (dMin < rdHalfW) {
           vec3 hwCol = curYear >= 1900.0 ? vec3(186.0, 182.0, 170.0) : vec3(200.0, 188.0, 158.0);
@@ -245,7 +469,8 @@
     ivec2 mCid   = ivec2(floor(vMac.z + 0.5), floor(vMac.w + 0.5));
 
     float dType = hash2(mCid.x, mCid.y, 733);
-    float dAng  = hash2(mCid.x, mCid.y, 743) * 3.14159265;
+    float randAngM = hash2(mCid.x, mCid.y, 743) * 3.14159265;
+    float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 
     // Subtle road-aligned Voronoi arterial avenues (ONLY on ~42% of neighborhood seams — organic without stained-glass!)
@@ -298,15 +523,66 @@
       }
     }
 
-    // 4. FINE ORIENTED RESIDENTIAL / HISTORIC STREET BLOCKS (no stained-glass borders!)
+    // 4. FINE ORIENTED STREET-ALIGNED BUILDING FOOTPRINTS (compressed from empirical 20-city morphology!)
     bool isLeafy = (dType >= 0.76) || (uPot < 0.44 && !isIndZone);
-    float microScale = clamp(zoom * 0.20, 34.0, 290.0);
+    float gridnessG = clamp(uMorphParams.y, 0.0, 1.0);
+    float blkScaleMul = clamp(uMorphParams.z, 0.65, 1.45);
+    float microScale = clamp(zoom * 0.20 * blkScaleMul, 34.0, 290.0);
     float octScale = 32.0 * exp2(clamp(floor(log2(microScale / 32.0)), 0.0, 4.0));
     float blkScale = isLeafy ? (octScale * 0.75) : octScale;
 
-    // Elongated 2.5:1 residential subdivisions in North America; organic irregular blocks in Europe/Med/Islamic!
-    vec2 aspect = (isAmer && !isLeafy) ? vec2(1.0, 2.45)
-                : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.90) : vec2(1.0, 1.0));
+    vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
+                : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
+
+    // At street-footprint zoom (z >= 320x), render crisp individual rectangular street-aligned building footprints!
+    if (zoom >= 320.0 && (gridnessG > 0.42 || isAmer || curYear >= 1880.0)) {
+      float fpVis = clamp((zoom - 320.0) / 280.0, 0.0, 1.0);
+      float fpFreq = 185.0 * blkScaleMul;
+      vec2 bp = rotG * fpFreq * vec2(1.0, aspect.y > 1.5 ? 0.55 : 1.0);
+      vec2 bf = fract(bp);
+      ivec2 bid = ivec2(floor(bp));
+      float bHash = hash2(bid.x, bid.y, 907);
+      bool isStreet = (bf.x < 0.14 || bf.y < 0.14);
+      bool isCourt = (!isStreet) && (bf.x > 0.36 && bf.x < 0.78 && bf.y > 0.36 && bf.y < 0.78) && (uPot < 0.84);
+      if (isStreet) {
+        vec3 stCol = curYear >= 1900.0 ? vec3(132.0, 136.0, 128.0) : vec3(198.0, 186.0, 156.0);
+        return mix(bgCol, stCol, 0.80 * fpVis + 0.20);
+      }
+      if (isCourt) {
+        vec3 cCol = (regSt == 0 || regSt == 3) ? vec3(176.0, 166.0, 138.0) : vec3(44.0, 76.0, 38.0);
+        return mix(bgCol, cCol, 0.76);
+      }
+      // Subdivide block frontage into individual rectangular building footprints (3x2 parcels per block)
+      vec2 lotP = bp * vec2(3.0, 2.0);
+      vec2 lf = fract(lotP);
+      ivec2 lid = ivec2(floor(lotP));
+      float lHash = hash2(lid.x, lid.y, 983);
+      float lKeep = hash2(lid.x, lid.y, 617);
+      if (lf.x < 0.12 || lf.y < 0.12 || (isLeafy && lKeep < 0.36)) {
+        // Side yard / alley gap between neighboring buildings
+        vec3 gapCol = isLeafy ? vec3(48.0, 78.0, 42.0) : vec3(92.0, 96.0, 88.0);
+        return mix(bgCol, gapCol, 0.72);
+      }
+      bool isEuroOld = (!isAmer) && (regSt == 0 || regSt == 1);
+      bool isMod = (curYear >= 1900.0) && (isAmer || regSt == 2 || (!isEuroOld && curYear >= 1935.0));
+      vec3 rCol;
+      if (isEuroOld) {
+        // Authentic European terracotta / clay-red tile roofs (Prague, Brussels, Berlin, Vienna, Rome, Czech towns!)
+        // Even in 2020 CE, ~72% of European roofs remain warm terracotta/clay tile with ~28% slate-grey/brown infill!
+        rCol = (curYear >= 1920.0 && lHash > 0.72)
+          ? mix(vec3(108.0, 108.0, 106.0), vec3(148.0, 142.0, 134.0), (lHash - 0.72) / 0.28)
+          : mix(vec3(144.0, 86.0, 68.0), vec3(188.0, 114.0, 84.0), lHash / 0.72);
+      } else if (isMod) {
+        rCol = mix(vec3(114.0, 116.0, 108.0), vec3(194.0, 190.0, 180.0), lHash);
+      } else {
+        rCol = styleRoofColor(regSt, lHash > 0.5 ? 1 : 0, false);
+      }
+      // NW sunlit roof bevel & SE drop shadow on each individual building footprint!
+      if (lf.x < 0.26 || lf.y < 0.26) rCol += vec3(18.0, 17.0, 14.0);
+      else if (lf.x > 0.82 || lf.y > 0.82) rCol *= vec3(0.72, 0.73, 0.76);
+      return mix(bgCol, rCol, clamp(0.78 + uPot * 0.16, 0.0, 0.94));
+    }
+
     float localJitter = isAmer ? (isLeafy ? 0.68 : 0.14)
       : (regSt == 2 ? 0.26 : (regSt == 3 ? 0.90 : (regSt == 0 ? 0.76 : 0.80)));
 
@@ -335,9 +611,14 @@
     }
 
     float lotVar = hash2(int(floor(bPos.x * 3.5)), int(floor(bPos.y * 3.5)), 983);
-    bool isMod = (curYear >= 1900.0) && (isAmer || regSt == 1 || regSt == 2 || (curYear >= 1935.0));
+    bool isEuroOld2 = (!isAmer) && (regSt == 0 || regSt == 1);
+    bool isMod = (curYear >= 1900.0) && (isAmer || regSt == 2 || (!isEuroOld2 && curYear >= 1935.0));
     vec3 bCol;
-    if (isMod) {
+    if (isEuroOld2) {
+      bCol = (curYear >= 1920.0 && lotVar > 0.74)
+        ? mix(vec3(106.0, 108.0, 106.0), vec3(144.0, 138.0, 130.0), (lotVar - 0.74) / 0.26)
+        : mix(vec3(142.0, 86.0, 68.0), vec3(184.0, 112.0, 84.0), lotVar / 0.74);
+    } else if (isMod) {
       if (isLeafy) {
         bCol = mix(vec3(78.0, 92.0, 70.0), vec3(122.0, 122.0, 110.0), lotVar);
       } else {
@@ -485,6 +766,75 @@
       float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
       float wave = (fbm2 - 0.5) * 4.0 + (fbm5 - 0.5) * 3.0;
       vec3 sea = clamp(vec3(22.0 + shelf * 14.0 + wave, 46.0 + shelf * 24.0 + wave, 78.0 + shelf * 20.0 + wave), 0.0, 255.0);
+
+      // Scale-Aware, Clustered Maritime Ports, Container Terminals, Industrial Docks & Finger Piers (0 bytes stored!)
+      if (inMetroDens && uZoom >= 140.0 && uMorphParams.w > 0.5 && uCurYear >= 1650.0) {
+        float pmdu = (gx - uMetroDensBounds.x) * uMetroDensBounds.z;
+        float pmdv = (gy - uMetroDensBounds.y) * uMetroDensBounds.w;
+        vec2 duv = vec2(2.4 / 1024.0, 2.4 / 512.0);
+        float wE = texture(uMetroDensTex, vec2(pmdu + duv.x, pmdv)).b;
+        float wW = texture(uMetroDensTex, vec2(pmdu - duv.x, pmdv)).b;
+        float wS = texture(uMetroDensTex, vec2(pmdu, pmdv + duv.y)).b;
+        float wN = texture(uMetroDensTex, vec2(pmdu, pmdv - duv.y)).b;
+        float wAvg = 0.25 * (wE + wW + wS + wN);
+        vec2 wGrad = vec2(wE - wW, wS - wN);
+        float gLen = length(wGrad);
+        if (gLen > 0.08 && wAvg < 0.92 && wAvg > 0.14) {
+          vec2 nrm = wGrad / gLen;
+          // Channel-width guard: verify open water further out so narrow creeks/rivers NEVER get choked with piers!
+          float wOpen = texture(uMetroDensTex, vec2(pmdu, pmdv) + nrm * duv * 2.2).b;
+          float inlandDens = texture(uMetroDensTex, vec2(pmdu, pmdv) - nrm * duv * 1.15).r;
+          // Coherent port-zone clustering: ~32% of urban waterfront forms discrete maritime/industrial port districts!
+          float portCluster = sNoise(gx * 2.4, gy * 2.4, 1.0, 509);
+          if (wOpen > 0.74 && inlandDens > 0.26 && portCluster > 0.56) {
+            float pAng = floor(atan(nrm.y, nrm.x) / 0.785398 + 0.5) * 0.785398;
+            vec2 qTng = vec2(-sin(pAng), cos(pAng));
+            vec2 qNrm = vec2(cos(pAng), sin(pAng));
+            float pFade = clamp((uZoom - 140.0) / 140.0, 0.0, 1.0) * mdEdgeFade;
+
+            if (uCurYear >= 1965.0 && portCluster > 0.72 && wAvg < 0.74) {
+              // 1. MODERN CONTAINER TERMINAL: broad reclaimed concrete quay apron + colorful stacked container rows!
+              vec3 qCol = vec3(144.0, 146.0, 142.0);
+              float cRow = fract(dot(vec2(gx, gy), qTng) * 260.0);
+              float cCol = fract(dot(vec2(gx, gy), qNrm) * 260.0);
+              float cId  = hash2(int(floor(dot(vec2(gx, gy), qTng) * 260.0)), int(floor(dot(vec2(gx, gy), qNrm) * 130.0)), 641);
+              if (wAvg < 0.64 && cRow > 0.22 && cRow < 0.78 && cCol > 0.16 && cCol < 0.84) {
+                qCol = cId < 0.30 ? vec3(178.0, 82.0, 68.0) : (cId < 0.58 ? vec3(68.0, 114.0, 154.0) : (cId < 0.80 ? vec3(196.0, 162.0, 92.0) : vec3(206.0, 206.0, 200.0)));
+              } else if (wAvg > 0.66 && fract(dot(vec2(gx, gy), qTng) * 65.0) < 0.14) {
+                qCol = vec3(224.0, 186.0, 96.0);
+              }
+              sea = mix(sea, qCol, pFade * 0.94);
+            } else if (uCurYear >= 1840.0 && portCluster > 0.63 && wAvg < 0.72) {
+              // 2. INDUSTRIAL BULK / WET-DOCK BASIN: wide stone/concrete piers + huge warehouse sheds!
+              float along = dot(vec2(gx, gy), qTng) * 95.0;
+              float ph = fract(along);
+              if (ph > 0.22 && ph < 0.72) {
+                vec3 dCol = vec3(150.0, 148.0, 142.0);
+                if (ph > 0.32 && ph < 0.62 && wAvg < 0.62) dCol = vec3(208.0, 206.0, 198.0);
+                else if (ph > 0.66) dCol *= 0.72;
+                sea = mix(sea, dCol, pFade * 0.94);
+              }
+            } else {
+              // 3. HISTORIC FINGER PIERS (1650+): properly spaced timber/concrete wharves with transit sheds
+              float along = dot(vec2(gx, gy), qTng) * 165.0;
+              float pierPhase = fract(along);
+              float pierId = floor(along);
+              float pierKeep = hash2(int(pierId), 509, 733);
+              float pierLen = 0.58 + hash2(int(pierId), 733, 509) * 0.22;
+              if (pierKeep > 0.38 && wAvg < pierLen && pierPhase > 0.28 && pierPhase < 0.54) {
+                vec3 pierCol = uCurYear >= 1920.0 ? vec3(162.0, 160.0, 152.0) : vec3(144.0, 122.0, 94.0);
+                if (pierPhase > 0.34 && pierPhase < 0.48 && wAvg < pierLen - 0.08) {
+                  pierCol = uCurYear >= 1960.0 ? vec3(214.0, 208.0, 196.0) : vec3(168.0, 142.0, 112.0);
+                } else if (pierPhase > 0.49) {
+                  pierCol *= 0.70;
+                }
+                sea = mix(sea, pierCol, pFade * 0.94);
+              }
+            }
+          }
+        }
+      }
+
       outColor = vec4(sea / 255.0, 1.0);
       return;
     }
@@ -616,14 +966,17 @@
       }
     }
 
-    // Woodland Canopy + Pixel Tree Crowns + NW Shadows
+    // Woodland Canopy + Multi-Variant Vegetation (Native Montane Podocarp/Conifer Bush, Broadleaf, Subalpine Tussock & Alpine Rock!)
     bool isForested = false;
     if (fPot > 0.10) {
-      float locCut = 0.24 + hClear * 0.56;
+      // Cleared modern lowland plains open into pastures/fields while mountain ranges (Tararua, Southern Alps, Alps) stay densely bushed!
+      float clearMul = (uCurYear >= 1820.0 && roughBi < 55.0) ? 0.94 : 0.56;
+      float locCut = 0.24 + hClear * clearMul;
       float canopyEdge = (fbm4 - 0.5) * 0.09 + (fbm5 - 0.5) * 0.06 + (fbm6 - 0.5) * 0.04;
-      // Ridge crests keep dense dark forest canopy; incised valleys between parallel folds clear to pasture/fields!
+      // Mountain ranges & ridge crests get dense native bush canopy; valleys & plains clear to pasture!
+      float mtnBushBoost = clamp((roughBi - 32.0) / 55.0, 0.0, 0.42);
       float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.58) : 0.0;
-      float fVal = fPot + ridgeForestBias + (fbm1 - 0.5) * 0.26 + (fbm2 - 0.5) * 0.14 + canopyEdge;
+      float fVal = fPot + mtnBushBoost + ridgeForestBias + (fbm1 - 0.5) * 0.26 + (fbm2 - 0.5) * 0.14 + canopyEdge;
       if (fVal > locCut) {
         isForested = true;
         float depth = min(1.0, (fVal - locCut) / 0.22);
@@ -637,6 +990,19 @@
           else if (tNW > 0.64) crown -= 18.0;
         }
         vec3 fCol = vec3(38.0 + crown * 0.70 + shade * 0.32, 68.0 + crown * 0.88 + shade * 0.42, 34.0 + crown * 0.50 + shade * 0.25);
+        // Distinct elevation & slope-driven vegetation variants:
+        // - Deep dark blue-green native podocarp/conifer bush on steep mountain ranges (Tararua, Ruahine, Southern Alps, Alps)
+        // - Subalpine golden-olive tussock & scrub above treeline (Central Plateau / alpine meadows)
+        // - Grey alpine rock & snowcaps on highest peaks
+        if (elevBi > 135.0) {
+          vec3 alpRock = vec3(132.0 + shade * 0.8, 134.0 + shade * 0.8, 130.0 + shade * 0.8);
+          vec3 alpSnow = vec3(222.0 + shade * 0.4, 228.0 + shade * 0.4, 236.0 + shade * 0.3);
+          fCol = mix(alpRock, alpSnow, clamp((elevBi - 145.0) / 38.0, 0.0, 1.0));
+        } else if (elevBi > 98.0) {
+          fCol = vec3(114.0 + crown * 0.45 + shade * 0.3, 108.0 + crown * 0.45 + shade * 0.3, 58.0 + crown * 0.3);
+        } else if (roughBi > 44.0 || elevBi > 46.0) {
+          fCol = vec3(18.0 + crown * 0.48 + shade * 0.28, 48.0 + crown * 0.68 + shade * 0.36, 26.0 + crown * 0.40 + shade * 0.22);
+        }
         col = mix(col, fCol, 0.58 + 0.36 * depth);
       } else {
         float nwStep = uZoom >= 38.0 ? 0.018 : 0.065;
@@ -652,8 +1018,13 @@
     float fieldFade = clamp((uZoom - 12.0) / 26.0, 0.0, 1.0);
     if (!isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
       float fieldFreq = uZoom >= 240.0 ? 28.0 : (uZoom >= 80.0 ? 15.0 : 8.5);
-      float wx = gx * fieldFreq + (fbm1 - 0.5) * 2.6 + (fbm2 - 0.5) * 0.9;
-      float wy = gy * fieldFreq + (fbm2 - 0.5) * 2.6 - (fbm1 - 0.5) * 0.9;
+      bool isSurveyPlain = (uCurYear >= 1800.0) && (lonHere < -30.0 || lonHere > 110.0) && (roughBi < 55.0);
+      float fAng = isSurveyPlain ? ((uMorphParams.y > 0.5) ? uMorphParams.x : 0.56) : 0.0;
+      float fc = cos(fAng), fs = sin(fAng);
+      float rgx = gx * fc - gy * fs, rgy = gx * fs + gy * fc;
+      float warpAmp = isSurveyPlain ? 0.16 : 2.2;
+      float wx = rgx * fieldFreq + (fbm1 - 0.5) * warpAmp + (fbm2 - 0.5) * (warpAmp * 0.35);
+      float wy = rgy * fieldFreq + (fbm2 - 0.5) * warpAmp - (fbm1 - 0.5) * (warpAmp * 0.35);
       int cx = int(floor(wx)), cy = int(floor(wy));
       float lx = wx - float(cx), ly = wy - float(cy);
       float plotH = hash2(cx, cy, 311);
@@ -725,33 +1096,58 @@
           float gr = (fbm4 - 0.5) * 12.0 + (fbm5 - 0.5) * 8.0;
           if (mdDens > 0.18) {
             float dNorm = clamp((mdDens - 0.18) / 0.74, 0.0, 1.0);
+            bool isParisCore = (uCurYear >= 1853.0) && (length(vec2((lonHere - 2.345) / 0.088, (latHere - 48.857) / 0.052)) < 1.0);
+            bool isEuroM = (!isAmerM) && (regStM == 0 || regStM == 1);
             vec3 uCol;
-            if (uCurYear >= 1900.0 && (isAmerM || regStM == 1 || regStM == 2)) {
+            if (isParisCore) {
+              // Iconic Haussmann Paris: cool zinc-blue Mansard slate roofs + warm creamy limestone facades!
+              vec3 subP  = vec3(118.0, 122.0, 126.0);
+              vec3 midP  = vec3(132.0, 140.0, 150.0);
+              vec3 coreP = vec3(166.0, 170.0, 174.0);
+              uCol = dNorm < 0.50 ? mix(subP, midP, dNorm / 0.50) : mix(midP, coreP, (dNorm - 0.50) / 0.50);
+            } else if (isEuroM) {
+              // Authentic European clay-terracotta urban core & warm terracotta-brown suburbs (Prague, Rome, London, Paris banlieue)
+              vec3 subE  = vec3(114.0, 98.0, 82.0);
+              vec3 midE  = vec3(154.0, 102.0, 82.0);
+              vec3 coreE = vec3(178.0, 112.0, 86.0);
+              uCol = dNorm < 0.50 ? mix(subE, midE, dNorm / 0.50) : mix(midE, coreE, (dNorm - 0.50) / 0.50);
+            } else if (uCurYear >= 1900.0 && (isAmerM || regStM == 2)) {
               // Warm Google-Earth stone-taupe urban core & darker olive-taupe residential suburbs!
               vec3 subCol  = vec3(102.0, 106.0, 90.0);
               vec3 midCol  = vec3(148.0, 144.0, 132.0);
               vec3 coreCol = vec3(184.0, 178.0, 166.0);
               uCol = dNorm < 0.55 ? mix(subCol, midCol, dNorm / 0.55) : mix(midCol, coreCol, (dNorm - 0.55) / 0.45);
             } else {
-              // Historical regional roof palette matching flagship city_hf cores (Rome terracotta, Tudor London tile/slate!)
               vec3 rA = styleRoofColor(regStM, 0, false);
               vec3 rB = styleRoofColor(regStM, 1, false);
               uCol = mix(rB * 0.86, rA, dNorm);
             }
 
-            // At street/district zoom (z >= 240x), resolve cleanly into oriented NW-lit pixel-art street blocks,
-            // winding lanes & green courtyards matching city_hf's exact heightfield look (ZERO hard cutoff seam!)
-            if (uZoom >= 240.0) {
-              float blkVis = clamp((uZoom - 240.0) / 300.0, 0.0, 1.0);
-              // Macro district angle (no Voronoi borders!) so adjacent neighborhoods have natural varied orientations
-              vec4 vAng = voronoiBlock(vec2(gx, gy) * 16.0, 0.82);
-              float dAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
+            // At street/district zoom (z >= 220x), resolve cleanly into oriented NW-lit pixel-art street blocks,
+            // mid-tier district-border avenues, commercial strip flares & street-aligned building footprints!
+            if (uZoom >= 220.0) {
+              float blkVis = clamp((uZoom - 220.0) / 280.0, 0.0, 1.0);
+              // Macro district cells (organically domain-warped so neighborhood boundaries curve naturally, NEVER polygonal!)
+              vec2 warpD = vec2((fbm2 - 0.5) * 0.42, (fbm3 - 0.5) * 0.42);
+              vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0 + warpD, 0.85);
+              float randAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
+              float gridness = clamp(uMorphParams.y, 0.0, 1.0);
+              float dAng = mix(randAng, uMorphParams.x, smoothstep(0.45, 0.85, gridness));
               float cA = cos(dAng), sA = sin(dAng);
               vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
 
-              float jit = (isAmerM && uCurYear >= 1850.0) ? 0.18 : (regStM == 0 ? 0.78 : 0.82);
-              vec2 asp = (isAmerM && uCurYear >= 1850.0) ? vec2(1.0, 2.35) : vec2(1.0, 1.0);
-              float sc = clamp(uZoom * 0.24, 95.0, 340.0);
+              // Subtle curving mid-tier avenues separating angled districts + commercial flares along arterials
+              float aveVis = clamp((uZoom - 220.0) / 360.0, 0.0, 1.0);
+              bool isMidAve = (vAng.x < 0.018) && (dNorm > 0.28) && (fbm4 > 0.32);
+              float aveProx = clamp(1.0 - vAng.x / 0.12, 0.0, 1.0);
+              float roadProx = clamp((mdRoad - 0.16) / 0.55, 0.0, 1.0);
+              float commFlare = max(roadProx, aveProx * 0.72) * clamp(dNorm * 1.25, 0.0, 1.0);
+
+              float jit = mix(0.80, 0.16, smoothstep(0.35, 0.82, gridness));
+              if (uCurYear < 1850.0) jit = max(jit, 0.72);
+              vec2 asp = (gridness > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 2.25) : vec2(1.0, 1.0);
+              float blkScale = clamp(uMorphParams.z, 0.65, 1.45);
+              float sc = clamp(uZoom * 0.24 * blkScale, 95.0, 360.0);
               float oSc = 96.0 * exp2(clamp(floor(log2(sc / 96.0)), 0.0, 3.0));
               vec2 bP = rotG * oSc * asp;
               vec4 vB = voronoiBlock(bP, jit);
@@ -759,23 +1155,81 @@
               float lotH = hash2(int(floor(bP.x * 3.5)), int(floor(bP.y * 3.5)), 983);
 
               vec3 micCol = uCol;
-              if (dE < 0.095) {
-                // Winding historic cobbled lane / modern street
+              if (isMidAve) {
+                // Crisp mid-tier boulevard / avenue dividing angled neighborhoods
+                micCol = uCurYear >= 1900.0 ? vec3(192.0, 188.0, 176.0) : vec3(214.0, 202.0, 168.0);
+              } else if (uZoom >= 320.0 && (gridness > 0.42 || isAmerM || uCurYear >= 1880.0)) {
+                // Crisp street-aligned individual rectangular building footprints (matching 76%-95% empirical alignment!)
+                float fpFreq = 185.0 * blkScale;
+                vec2 bp = rotG * fpFreq * vec2(1.0, asp.y > 1.5 ? 0.55 : 1.0);
+                vec2 bf = fract(bp);
+                bool isSt = (bf.x < 0.14 || bf.y < 0.14);
+                bool isCt = (!isSt) && (bf.x > 0.36 && bf.x < 0.78 && bf.y > 0.36 && bf.y < 0.78) && (dNorm < 0.82 && commFlare < 0.45);
+                if (isSt) {
+                  micCol = uCurYear >= 1900.0 ? vec3(156.0, 156.0, 148.0) : vec3(204.0, 192.0, 160.0);
+                } else if (isCt) {
+                  micCol = (regStM == 0 && uCurYear < 1900.0) ? vec3(186.0, 174.0, 144.0) : vec3(50.0, 80.0, 40.0);
+                } else {
+                  vec2 lotP = bp * vec2(3.0, 2.0);
+                  vec2 lf = fract(lotP);
+                  ivec2 lid = ivec2(floor(lotP));
+                  float lH = hash2(lid.x, lid.y, 983);
+                  if (lf.x < 0.12 || lf.y < 0.12) {
+                    micCol = vec3(92.0, 96.0, 88.0);
+                  } else {
+                    bool isCommR = (uCurYear >= 1915.0) && (commFlare > 0.40) && (lH > 0.38) && !isParisCore;
+                    bool isModR = (uCurYear >= 1915.0) && (isAmerM || regStM == 2);
+                    if (isParisCore) {
+                      // Paris Haussmann zinc-blue Mansard roofs + warm limestone ridge/courtyard trim!
+                      micCol = lH > 0.72
+                        ? mix(vec3(198.0, 192.0, 176.0), vec3(218.0, 212.0, 196.0), (lH - 0.72) / 0.28)
+                        : mix(vec3(110.0, 122.0, 136.0), vec3(158.0, 166.0, 174.0), lH / 0.72);
+                    } else if (isCommR) {
+                      micCol = mix(vec3(186.0, 186.0, 180.0), vec3(228.0, 226.0, 218.0), lH);
+                    } else if (isEuroM) {
+                      micCol = (uCurYear >= 1920.0 && lH > 0.72)
+                        ? mix(vec3(108.0, 108.0, 106.0), vec3(148.0, 142.0, 134.0), (lH - 0.72) / 0.28)
+                        : mix(vec3(144.0, 86.0, 68.0), vec3(188.0, 114.0, 84.0), lH / 0.72);
+                    } else {
+                      micCol = isModR ? mix(vec3(114.0, 118.0, 110.0), vec3(188.0, 184.0, 174.0), lH)
+                                      : styleRoofColor(regStM, lH > 0.5 ? 1 : 0, false);
+                    }
+                    if (lf.x < 0.26 || lf.y < 0.26) micCol += vec3(18.0, 17.0, 14.0);
+                    else if (lf.x > 0.82 || lf.y > 0.82) micCol *= vec3(0.72, 0.73, 0.76);
+                  }
+                }
+              } else if (dE < 0.095) {
+                // Local street / cobbled lane
                 micCol = uCurYear >= 1900.0 ? vec3(166.0, 164.0, 154.0) : vec3(204.0, 192.0, 160.0);
-              } else if (dE > 0.30 && dNorm < 0.82) {
+              } else if (dE > 0.30 && dNorm < 0.80 && commFlare < 0.45) {
                 // Leafy backyard garden / courtyard
                 micCol = (regStM == 0 && uCurYear < 1900.0) ? vec3(186.0, 174.0, 144.0) : vec3(52.0, 82.0, 40.0);
               } else {
-                // NW-lit roof block matching city_hf heightfield shading
-                bool isModR = (uCurYear >= 1915.0) && (isAmerM || (regStM == 1 && dNorm < 0.65));
-                micCol = isModR
-                  ? mix(vec3(118.0, 120.0, 112.0), vec3(184.0, 180.0, 170.0), lotH)
-                  : styleRoofColor(regStM, lotH > 0.5 ? 1 : 0, false);
+                // Street-aligned building footprint with bright commercial flares along avenues/arterials
+                bool isCommercialRoof = (uCurYear >= 1915.0) && (commFlare > 0.42) && (lotH > 0.42) && !isParisCore;
+                bool isModR = (uCurYear >= 1915.0) && (isAmerM || regStM == 2);
+                if (isParisCore) {
+                  micCol = mix(vec3(112.0, 124.0, 138.0), vec3(166.0, 172.0, 176.0), lotH);
+                } else if (isCommercialRoof) {
+                  micCol = mix(vec3(182.0, 182.0, 176.0), vec3(222.0, 220.0, 212.0), lotH);
+                } else if (isEuroM) {
+                  micCol = (uCurYear >= 1920.0 && lotH > 0.72)
+                    ? mix(vec3(108.0, 108.0, 106.0), vec3(148.0, 142.0, 134.0), (lotH - 0.72) / 0.28)
+                    : mix(vec3(144.0, 86.0, 68.0), vec3(188.0, 114.0, 84.0), lotH / 0.72);
+                } else {
+                  micCol = isModR
+                    ? mix(vec3(118.0, 120.0, 112.0), vec3(184.0, 180.0, 170.0), lotH)
+                    : styleRoofColor(regStM, lotH > 0.5 ? 1 : 0, false);
+                }
                 float dENW = voronoiBlock(bP - vec2(0.06, 0.06), jit).x;
                 float lit = (lotH - 0.5) * 18.0 + (dENW < 0.095 ? 18.0 : (dENW > 0.30 ? -18.0 : 0.0));
                 micCol += vec3(lit, lit * 0.94, lit * 0.86);
               }
-              uCol = mix(uCol, micCol, blkVis);
+              uCol = mix(uCol, micCol, max(blkVis, isMidAve ? aveVis * 0.75 : 0.0));
+              // Layer procedural macro-structures (Stadiums, Civic Monuments, CBD Towers, Industrial Parks, Airports)
+              bool hitMacro = false;
+              vec3 macCol = evalMacroStructure(vec2(gx, gy), rotG, dNorm, uCurYear, uZoom, regStM, roughBi, uCol, hitMacro);
+              if (hitMacro) uCol = macCol;
             }
 
             uCol += vec3(gr, gr * 0.96, gr * 0.88);
@@ -808,11 +1262,20 @@
       uint p01 = fetchEpochByte(ux0, uy0 + 1, cols4, rows4);
       uint p11 = fetchEpochByte(ux0 + 1, uy0 + 1, cols4, rows4);
 
-      float epBi = mix(
-        mix(float(p00 & 63u), float(p10 & 63u), ufx),
-        mix(float(p01 & 63u), float(p11 & 63u), ufx),
-        ufy
-      );
+      float e00 = float(p00 & 63u), e10 = float(p10 & 63u), e01 = float(p01 & 63u), e11 = float(p11 & 63u);
+      float epBi = mix(mix(e00, e10, ufx), mix(e01, e11, ufx), ufy);
+      // Global Coastal Rescue: never let 0-valued ocean cells dilute coastal cities (LA, Sydney, Rio, Miami, etc.)!
+      if (coastVal < 0.72) {
+        float w00 = (e00 > 2.0 ? (1.0 - ufx) * (1.0 - ufy) : 0.0);
+        float w10 = (e10 > 2.0 ? ufx * (1.0 - ufy) : 0.0);
+        float w01 = (e01 > 2.0 ? (1.0 - ufx) * ufy : 0.0);
+        float w11 = (e11 > 2.0 ? ufx * ufy : 0.0);
+        float wSum = w00 + w10 + w01 + w11;
+        if (wSum > 0.08 && wSum < 0.92) {
+          float epLand = (e00 * w00 + e10 * w10 + e01 * w01 + e11 * w11) / wSum;
+          epBi = mix(epBi, epLand, clamp((0.72 - coastVal) / 0.24, 0.0, 1.0));
+        }
+      }
       float r00 = float(p00 >> 6u), r10 = float(p10 >> 6u), r01 = float(p01 >> 6u), r11 = float(p11 >> 6u);
       float rdBi = mix(mix(r00, r10, ufx), mix(r01, r11, ufx), ufy) / 3.0;
       float eraCut = eraEpochCutoff6(uCurYear);
@@ -836,25 +1299,33 @@
       vec2 gRotU = vec2(gx * 0.94 - gy * 0.34, gx * 0.34 + gy * 0.94);
       vec2 corU  = gRotU * 4.8 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 1.15 + vec2(fbm2 - 0.5, fbm3 - 0.5) * 0.35;
       float dCorU = min(abs(fract(corU.x) - 0.5), abs(fract(corU.y) - 0.5));
-      float corPull = exp(-dCorU * 9.5) * 10.5 - 2.2;
+      // Scale corridor pull & bead noise by city size so small/mid towns (e.g. Palmerston North) stay compact & accurate!
+      float townScale = clamp((epBi - 6.0) / 22.0, 0.25, 1.0);
+      float corPull = (exp(-dCorU * 9.5) * 10.5 - 2.2) * townScale;
 
-      float rdGrav = (uCurYear >= 1820.0) ? ((rdBi - 0.45) * 9.5 + corPull) : ((rdBi - 0.35) * 4.5 + corPull * 0.45);
+      float rdGrav = (uCurYear >= 1820.0) ? ((rdBi - 0.45) * 9.5 * townScale + corPull) : ((rdBi - 0.35) * 4.5 * townScale + corPull * 0.45);
       float valleyBoost = (anisoBi > 0.22 && ridgeH < 0.24) ? ((0.24 - ridgeH) * 18.0 * anisoBi) : 0.0;
       float ridgeSup = ridgeH * 18.0;
-      float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * 11.5 + (fbm3 - 0.5) * 2.8;
+      float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * (11.5 * townScale) + (fbm3 - 0.5) * 2.4;
 
       if (epBi > 2.0 && epOrg >= eraCut) {
         float uPot = clamp((epOrg - eraCut) / 16.0, 0.0, 1.0);
         // Core lock so dense downtowns (Manhattan/London/Paris/Rome/Nanchang) stay solid & unmistakable
         if (epBi >= 28.0) uPot = max(uPot, clamp((epBi - 22.0) / 14.0, 0.58, 0.96));
 
-        int regSt = (lonHere >= 98.0 && latHere < 45.0) ? 2
+        bool isOceania = (latHere < -10.0 && lonHere > 110.0);
+        int regSt = isOceania ? 1
+          : ((lonHere >= 98.0 && latHere < 45.0) ? 2
           : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
           : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
-          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1)));
+          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
 
-        bool isAmer = lonHere < -30.0;
+        bool isAmer = (lonHere < -30.0) || isOceania;
         col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+        bool hitMacroG = false;
+        vec2 rotMG = vec2(gx * cos(uMorphParams.x) - gy * sin(uMorphParams.x), gx * sin(uMorphParams.x) + gy * cos(uMorphParams.x));
+        vec3 macColG = evalMacroStructure(vec2(gx, gy), rotMG, uPot, uCurYear, uZoom, regSt, roughBi, col, hitMacroG);
+        if (hitMacroG) col = macColG;
       } else if (uZoom >= 55.0 && uCurYear >= -500.0 && hClear > 0.22 && !isForested && roughBi < 120.0) {
         // Subtle through-going rural country roads continuing seamlessly from city boulevards into cleared valleys!
         float pxInR = (uPixStep * 0.55) / max(uZoom / 4.8, 1.0);
@@ -937,11 +1408,27 @@
         // Keep iconic historic monuments permanently locked, while feathering the outer core organically (0.56..0.98)
         // so city_hf dissolves seamlessly into the surrounding 190m regional street fabric (ZERO hard circular cutoff!)
         bool isLandmark = (mat == 2) || (hVal >= 4.8 && rDist < 0.85);
-        float edgeFade = isLandmark ? 1.0 : (rDist <= 0.56 ? 1.0 : max(0.0, 1.0 - (rDist - 0.56) / 0.42));
+        // Detect bridge spans crossing river water (mat==1 on opposite sides within 5 texels)
+        bool isBridge = false;
+        if (mat == 3 || mat == 4 || mat == 5) {
+          int wL = int(texelFetch(uCoreHfTex, ivec2(max(0, hx - 4), hy), 0).r * 255.0 + 0.5);
+          int wR = int(texelFetch(uCoreHfTex, ivec2(min(cd.x - 1, hx + 4), hy), 0).r * 255.0 + 0.5);
+          int wU = int(texelFetch(uCoreHfTex, ivec2(hx, max(0, hy - 4)), 0).r * 255.0 + 0.5);
+          int wD = int(texelFetch(uCoreHfTex, ivec2(hx, min(cd.y - 1, hy + 4)), 0).r * 255.0 + 0.5);
+          isBridge = (wL == 1 && wR == 1) || (wU == 1 && wD == 1) ||
+                     (wL == 1 && wU == 1) || (wR == 1 && wD == 1) ||
+                     (wL == 1 && wD == 1) || (wR == 1 && wU == 1);
+        }
+        float edgeFade = (isLandmark || isBridge) ? 1.0 : (rDist <= 0.56 ? 1.0 : max(0.0, 1.0 - (rDist - 0.56) / 0.42));
         float coreVis = clamp((uZoom - 40.0) / 50.0, 0.0, 1.0);
         float eraCut = uCoreParams.x * 255.0;
         float peakCut = uCoreParams.z * 255.0;
-        bool isLiving = isLandmark || (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
+        bool bridgeAlive = isBridge && (
+          (mat == 3 && ep >= eraCut * 0.35) ||
+          (mat == 4 && ep >= eraCut * 0.45) ||
+          (mat == 5 && uCurYear >= 1840.0)
+        );
+        bool isLiving = isLandmark || bridgeAlive || (mat == 1) || (ep >= eraCut) || (mat == 5 && uCurYear >= 1950.0);
         // Historical shrinkage (e.g. Rome's disabitato in 700 CE!): formerly built areas don't disappear —
         // they become overgrown ruins (weathered stone foundations, broken roads, intact monuments & green vines)!
         bool isRuin = !isLiving && (ep >= peakCut);
@@ -964,6 +1451,7 @@
             bool hiW = (((hx + hy) % 5) == 0 && hash2(hx, hy, 41) > 0.58);
             cCol = hiW ? vec3(56.0, 114.0, 152.0) : vec3(34.0, 84.0, 124.0);
           } else if (mat == 2) cCol = vec3(212.0, 198.0, 164.0);
+          else if (isBridge) cCol = uCurYear >= 1900.0 ? vec3(188.0, 184.0, 174.0) : vec3(208.0, 194.0, 158.0);
           else if (mat == 3 || mat == 4 || mat == 5) cCol = uCurYear >= 1900.0 ? vec3(204.0, 198.0, 184.0) : vec3(220.0, 208.0, 174.0);
           else if (mat == 6 || mat == 0) {
             bool isTr = hash2(hx, hy, 719) > 0.64;
@@ -1014,7 +1502,7 @@
         "uFabricAtlas", "uHasFabricAtlas",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
-        "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy"
+        "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMorphParams", "uMorphCenter"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
 
@@ -1325,6 +1813,10 @@
         gl.uniform4f(u.uMetroDensBounds, dm.gx0, dm.gy0, 1.0 / (dm.gx1 - dm.gx0), 1.0 / (dm.gy1 - dm.gy0));
         gl.uniform1f(u.uMetroDensFy, activeMetroDens.fy);
       }
+      const mp = app.activeMorphParams || [0.5, 0.38, 1.0, 0.0];
+      gl.uniform4f(u.uMorphParams, mp[0], mp[1], mp[2], mp[3]);
+      const mc = app.activeMorphCenter || [-9999.0, -9999.0, 0.0, 0.0];
+      gl.uniform4f(u.uMorphCenter, mc[0], mc[1], mc[2], mc[3]);
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       ctx.drawImage(this.canvas, 0, 0);

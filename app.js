@@ -269,7 +269,7 @@ class AtlasApp {
       const [lp, sp] = await Promise.all([optJson("data/live_posterior.json?v=" + Date.now()), optJson("data/settlement_profiles.json?v=1")]);
       if (lp) { this.livePosterior = lp; indexMeso(); }
       if (sp) this.settlementProfiles = sp.profiles || {};
-      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi] = await Promise.all([
+      const [tr, cg, tp, pr, hfi, mhi, cmhi, rhi, mdi, wcm] = await Promise.all([
         optJson("data/terrain_roads.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
@@ -278,7 +278,8 @@ class AtlasApp {
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
         optJson("data/region_hf/index.json?v=1"),
-        optJson("data/metro_density/index.json?v=2"),
+        optJson("data/metro_density/index.json?v=4"),
+        optJson("data/world_city_morphology.json?v=1"),
       ]);
       if (tr) this.terrainRoads = tr;
       if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
@@ -289,6 +290,7 @@ class AtlasApp {
       if (cmhi) { this.cityMiniHfIndex = cmhi; this._miniHfList = cmhi.cities ? Object.values(cmhi.cities) : []; }
       if (rhi) this.regionHfIndex = rhi;
       if (mdi) this.metroDensIndex = mdi;
+      if (wcm && Array.isArray(wcm)) this.worldCityMorph = wcm;
       this.fetchRetry("data/coast_hires.bin?v=2", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
@@ -299,7 +301,7 @@ class AtlasApp {
             this.render();
           }
         }).catch(() => {});
-      this.fetchRetry("data/coast_hires_8x.bin?v=2", 2)
+      this.fetchRetry("data/coast_hires_8x.bin?v=3", 2)
         .then((res) => res && res.ok ? res.arrayBuffer() : null)
         .then((ab) => {
           if (ab) {
@@ -2388,22 +2390,27 @@ class AtlasApp {
       this.updatePolityLegend(visiblePols.map((v) => v.net));
     }
 
-    // Subtle, Compact, Temporally Stable Polity Tags (abbreviations when zoomed out; full names in HUD legend!)
-    if (this.zoom < 6.5) {
+    // Readable, Zoom-Scaling Civilization & Steppe Confederation Labels (clean full names, smooth zoom scaling, clear halo!)
+    if (this.zoom < 28.0) {
       const placed = [];
-      const isCompact = this.zoom < 3.4;
+      const isUltraWide = this.zoom < 2.0;
+      const fadeOut = this.zoom <= 18.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 18.0) / 10.0);
+      const isSteppeRe = /(xiongnu|scyth|sarmat|hun|gokturk|turk|mongol|avar|khazar|cuman|kipchak|rouran|yuezhi|hephthal|cimmer|nomad|horde|khanate|steppe|saka|massagetae|alan)/i;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let ni = 0; ni < cache.networks.length; ni++) {
         const net = cache.networks[ni];
-        if (net.nCities < (isCompact ? 3 : 2) && net.capUrb < 80) continue;
+        if (net.nCities < (isUltraWide ? 3 : 1) && net.capUrb < 40) continue;
         const [lx, ly] = this.gridToScreen(net.cx, net.cy);
         if (lx < 32 || lx > W - 32 || ly < 20 || ly > H - 20) continue;
-        const label = this.abbreviatePolity(net.name, isCompact).toUpperCase();
-        const fSz = isCompact ? 9 : Math.max(9, Math.min(11, Math.round(8.5 + Math.log1p(net.nCities) * 0.65)));
-        ctx.font = `600 ${fSz}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        const tw = ctx.measureText(label).width + (isCompact ? 18 : 22);
-        const th = fSz + (isCompact ? 12 : 10);
+        const cleanFull = (net.name || "").replace(/^\(|\)$/g, "").trim();
+        const isSteppe = isSteppeRe.test(cleanFull);
+        const label = isUltraWide ? this.abbreviatePolity(cleanFull, true).toUpperCase() : cleanFull;
+        const zoomBoost = Math.min(5.5, Math.log2(Math.max(1.0, this.zoom)) * 1.45);
+        const fSz = Math.round(Math.max(9.5, Math.min(16.5, (isUltraWide ? 9.5 : 10.0) + Math.log1p(net.nCities) * 0.55 + zoomBoost)));
+        ctx.font = `${isSteppe ? "italic " : ""}700 ${fSz}px Inter, system-ui, -apple-system, sans-serif`;
+        const tw = ctx.measureText(label).width + 20;
+        const th = fSz + (isSteppe && this.zoom >= 3.2 ? 22 : 12);
         let hit = false;
         for (let k = 0; k < placed.length; k++) {
           const p = placed[k];
@@ -2412,14 +2419,189 @@ class AtlasApp {
         if (hit) continue;
         placed.push([lx, ly, tw, th]);
         const [r, g, b] = net.rgb;
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = "rgba(8, 12, 18, 0.72)";
+        ctx.lineWidth = 3.4;
+        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * fadeOut).toFixed(3)})`;
         ctx.strokeText(label, lx, ly - 8);
-        ctx.fillStyle = `rgba(${Math.min(255, Math.round(r * 0.45 + 145))}, ${Math.min(255, Math.round(g * 0.45 + 145))}, ${Math.min(255, Math.round(b * 0.45 + 145))}, 0.80)`;
+        ctx.fillStyle = `rgba(${Math.min(255, Math.round(r * 0.38 + 165))}, ${Math.min(255, Math.round(g * 0.38 + 165))}, ${Math.min(255, Math.round(b * 0.38 + 165))}, ${(0.95 * fadeOut).toFixed(3)})`;
         ctx.fillText(label, lx, ly - 8);
+        if (isSteppe && this.zoom >= 3.2 && !isUltraWide) {
+          const sub = "🐎 Steppe Confederation";
+          ctx.font = `600 ${Math.max(8.5, Math.round(fSz * 0.68))}px Inter, system-ui, sans-serif`;
+          ctx.lineWidth = 2.6;
+          ctx.strokeText(sub, lx, ly + Math.round(fSz * 0.55));
+          ctx.fillStyle = `rgba(253, 230, 138, ${(0.88 * fadeOut).toFixed(3)})`;
+          ctx.fillText(sub, lx, ly + Math.round(fSz * 0.55));
+        }
       }
       ctx.textAlign = "left";
     }
+
+    // Dated Austronesian -> Lapita (Austronesian + Melanesian admixture) -> Polynesian Voyaging Canoes (waka hourua!)
+    this.drawMigrationVoyages(ctx, W, H);
+  }
+
+  drawMigrationVoyages(ctx, W, H) {
+    if (this.mode !== "polities" || this.zoom > 24.0) return;
+    const yr = this.world.decades[this.timeIdx];
+    if (yr < -3000 || yr > 1880) return;
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+
+    // 1. DATED MIGRATION & ADMIXTURE VOYAGES (including Borneo -> Madagascar & Polynesia -> South America!)
+    // [y0, y1, lat0, lon0, lat1, lon1, label, kind: 'mig'|'admix'|'est']
+    const legs = [
+      [-3000, -1800,  29.8,  121.4,  23.5,  121.0, "Yangtze/Hemudu → Taiwan", "mig"],
+      [-2200, -1200,  23.5,  121.0,  14.5,  121.5, "Austronesian Expansion", "mig"],
+      [-1800,  -800,  14.5,  121.5,  -2.5,  114.5, "Island SE Asia Austronesians", "mig"],
+      [-1600,  -900,   6.0,  125.0,  -4.2,  152.0, "Lapita (Austronesian + Melanesian)", "admix"],
+      [-1100,  -500,  -4.2,  152.0, -18.0,  178.0, "Lapita → Fiji & Tonga", "mig"],
+      [ -900,   200, -18.0,  178.0, -14.0, -172.0, "Polynesian Genesis (Samoa/Tonga)", "mig"],
+      [  200,   700,  -3.3,  114.6, -18.9,   47.5, "Borneo → Madagascar (Malagasy + Bantu Admix)", "admix"],
+      [  200,   750, -14.0, -172.0,  -9.0, -140.0, "Eastern Polynesia (Marquesas)", "mig"],
+      [  700,  1100,  -9.0, -140.0,  20.5, -156.5, "Voyage to Hawai'i", "mig"],
+      [  800,  1200,  -9.0, -140.0, -27.1, -109.3, "Voyage to Rapa Nui", "mig"],
+      [ 1150,  1320,  -9.0, -140.0,  -1.5,  -80.8, "Polynesia ↔ South America (Kūmara Contact, Est.)", "est"],
+      [ 1100,  1380, -17.5, -149.5, -37.0,  175.0, "Voyage to Aotearoa (NZ)", "mig"],
+    ];
+
+    // 2. PERSISTENT PRE-COLONIAL AUSTRONESIAN & POLYNESIAN ISLAND POLITIES
+    // [name, lat, lon, y0, y1, rgb, desc]
+    const islandPolities = [
+      // Island SE Asia Austronesian Thalassocracies
+      ["Srivijaya",           -2.99,  104.76,  650, 1290, [245, 158,  11], "Maritime Empire"],
+      ["Majapahit / Mataram", -7.55,  112.38,  730, 1527, [234,  88,  12], "Javanese Thalassocracy"],
+      ["Tondo / Butuan",      14.60,  120.98,  900, 1571, [ 56, 189, 248], "Philippine Rajahnates"],
+      ["Brunei / Sulu",        4.90,  114.94, 1368, 1850, [250, 204,  21], "Maritime Sultanate"],
+      // Madagascar (Austronesian–Bantu Synthesis)
+      ["Malagasy Kingdoms",  -18.91,   47.54,  800, 1880, [168,  85, 247], "Merina / Sakalava"],
+      // Central & Eastern Polynesia + Aotearoa
+      ["Tu'i Tonga Empire",  -21.14, -175.20,  950, 1845, [ 34, 211, 238], "Oceanic Thalassocracy"],
+      ["Samoa (Tui Manu'a)", -13.83, -171.76,  600, 1850, [ 52, 211, 153], "Fa'a Sāmoa"],
+      ["Fiji (Bau / Lau)",   -18.14,  178.44,  800, 1874, [ 96, 165, 250], "Melanesian–Polynesian Hub"],
+      ["Taputapuātea (Tahiti)", -16.84, -151.36, 1000, 1840, [251, 191,  36], "Sacred Voyaging Council"],
+      ["Hawaiian Kingdoms",   20.80, -156.33, 1100, 1880, [244, 114, 182], "Ali'i Chiefdoms"],
+      ["Rapa Nui",           -27.11, -109.35,  900, 1860, [251, 146,  60], "Moai Chiefdoms"],
+      ["Aotearoa Iwi",       -38.10,  176.25, 1280, 1840, [ 45, 212, 191], "Māori Confederations"],
+    ];
+
+    // 3. INTERCONNECTED MARITIME TRADE, DIPLOMACY & RIVALRY NETWORKS (pre-colonial estimates + documented!)
+    // [idxA, idxB, y0, y1, mode: 'trade'|'war'|'est']
+    const links = [
+      [0, 1,  750, 1290, "war"],   // Srivijaya <-> Mataram/Java maritime rivalry
+      [0, 2,  950, 1290, "trade"], // Srivijaya <-> Philippines
+      [1, 2, 1290, 1520, "trade"], // Majapahit <-> Tondo/Butuan
+      [1, 3, 1370, 1520, "trade"], // Majapahit <-> Brunei/Sulu
+      [0, 4,  650, 1200, "est"],   // Island SE Asia <-> Madagascar Indian Ocean trade
+      [5, 6,  950, 1800, "war"],   // Tu'i Tonga <-> Samoa tribute, marriage & wars of liberation
+      [5, 7, 1000, 1840, "trade"], // Tu'i Tonga <-> Fiji (drua canoes, sandalwood, kava, warfare)
+      [6, 7, 1000, 1840, "trade"], // Samoa <-> Fiji
+      [5, 8, 1050, 1600, "est"],   // Tonga <-> Taputapuātea (Ra'iātea / Society Is.)
+      [8, 9, 1100, 1450, "est"],   // Society Islands <-> Hawai'i two-way voyaging era
+      [8, 11, 1280, 1480, "est"],  // Society Islands <-> Aotearoa voyaging link
+      [8, 10, 1050, 1450, "est"],  // Eastern Polynesia <-> Rapa Nui
+    ];
+
+    ctx.save();
+    // Draw persistent island maritime network links first
+    for (const [ia, ib, y0, y1, mode] of links) {
+      if (yr < y0 || yr > y1) continue;
+      const a = islandPolities[ia], b = islandPolities[ib];
+      const [x0, yS0] = ll2s(a[1], a[2]);
+      const [x1, yS1] = ll2s(b[1], b[2]);
+      if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+      if (Math.hypot(x1 - x0, yS1 - yS0) > W * 0.52) continue;
+      const mx = (x0 + x1) * 0.5, my = (yS0 + yS1) * 0.5 - 14;
+      ctx.lineWidth = mode === "war" ? 1.8 : 1.35;
+      ctx.strokeStyle = mode === "war"
+        ? "rgba(248, 113, 113, 0.72)"
+        : (mode === "est" ? "rgba(148, 210, 235, 0.45)" : "rgba(251, 191, 36, 0.65)");
+      ctx.setLineDash(mode === "est" ? [3, 5] : (mode === "war" ? [6, 3] : []));
+      ctx.beginPath(); ctx.moveTo(x0, yS0); ctx.quadraticCurveTo(mx, my, x1, yS1); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Draw persistent Austronesian & Polynesian island polity markers & readable labels
+    for (const [name, lat, lon, y0, y1, rgb, desc] of islandPolities) {
+      if (yr < y0 || yr > y1) continue;
+      const [sx, sy] = ll2s(lat, lon);
+      if (!Number.isFinite(sx) || sx < 20 || sx > W - 20 || sy < 20 || sy > H - 20) continue;
+      const [r, gC, b] = rgb;
+      // Subtle maritime halo ring around island polity
+      ctx.strokeStyle = `rgba(${r}, ${gC}, ${b}, 0.65)`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.min(14, 5 + this.zoom * 0.6), 0, Math.PI * 2); ctx.stroke();
+      if (this.opts.labels) {
+        const fSz = Math.round(Math.max(9.5, Math.min(13.5, 9.5 + Math.log2(Math.max(1, this.zoom)) * 1.1)));
+        ctx.font = `700 ${fSz}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.lineWidth = 3.0;
+        ctx.strokeStyle = "rgba(6, 10, 16, 0.88)";
+        ctx.strokeText(name, sx, sy - 11);
+        ctx.fillStyle = `rgb(${Math.min(255, r + 40)}, ${Math.min(255, gC + 40)}, ${Math.min(255, b + 40)})`;
+        ctx.fillText(name, sx, sy - 11);
+        if (this.zoom >= 3.2) {
+          ctx.font = `600 ${Math.max(8, fSz - 2)}px Inter, system-ui, sans-serif`;
+          ctx.lineWidth = 2.4;
+          ctx.strokeText(desc, sx, sy + 12);
+          ctx.fillStyle = "rgba(226, 232, 240, 0.82)";
+          ctx.fillText(desc, sx, sy + 12);
+        }
+      }
+    }
+
+    // Draw dated migration & admixture voyaging arcs + animated waka hourua canoes!
+    for (const [y0, y1, la0, lo0, la1, lo1, lbl, kind] of legs) {
+      if (yr < y0 - 100 || yr > y1 + 250) continue;
+      const [x0, yS0] = ll2s(la0, lo0);
+      const [x1, yS1] = ll2s(la1, lo1);
+      if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+      if (Math.hypot(x1 - x0, yS1 - yS0) > W * 0.58) continue;
+      const active = yr >= y0 && yr <= y1;
+      const prog = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
+      const mx = (x0 + x1) * 0.5, my = (yS0 + yS1) * 0.5 - 18;
+      ctx.strokeStyle = kind === "admix"
+        ? (active ? "rgba(251, 191, 36, 0.88)" : "rgba(251, 191, 36, 0.34)")
+        : (kind === "est"
+            ? (active ? "rgba(196, 181, 253, 0.82)" : "rgba(196, 181, 253, 0.30)")
+            : (active ? "rgba(103, 232, 249, 0.84)" : "rgba(103, 232, 249, 0.30)"));
+      ctx.lineWidth = active ? 2.1 : 1.2;
+      ctx.setLineDash(kind === "est" ? [2, 5] : [4, 4]);
+      ctx.beginPath(); ctx.moveTo(x0, yS0); ctx.quadraticCurveTo(mx, my, x1, yS1); ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (active) {
+        const t = prog;
+        const cx = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * mx + t * t * x1;
+        const cy = (1 - t) * (1 - t) * yS0 + 2 * (1 - t) * t * my + t * t * yS1;
+        const dir = x1 >= x0 ? 1 : -1;
+        ctx.save();
+        ctx.translate(Math.round(cx), Math.round(cy));
+        ctx.scale(dir, 1);
+        ctx.fillStyle = "rgba(186, 230, 253, 0.55)";
+        ctx.fillRect(-13, 3, 10, 2);
+        ctx.fillStyle = "#7c4a26";
+        ctx.fillRect(-9, 1, 18, 3);
+        ctx.fillStyle = "#a16236";
+        ctx.fillRect(-7, -1, 14, 2);
+        ctx.fillStyle = "#fef3c7";
+        ctx.beginPath(); ctx.moveTo(-1, -1); ctx.lineTo(-1, -14); ctx.lineTo(10, -4); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#92400e"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.restore();
+        if (this.opts.labels) {
+          ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = "rgba(6, 12, 20, 0.88)";
+          ctx.strokeText(lbl, cx, cy - 19);
+          ctx.fillStyle = kind === "admix" ? "#fde68a" : (kind === "est" ? "#ddd6fe" : "#a5f3fc");
+          ctx.fillText(lbl, cx, cy - 19);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   drawOrganismFlows(ctx, W, H) {
@@ -4271,6 +4453,32 @@ class AtlasApp {
       //   while keeping metro_hf's coarse 112m urban TV-static squares permanently retired!
       // - Passes metroDensForGl for 190m real OSM coastline, urban density & horizontal corridors (e.g. NYC/Long Island)!
       // - Keeps flagship city_hf historic cores (gated by founding year fy + ruins-on-shrink via peakCut)!
+      // Lookup nearest compressed city morphology descriptor (36 B/city: axis, gridness, block spacing, port, plan_type, center)
+      this.activeMorphParams = [0.5, 0.38, 1.0, 0.0];
+      this.activeMorphCenter = [-9999.0, -9999.0, 0.0, 0.0];
+      if (zNow >= 12 && this.worldCityMorph && this.worldCityMorph.length) {
+        const [mgx, mgy] = this.screenToGrid(W * 0.5, H * 0.5);
+        const mLat = gGrid.lat0 + (mgy / (rows - 1)) * (gGrid.lat1 - gGrid.lat0);
+        const mLon = gGrid.lon0 + (mgx / (cols - 1)) * (gGrid.lon1 - gGrid.lon0);
+        let bestM = null, bestMD = 2.8;
+        for (const cm of this.worldCityMorph) {
+          const dLa = Math.abs(mLat - cm.lat);
+          const dLo = Math.abs(((mLon - cm.lon + 540) % 360) - 180);
+          const dd = Math.hypot(dLa, dLo);
+          if (dd < bestMD) { bestMD = dd; bestM = cm; }
+        }
+        if (bestM) {
+          this.activeMorphParams = [
+            (bestM.ax || 0) * Math.PI / 180.0,
+            bestM.gr ?? 0.38,
+            Math.max(0.65, Math.min(1.45, 78.0 / Math.max(45.0, bestM.blk || 78.0))),
+            bestM.port ? 1.0 : 0.0,
+          ];
+          const cgx = (bestM.lon - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+          const cgy = (bestM.lat - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+          this.activeMorphCenter = [cgx, cgy, bestM.pt || 0.0, 0.14];
+        }
+      }
       if (this.glTerrain && this.glTerrain.ready) {
         const metroForGl = activeMetros.length ? activeMetros[0] : null;
         const coreForGl = activeHfs.length ? activeHfs[0] : null;
@@ -6101,12 +6309,17 @@ class AtlasApp {
           ctx.lineTo(pB[0] - aLen * Math.cos(ang + 0.48), pB[1] - aLen * Math.sin(ang + 0.48));
           ctx.closePath();
           ctx.fill();
-          if (this.zoom >= 1.1 && this.zoom <= 8.0) {
-            ctx.font = "600 9.5px ui-sans-serif, system-ui, sans-serif";
-            ctx.fillStyle = "rgba(8, 12, 20, 0.85)";
-            ctx.fillText(mg.name, pB[0] + 7, pB[1] - 4);
+          if (this.zoom >= 1.0 && this.zoom <= 28.0) {
+            const mFade = this.zoom <= 18.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 18.0) / 10.0);
+            const mSz = Math.round(Math.max(11, Math.min(16, 10.5 + Math.log2(Math.max(1.0, this.zoom)) * 1.45)));
+            ctx.font = `700 ${mSz}px Inter, system-ui, sans-serif`;
+            ctx.lineWidth = 3.4;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.90 * mFade).toFixed(3)})`;
+            ctx.strokeText(mg.name, pB[0] + 8, pB[1] - 5);
             ctx.fillStyle = mg.color;
-            ctx.fillText(mg.name, pB[0] + 6, pB[1] - 5);
+            ctx.globalAlpha = mFade;
+            ctx.fillText(mg.name, pB[0] + 8, pB[1] - 5);
+            ctx.globalAlpha = 1.0;
           }
         }
         ctx.restore();
@@ -6578,9 +6791,9 @@ class AtlasApp {
       ctx.restore();
     }
 
-    // 6f. Clean Monument Captions (actual real-OSM streets, palazzi, rivers, bridges & top-down monuments are now rendered inside renderFractalSatelliteTerrain!)
-    if (this.zoom >= 320 && this.mode !== "plague") {
-      this.drawGreatMonuments(ctx, W, H, false);
+    // 6f. True-Scale World Monuments (Giza Pyramids, Saqqara, Memphis, Colosseum, Angkor Wat, Forbidden City, Teotihuacan...) & Paris Arrondissements
+    if (this.zoom >= 95 && this.mode !== "plague") {
+      this.drawGreatMonuments(ctx, W, H, true);
     }
 
     // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
@@ -7188,14 +7401,73 @@ class AtlasApp {
       { name: "Hippodrome", kind: "circus", lat: 41.0063, lon: 28.9756, fy: 203, rM: 215, rot: 0.52 },
       // ATHENS
       { name: "Parthenon", kind: "temple", lat: 37.9715, lon: 23.7257, fy: -438, rM: 52, rot: -0.20 },
-      // CAIRO / GIZA
+      // EGYPT (GIZA, SAQQARA, DAHSHUR, MEMPHIS, THEBES/KARNAK)
       { name: "Great Pyramid of Khufu", kind: "pyramid", lat: 29.9792, lon: 31.1342, fy: -2560, rM: 115, rot: 0.0 },
       { name: "Pyramid of Khafre", kind: "pyramid", lat: 29.9760, lon: 31.1308, fy: -2530, rM: 108, rot: 0.0 },
       { name: "Pyramid of Menkaure", kind: "pyramid", lat: 29.9725, lon: 31.1283, fy: -2510, rM: 54, rot: 0.0 },
-      // LONDON & PARIS
+      { name: "Great Sphinx", kind: "sphinx", lat: 29.9753, lon: 31.1376, fy: -2530, rM: 38, rot: 0.0 },
+      { name: "Step Pyramid of Djoser (Saqqara)", kind: "step_pyramid", lat: 29.8713, lon: 31.2165, fy: -2670, rM: 68, rot: 0.0 },
+      { name: "Red Pyramid (Dahshur)", kind: "pyramid", lat: 29.8088, lon: 31.2061, fy: -2590, rM: 110, rot: 0.0 },
+      { name: "Bent Pyramid (Dahshur)", kind: "pyramid", lat: 29.7903, lon: 31.2092, fy: -2600, rM: 94, rot: 0.0 },
+      { name: "Memphis (Temple of Ptah)", kind: "temple", lat: 29.8490, lon: 31.2530, fy: -3000, rM: 145, rot: 0.08 },
+      { name: "Karnak Temple Complex", kind: "temple", lat: 25.7188, lon: 32.6573, fy: -2000, rM: 165, rot: -0.35 },
+      // MESOPOTAMIA & NEAR EAST
+      { name: "Great Ziggurat of Ur", kind: "ziggurat", lat: 30.9627, lon: 46.1031, fy: -2100, rM: 62, rot: 0.55 },
+      { name: "Babylon (Etemenanki)", kind: "ziggurat", lat: 32.5363, lon: 44.4209, fy: -1800, rM: 92, rot: 0.18 },
+      { name: "Persepolis", kind: "palace", lat: 29.9352, lon: 52.8915, fy: -518, rM: 165, rot: 0.25 },
+      { name: "Temple Mount / Dome of the Rock", kind: "temple", lat: 31.7781, lon: 35.2354, fy: -950, rM: 135, rot: 0.12 },
+      // EUROPE & BRITAIN
       { name: "Tower of London", kind: "castle", lat: 51.5081, lon: -0.0759, fy: 1078, rM: 75, rot: 0.08 },
       { name: "Notre-Dame de Paris", kind: "cathedral", lat: 48.8530, lon: 2.3499, fy: 1163, rM: 65, rot: -0.42 },
+      { name: "Stonehenge", kind: "stonehenge", lat: 51.1789, lon: -1.8262, fy: -2500, rM: 52, rot: 0.0 },
+      { name: "Alhambra", kind: "palace", lat: 37.1761, lon: -3.5881, fy: 1238, rM: 130, rot: -0.22 },
+      // ASIA
+      { name: "Forbidden City", kind: "palace", lat: 39.9163, lon: 116.3972, fy: 1420, rM: 390, rot: 0.0 },
+      { name: "Angkor Wat", kind: "angkor", lat: 13.4125, lon: 103.8670, fy: 1150, rM: 460, rot: 0.0 },
+      { name: "Taj Mahal", kind: "taj", lat: 27.1751, lon: 78.0421, fy: 1648, rM: 165, rot: 0.0 },
+      { name: "Borobudur", kind: "step_pyramid", lat: -7.6079, lon: 110.2038, fy: 800, rM: 64, rot: 0.0 },
+      // AMERICAS
+      { name: "Pyramid of the Sun (Teotihuacan)", kind: "step_pyramid", lat: 19.6923, lon: -98.8435, fy: 200, rM: 112, rot: 0.27 },
+      { name: "Pyramid of the Moon (Teotihuacan)", kind: "step_pyramid", lat: 19.6997, lon: -98.8437, fy: 200, rM: 74, rot: 0.27 },
+      { name: "Chichen Itza (El Castillo)", kind: "step_pyramid", lat: 20.6830, lon: -88.5686, fy: 800, rM: 48, rot: 0.30 },
+      { name: "Tenochtitlan (Templo Mayor)", kind: "ziggurat", lat: 19.4350, lon: -99.1313, fy: 1325, rM: 88, rot: 0.12 },
+      { name: "Cahokia (Monks Mound)", kind: "ziggurat", lat: 38.6606, lon: -90.0621, fy: 1050, rM: 140, rot: 0.0 },
     ];
+
+    // Paris 20 Arrondissements (1860 Haussmann expansion — iconic escargot spiral inside the Périphérique!)
+    if (yr >= 1860 && this.zoom >= 130 && this.opts.labels) {
+      const [pxC, pyC] = llToScr(48.8566, 2.3522);
+      if (Number.isFinite(pxC) && pxC > -450 && pxC < W + 450 && pyC > -450 && pyC < H + 450) {
+        const arrs = [
+          ["1er", 48.8626, 2.3364], ["2e", 48.8679, 2.3441], ["3e", 48.8630, 2.3600], ["4e", 48.8543, 2.3574],
+          ["5e", 48.8448, 2.3498], ["6e", 48.8491, 2.3329], ["7e", 48.8565, 2.3125], ["8e", 48.8725, 2.3126],
+          ["9e", 48.8768, 2.3375], ["10e", 48.8760, 2.3607], ["11e", 48.8594, 2.3797], ["12e", 48.8396, 2.3957],
+          ["13e", 48.8284, 2.3622], ["14e", 48.8292, 2.3265], ["15e", 48.8412, 2.2999], ["16e", 48.8604, 2.2755],
+          ["17e", 48.8874, 2.3075], ["18e", 48.8919, 2.3445], ["19e", 48.8869, 2.3849], ["20e", 48.8632, 2.4008],
+        ];
+        ctx.save();
+        // Subtle cartographic arrondissement spiral ring (Boulevard Périphérique / 1860 Thiers boundary)
+        const [rxE, ryE] = llToScr(48.8566, 2.3522 + 0.068);
+        const [rxN, ryN] = llToScr(48.8566 + 0.044, 2.3522);
+        const rx = Math.hypot(rxE - pxC, ryE - pyC), ry = Math.hypot(rxN - pxC, ryN - pyC);
+        ctx.strokeStyle = "rgba(255, 240, 198, 0.36)";
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.ellipse(pxC, pyC, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = this.zoom >= 260 ? "700 10.5px Inter, system-ui, sans-serif" : "600 9.5px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        for (const [lbl, la, lo] of arrs) {
+          const [ax, ay] = llToScr(la, lo);
+          if (!Number.isFinite(ax) || ax < -30 || ax > W + 30 || ay < -30 || ay > H + 30) continue;
+          ctx.fillStyle = "rgba(12, 16, 24, 0.78)";
+          ctx.fillText(lbl, Math.round(ax) + 1, Math.round(ay) + 1);
+          ctx.fillStyle = "rgba(254, 243, 199, 0.90)";
+          ctx.fillText(lbl, Math.round(ax), Math.round(ay));
+        }
+        ctx.restore();
+      }
+    }
 
     ctx.save();
     ctx.font = "700 10px Inter, system-ui, sans-serif";
@@ -7350,11 +7622,67 @@ class AtlasApp {
           }
         }
       } else if (m.kind === "pyramid") {
-        // Iconic NW-lit 4-facet limestone pyramid!
-        ctx.fillStyle = "#f0dfb6"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, -rPx); ctx.lineTo(rPx, -rPx); ctx.closePath(); ctx.fill();
+        // Ground shadow + iconic NW-lit 4-facet limestone pyramid!
+        ctx.fillStyle = "rgba(38, 28, 16, 0.34)";
+        ctx.beginPath(); ctx.moveTo(-rPx * 0.6, rPx); ctx.lineTo(rPx, -rPx * 0.6); ctx.lineTo(rPx * 1.45, rPx * 1.45); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#f2e2b8"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, -rPx); ctx.lineTo(rPx, -rPx); ctx.closePath(); ctx.fill();
         ctx.fillStyle = "#e0cb9a"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, -rPx); ctx.lineTo(-rPx, rPx); ctx.closePath(); ctx.fill();
         ctx.fillStyle = "#bfa676"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(rPx, -rPx); ctx.lineTo(rPx, rPx); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = "#9e8558"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, rPx); ctx.lineTo(rPx, rPx); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = "#987f52"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-rPx, rPx); ctx.lineTo(rPx, rPx); ctx.closePath(); ctx.fill();
+      } else if (m.kind === "step_pyramid" || m.kind === "ziggurat") {
+        const tiers = m.kind === "step_pyramid" ? 5 : 4;
+        const baseC = m.kind === "ziggurat" ? ["#b99a6c", "#cdb082", "#dec496", "#eee0bc"] : ["#b89f74", "#c9b288", "#d9c59c", "#e8d6b0", "#f3e5c4"];
+        for (let t = 0; t < tiers; t++) {
+          const s = rPx * (1.0 - t * 0.17);
+          ctx.fillStyle = "rgba(30, 22, 14, 0.28)";
+          ctx.fillRect(-s + 1.5, -s + 1.5, s * 2, s * 2);
+          ctx.fillStyle = baseC[t % baseC.length];
+          ctx.fillRect(-s, -s, s * 2, s * 2);
+        }
+      } else if (m.kind === "sphinx") {
+        ctx.fillStyle = "#c9b082";
+        ctx.fillRect(-rPx * 0.9, -rPx * 0.28, rPx * 1.8, rPx * 0.56);
+        ctx.fillStyle = "#ead8ae";
+        ctx.fillRect(rPx * 0.35, -rPx * 0.34, rPx * 0.52, rPx * 0.68);
+      } else if (m.kind === "angkor") {
+        // Outer moat + concentric Khmer sandstone galleries + 5 lotus towers
+        ctx.fillStyle = "#2b678e";
+        ctx.fillRect(-rPx, -rPx * 0.84, rPx * 2, rPx * 1.68);
+        ctx.fillStyle = "#5c7d48";
+        ctx.fillRect(-rPx * 0.78, -rPx * 0.64, rPx * 1.56, rPx * 1.28);
+        ctx.fillStyle = "#b8a88a";
+        ctx.fillRect(-rPx * 0.48, -rPx * 0.40, rPx * 0.96, rPx * 0.80);
+        ctx.fillStyle = "#dfd2b4";
+        for (const [qx, qy] of [[0, 0], [-0.26, -0.22], [0.26, -0.22], [-0.26, 0.22], [0.26, 0.22]]) {
+          ctx.fillRect(qx * rPx - rPx * 0.07, qy * rPx - rPx * 0.07, rPx * 0.14, rPx * 0.14);
+        }
+      } else if (m.kind === "palace") {
+        // Walled imperial courtyard palace (Forbidden City / Persepolis / Alhambra)
+        ctx.fillStyle = "#a85242";
+        ctx.fillRect(-rPx * 0.86, -rPx, rPx * 1.72, rPx * 2);
+        ctx.fillStyle = "#dfd4b8";
+        ctx.fillRect(-rPx * 0.74, -rPx * 0.86, rPx * 1.48, rPx * 1.72);
+        ctx.fillStyle = "#d9a848";
+        ctx.fillRect(-rPx * 0.42, -rPx * 0.58, rPx * 0.84, rPx * 0.32);
+        ctx.fillRect(-rPx * 0.38, -rPx * 0.10, rPx * 0.76, rPx * 0.30);
+        ctx.fillRect(-rPx * 0.42, rPx * 0.34, rPx * 0.84, rPx * 0.28);
+      } else if (m.kind === "taj") {
+        // Charbagh Mughal garden + white marble plinth & central onion dome
+        ctx.fillStyle = "#487440";
+        ctx.fillRect(-rPx * 0.78, -rPx, rPx * 1.56, rPx * 2);
+        ctx.fillStyle = "#5ba4c9";
+        ctx.fillRect(-rPx * 0.06, -rPx * 0.9, rPx * 0.12, rPx * 1.4);
+        ctx.fillStyle = "#f4f2ec";
+        ctx.fillRect(-rPx * 0.46, -rPx * 0.92, rPx * 0.92, rPx * 0.54);
+        ctx.beginPath(); ctx.arc(0, -rPx * 0.65, rPx * 0.18, 0, Math.PI * 2); ctx.fill();
+      } else if (m.kind === "stonehenge") {
+        ctx.strokeStyle = "#567046"; ctx.lineWidth = Math.max(1.5, rPx * 0.10);
+        ctx.beginPath(); ctx.arc(0, 0, rPx * 0.92, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#c8c6bc";
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.fillRect(Math.cos(a) * rPx * 0.44 - 1.5, Math.sin(a) * rPx * 0.44 - 1.5, 3, 3);
+        }
       } else if (m.kind === "temple") {
         ctx.fillStyle = "#ebe3cc";
         ctx.fillRect(-rPx, -rPx * 0.52, rPx * 2, rPx * 1.04);
@@ -7367,6 +7695,12 @@ class AtlasApp {
         ctx.fillRect(-rPx * 0.35, -rPx * 0.35, rPx * 0.7, rPx * 0.7);
       }
       ctx.restore();
+      if (this.opts.labels && rPx >= 7) {
+        ctx.fillStyle = "rgba(12, 10, 8, 0.86)";
+        ctx.fillText(m.name, Math.round(sx + rPx * 0.7 + 5), Math.round(sy + 4));
+        ctx.fillStyle = "#fef3c7";
+        ctx.fillText(m.name, Math.round(sx + rPx * 0.7 + 4), Math.round(sy + 3));
+      }
     }
     ctx.restore();
   }
@@ -8032,11 +8366,12 @@ class AtlasApp {
     const lon = (g.lon0 + (ix / (this.cols - 1)) * (g.lon1 - g.lon0)).toFixed(2);
 
     const yrInsp = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.world.decades[this.timeIdx] : this.world.plague.years[this.timeIdx]);
-    const isUnbuilt = nd && this.mode === "polities" && nd.fy != null && yrInsp < nd.fy && !/^(desert|steppe|forest|farmland)\s+\d/.test(nd.name);
+    const isSynth = nd && /^(desert|steppe|forest|farmland)\s+[-0-9]/i.test(nd.name);
+    const isUnbuilt = nd && this.mode === "polities" && nd.fy != null && yrInsp < nd.fy && !isSynth;
     const isRuins = nd && this.mode === "polities" && nd.ty != null && yrInsp > nd.ty;
-    const inspTitle = !nd || isUnbuilt ? BIOME_NAMES[biome] : (isRuins ? `${this.getNodeName(nd, nd.ty)} (Abandoned)` : this.getNodeName(nd, yrInsp));
+    const inspTitle = !nd || isUnbuilt || isSynth ? BIOME_NAMES[biome] : (isRuins ? `${this.getNodeName(nd, nd.ty)} (Abandoned)` : this.getNodeName(nd, yrInsp));
     let html = `<div class="insp-name" style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>${inspTitle}</span>${this.pinnedInsp ? `<button id="btnUnpinInsp" style="font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid #475569;background:#1e293b;color:#fde68a;cursor:pointer;">📌 Unpin</button>` : `<span style="font-size:9px;color:#94a3b8;">Click to pin</span>`}</div>`;
-    if (nd && !isUnbuilt) {
+    if (nd && !isUnbuilt && !isSynth) {
       html += `<button id="btnOpenCityPlate" style="width:100%;margin:4px 0 6px;padding:5px 8px;border-radius:6px;border:1px solid #857044;background:linear-gradient(135deg,#3b3322,#252016);color:#fde68a;font-size:11px;font-weight:600;cursor:pointer;">🏛 Open Illustrated City Plan (1:10,000)</button>`;
     }
     html += `<div class="insp-row"><span class="insp-k">Coords</span><span class="insp-v">${lat}°N, ${lon}°E</span></div>`;
@@ -8045,7 +8380,7 @@ class AtlasApp {
 
     if (this.mode === "polities") {
       const pid = this.curPolGrid[idx];
-      html += `<div class="insp-row"><span class="insp-k">Cliopatria</span><span class="insp-v">${this.getPolityName(pid)}</span></div>`;
+      html += `<div class="insp-row"><span class="insp-k">Polity</span><span class="insp-v">${this.getPolityName(pid)}</span></div>`;
     } else if (this.mode === "sim" && this.sim.active && nd) {
       const pid = this.sim.own[nd.id];
       const sub = this.sim.substrate[nd.id];
@@ -8083,7 +8418,7 @@ class AtlasApp {
         if (tags.length) html += `<div class="insp-row"><span class="insp-k">Hist. Anchors</span><span class="insp-v">${tags.slice(0, 3).join(" · ")}</span></div>`;
         if (hist.src && hist.src.length) html += `<div class="insp-row"><span class="insp-k">Sources</span><span class="insp-v">${hist.src.join(", ")}</span></div>`;
       }
-      if (this.mode === "polities") {
+      if (this.mode === "polities" && (this.opts.meso || this.opts.pfResid)) {
         const curYear = this.world.decades[this.timeIdx];
         const caIdx = (curYear >= -200 && curYear <= (this.world.ca.max_year ?? 790)) ? this.caPosById.get(nd.id) : undefined;
         if (caIdx !== undefined) {
@@ -8095,18 +8430,12 @@ class AtlasApp {
           const hop = this.world.ca.hops[caIdx];
           const conf = this.world.ca.conf?.[caT]?.[caIdx] ?? 0;
           const tierIdx = this.world.ca.tier?.[caT]?.[caIdx] ?? 2;
-          const tierNames = ["Cliopatria Mapped", "Proxy-Supported Gap", "Pure Extrapolation"];
-          const plCnt = this.world.ca.pleiades?.[caT]?.[caIdx] ?? 0;
-          const syCnt = this.world.ca.syriaca?.[caIdx] ?? 0;
-          const aaCnt = this.world.ca.aadr?.[caT]?.[caIdx] ?? 0;
-          const thCnt = this.world.ca.althurayya?.[caIdx] ?? 0;
-          html += `<div class="insp-badge">Cliopatria+ · ${tierNames[tierIdx]} · Hop ${hop}</div>`;
+          const tierNames = ["Mapped Record", "Proxy-Supported", "Model Extrapolation"];
+          html += `<div class="insp-badge">Central Asia Estimate · ${tierNames[tierIdx]}</div>`;
           html += `<div class="insp-row"><span class="insp-k">Confidence</span><span class="insp-v">${Math.round(conf * 100)}%</span></div>`;
-          html += `<div class="insp-row"><span class="insp-k">Statehood (Arch)</span><span class="insp-v">${(mu * 100).toFixed(0)}% ± ${(sd * 100).toFixed(0)}%</span></div>`;
-          html += `<div class="insp-row"><span class="insp-k">log(Polity Size)</span><span class="insp-v">${sz.toFixed(2)} ± ${szSd.toFixed(2)}</span></div>`;
-          html += `<div class="insp-row"><span class="insp-k">Interior Proxies</span><span class="insp-v">Pl:${plCnt} Sy:${syCnt} DNA:${aaCnt} Th:${thCnt}</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Statehood Est.</span><span class="insp-v">${(mu * 100).toFixed(0)}% ± ${(sd * 100).toFixed(0)}%</span></div>`;
         }
-      } else {
+      } else if (this.mode !== "polities") {
         const pIdx = this.plaguePosById.get(nd.id);
         if (pIdx !== undefined) {
           const plT = Math.min(this.timeIdx, this.world.plague.obs.length - 1);
@@ -8122,29 +8451,30 @@ class AtlasApp {
       const { mNode, prof } = this.findNearestMeso(nd.lat, nd.lon, nd.name);
       if (mNode && mNode.strata) {
         const st = mNode.strata;
-        const layout = prof
-          ? (yrInsp < 450 ? prof.evolution.antiquity : (yrInsp < 920 ? prof.evolution.medieval : prof.evolution.high_medieval))
-          : ((mNode.castle_yr > 0 && yrInsp >= mNode.castle_yr) ? "Concentric Stone Keep & Spur" : "Cardo–Decumanus Spolia & Infill");
-        html += `<div class="insp-badge">🧬 Town Layout &amp; Strata · ${mNode.dialect.replace("_", " ")}</div>`;
-        html += `<div class="insp-row"><span class="insp-k">Stem · Y-DNA</span><span class="insp-v">${mNode.stem} · <b>${mNode.top_ydna}</b> · M_ext ${mNode.m_ext}</span></div>`;
-        html += `<div class="insp-row"><span class="insp-k">Street Grammar</span><span class="insp-v">${layout}</span></div>`;
+        const layout = yrInsp >= 1860
+          ? "Modern Boulevards & Metropolitan Grid"
+          : (prof
+              ? (yrInsp < 450 ? prof.evolution.antiquity : (yrInsp < 920 ? prof.evolution.medieval : prof.evolution.high_medieval))
+              : ((mNode.castle_yr > 0 && yrInsp >= mNode.castle_yr) ? "Concentric Stone Keep & Spur" : "Cardo–Decumanus Spolia & Infill"));
+        html += `<div class="insp-badge">🏘 Urban Character (${formatYear(yrInsp)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Street Plan</span><span class="insp-v">${layout}</span></div>`;
         if (prof) {
           const rs = prof.resources;
-          html += `<div class="insp-row"><span class="insp-k">Resources</span><span class="insp-v">Timber ${Math.round(rs.timber * 100)}% · Stone ${Math.round(rs.stone * 100)}% · Spolia ${Math.round(rs.spolia * 100)}%</span></div>`;
+          html += `<div class="insp-row"><span class="insp-k">Materials</span><span class="insp-v">Timber ${Math.round(rs.timber * 100)}% · Stone ${Math.round(rs.stone * 100)}%</span></div>`;
           if (prof.real_castles || prof.real_abbeys) {
-            html += `<div class="insp-row"><span class="insp-k">Wikidata Landmarks</span><span class="insp-v">🏰 ${prof.real_castles} castles · ⛪ ${prof.real_abbeys} abbeys</span></div>`;
+            html += `<div class="insp-row"><span class="insp-k">Historic Sites</span><span class="insp-v">🏰 ${prof.real_castles} castles · ⛪ ${prof.real_abbeys} abbeys</span></div>`;
           }
           if (prof.earliest_castle) {
-            html += `<div class="insp-row"><span class="insp-k">Earliest Castle</span><span class="insp-v">${prof.earliest_castle}</span></div>`;
+            html += `<div class="insp-row"><span class="insp-k">Earliest Fort</span><span class="insp-v">${prof.earliest_castle}</span></div>`;
           }
-          html += `<div class="insp-row"><span class="insp-k">Craft School</span><span class="insp-v">${prof.craftsman_school} (dev ${prof.aesthetic_deviation})</span></div>`;
-          const rStr = prof.surname_roster.map(x => `<b>${x.share_pct}%</b> ${x.stems[0]}`).join(" · ");
-          html += `<div class="insp-row"><span class="insp-k">Parish Stems</span><span class="insp-v">${rStr}</span></div>`;
+          if (this.opts.meso) {
+            html += `<div class="insp-row"><span class="insp-k">Stem · Y-DNA</span><span class="insp-v">${mNode.stem} · <b>${mNode.top_ydna}</b></span></div>`;
+            html += `<div class="insp-row"><span class="insp-k">Craft School</span><span class="insp-v">${prof.craftsman_school}</span></div>`;
+          }
         }
-        html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${st.est_families.toLocaleString()} families (${st.total_pop.toLocaleString()} pop)</span></div>`;
-        html += `<div class="insp-row"><span class="insp-k">Strata</span><span class="insp-v">Elites ${st.urban_elites.toLocaleString()} · Clergy ${st.clergy_scribes.toLocaleString()} · War ${st.warriors_foederati.toLocaleString()} · Rural ${Math.round(st.rural_tenants / Math.max(1, st.total_pop) * 100)}%</span></div>`;
-        // Dwarf-Fortress-style Textual Milieu & Embedded Household Chronicle (grounded in pre-1000 CE corpus priors!)
-        if (this.textualPriors && this.textualPriors.era_milieus) {
+        html += `<div class="insp-row"><span class="insp-k">Est. Households</span><span class="insp-v">~${st.est_families.toLocaleString()} families</span></div>`;
+        // Dwarf-Fortress-style Textual Milieu & Embedded Household Chronicle (pre-1500 CE historical eras only!)
+        if (yrInsp < 1500 && this.textualPriors && this.textualPriors.era_milieus) {
           const em = this.textualPriors.era_milieus.find(e => yrInsp >= e.y0 && yrInsp <= e.y1) || this.textualPriors.era_milieus[this.textualPriors.era_milieus.length - 1];
           const hIdx = Math.abs((nd.id * 17 + Math.floor(yrInsp / 10)) % em.everyday_genres.length);
           const docType = em.everyday_genres[hIdx];
@@ -8159,10 +8489,10 @@ class AtlasApp {
         // Universal fallback for non-European cities worldwide!
         const estPop = Math.max(1200, Math.round((nd.pop || 5) * 1000));
         const estFam = Math.round(estPop / 5.2);
-        const layout = yrInsp < 500 ? "Classical Walled Avenue & Precinct" : (biome === 2 ? "Timber-Framed Compound & Market" : (elev > 500 ? "Terraced Hilltop Citadel" : "Walled Citadel, Bazaar & Burgage Lanes"));
-        const mat = biome === 2 ? "Timber Framing, Wattle & Thatch" : (elev > 450 ? "Cut Stone Masonry & Slate/Tile" : "Sun-Dried / Fired Brick & Plaster");
-        html += `<div class="insp-badge">🏘 Settlement Grammar (${formatYear(yrInsp)})</div>`;
-        html += `<div class="insp-row"><span class="insp-k">Street Grammar</span><span class="insp-v">${layout}</span></div>`;
+        const layout = yrInsp >= 1920 ? "Modern Arterial Grid & Suburban Fabric" : (yrInsp < 500 ? "Classical Walled Avenue & Precinct" : (biome === 2 ? "Timber-Framed Compound & Market" : (elev > 500 ? "Terraced Hilltop Citadel" : "Walled Citadel, Bazaar & Burgage Lanes")));
+        const mat = yrInsp >= 1920 ? "Steel, Concrete, Brick & Glass" : (biome === 2 ? "Timber Framing, Wattle & Thatch" : (elev > 450 ? "Cut Stone Masonry & Slate/Tile" : "Sun-Dried / Fired Brick & Plaster"));
+        html += `<div class="insp-badge">🏘 Urban Character (${formatYear(yrInsp)})</div>`;
+        html += `<div class="insp-row"><span class="insp-k">Street Plan</span><span class="insp-v">${layout}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Materials</span><span class="insp-v">${mat}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${estFam.toLocaleString()} families (Elites ~2% · War ~3% · Artisans ~8% · Rural ~87%)</span></div>`;
       }
@@ -8397,12 +8727,12 @@ class AtlasApp {
     } else if (this.mode === "sim") {
       el.innerHTML = `
         <span class="leg-item"><span class="leg-swatch" style="background:#2a9d8f"></span>Simulated Polities</span>
-        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#fff0b4 0 2px,#1d2d44 2px 5px)"></span>Elite ≠ Local Substrate</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#fff0b4 0 2px,#1d2d44 2px 5px)"></span>Foreign Dynasty</span>
       `;
     } else {
       el.innerHTML = `
-        <span class="leg-item"><span class="leg-swatch" style="background:#f4a261"></span>CA In-painted Statehood</span>
-        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#ffe6aa 0 2px,#1d2d44 2px 5px)"></span>Uncertainty (σ)</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:#f4a261"></span>Estimated Statehood</span>
+        <span class="leg-item"><span class="leg-swatch" style="background:repeating-linear-gradient(45deg,#ffe6aa 0 2px,#1d2d44 2px 5px)"></span>Historical Uncertainty</span>
         <span class="leg-item"><span class="leg-swatch" style="background:#4192c4"></span>Major Rivers</span>
       `;
     }

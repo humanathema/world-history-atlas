@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>World History PF — Pixel-Art Dynamic Atlas</title>
-  <link rel="stylesheet" href="style.css?v=51" />
+  <title>World History Atlas — Interactive Historical Earth (3000 BCE–2020 CE)</title>
+  <link rel="stylesheet" href="style.css?v=52" />
 </head>
 <body>
   <div id="app">
@@ -16,119 +16,129 @@
         <span class="brand-dot"></span>
         <div>
           <div class="brand-title">WORLD HISTORY ATLAS</div>
-          <div class="brand-sub" id="scaleBadge">Macro Atlas · 1.0×</div>
+          <div class="brand-sub" id="scaleBadge">Global View · 1×</div>
         </div>
       </div>
 
       <div class="mode-tabs">
-        <button class="tab active" data-mode="polities">Polities &amp; Conquests (3000 BCE–2020 CE)</button>
-        <button class="tab" data-mode="sim">Live Simulation (Branch &amp; Future)</button>
-        <button class="tab" data-mode="plague">Second Pandemic Plague (1501–1700)</button>
+        <button class="tab active" data-mode="polities" title="Historical Atlas (3000 BCE–2020 CE)">Atlas</button>
+        <button class="tab" data-mode="sim" title="Branch & simulate alternate history">What-If Sim</button>
+        <button class="tab" data-mode="plague" title="Second Pandemic Plague (1501–1700)">Plague</button>
       </div>
 
       <div class="region-jumps">
-        <button id="btnToggleLeft" class="jump" title="Show/Hide Layers Panel">☰ Layers</button>
-        <button id="btnToggleRight" class="jump" title="Show/Hide Inspector Panel">ℹ Info</button>
+        <button id="btnToggleLeft" class="jump" title="Show or hide map layers">☰ Layers</button>
+        <button id="btnToggleRight" class="jump" title="Show or hide location inspector">ℹ Info</button>
         <button class="jump" data-jump="world">World</button>
+        <button class="jump" data-jump="europe">Europe</button>
+        <button class="jump" data-jump="americas">Americas</button>
         <button class="jump" data-jump="bronze">Bronze Age</button>
         <button class="jump" data-jump="ca">Central Asia</button>
         <button class="jump" data-jump="seasia">SE Asia</button>
         <button class="jump" data-jump="southhem">Southern Hem</button>
-        <button class="jump" data-jump="americas">Americas</button>
-        <button class="jump" data-jump="europe">Europe</button>
-        <select id="styleSelect" class="select" style="width:auto;padding:4px 6px;margin-left:4px;" title="Polity Representation">
-          <option value="network" selected>🕸 Pure Network</option>
-          <option value="ribbons">🗺 Inner-Glow Ribbons</option>
+        <select id="styleSelect" class="select" style="width:auto;padding:4px 6px;margin-left:4px;" title="How borders are drawn">
+          <option value="network" selected>🕸 Border Network</option>
+          <option value="ribbons">🗺 Filled Ribbons</option>
         </select>
         <select id="projSelect" class="select" style="width:auto;padding:4px 6px;margin-left:4px;" title="Map Projection">
-          <option value="globe" selected>🌐 3D Globe (Rotatable)</option>
-          <option value="cahill_1909">🦋 Cahill 1909 Butterfly</option>
-          <option value="equal_earth">🌍 Equal Earth (+15°E)</option>
+          <option value="globe" selected>🌐 3D Globe</option>
+          <option value="equal_earth">🌍 Equal Earth</option>
+          <option value="equirect">🗺 Flat Map</option>
+          <option value="cahill_1909">🦋 Cahill Butterfly</option>
           <option value="waterman_pacific">🦋 Waterman Pacific</option>
-          <option value="equirect">🗺 Flat (Plate Carrée)</option>
         </select>
       </div>
     </header>
 
     <!-- Left Controls Panel -->
     <aside class="hud-left">
-      <div class="panel-title">LAYERS</div>
-      <label class="toggle"><input type="checkbox" id="chkPolities" checked /> <span>Polities (Lineage Colors)</span></label>
-      <div style="margin:2px 0 8px 2px;">
-        <label class="slider-lbl" style="font-size:10.5px;color:#9fb3c8;"><span>Network Weight</span><span id="valNetWeight">65%</span></label>
+      <div class="panel-title">MAP LAYERS</div>
+      <label class="toggle"><input type="checkbox" id="chkPolities" checked /> <span>Empires &amp; Polities</span></label>
+      <div style="margin:2px 0 6px 2px;">
+        <label class="slider-lbl" style="font-size:10.5px;color:#9fb3c8;"><span>Border Strength</span><span id="valNetWeight">65%</span></label>
         <input type="range" id="netWeightSlider" min="0" max="100" step="5" value="65" style="width:100%;" />
       </div>
-      <label class="toggle"><input type="checkbox" id="chkOrganism" /> <span>Organism &amp; Resource Flows</span></label>
-      <label class="toggle"><input type="checkbox" id="chkFuzzy" checked /> <span>Fuzzy Jurisdiction (Soft Borders)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkHydraulic" /> <span>Hydraulic Cradles &amp; Barays</span></label>
-      <label class="toggle"><input type="checkbox" id="chkIndoSinic" /> <span>Indo-Sinic Diffusion (SE Asia)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkCAInpaint" checked /> <span>CA In-painting (200B–790C)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkPFResid" /> <span>🔬 Real PF v5 Residuals (200B–1800C)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkHouses" /> <span>👑 Dynasties & Archives (Marriages/Canon)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkMeso" /> <span>🧬 Live Meso-World & Strata (Dark-Window)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkProxies" checked /> <span>Interior Proxies (Cliopatria+)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkOverlap" /> <span>Cultural Overlap &amp; Mingling</span></label>
-      <label class="toggle"><input type="checkbox" id="chkUncertainty" checked /> <span>Uncertainty Hatching (σ)</span></label>
-      <label class="toggle"><input type="checkbox" id="chkRoutes" /> <span>Route Network</span></label>
-      <label class="toggle"><input type="checkbox" id="chkTrees" checked /> <span>Pixel Trees &amp; Micro-Terrain</span></label>
+      <label class="toggle"><input type="checkbox" id="chkFuzzy" checked /> <span>Soft Historical Borders</span></label>
       <label class="toggle"><input type="checkbox" id="chkLabels" checked /> <span>City Labels</span></label>
+      <label class="toggle"><input type="checkbox" id="chkRoutes" /> <span>Trade &amp; Road Network</span></label>
+      <label class="toggle"><input type="checkbox" id="chkTrees" checked /> <span>Micro-Terrain &amp; Forests</span></label>
+      <label class="toggle"><input type="checkbox" id="chkOverlap" /> <span>Cultural Overlap</span></label>
 
       <div class="panel-sep"></div>
-      <div class="panel-title">CA IN-PAINTING VIEW</div>
-      <select id="caViewMode" class="select">
-        <option value="integrated">Integrated (Fill Gaps)</option>
-        <option value="statehood">Statehood Prior (μ)</option>
-        <option value="uncertainty">Uncertainty Width (σ)</option>
-        <option value="gap">Gap vs In-painted</option>
-      </select>
+      <div class="panel-title">NAVIGATION</div>
+      <div class="zoom-row">
+        <button id="btnZoomOut" class="btn-sm" title="Zoom out">−</button>
+        <button id="btnZoomCity" class="btn-sm" title="Jump to city scale">City</button>
+        <button id="btnZoomStreet" class="btn-sm" title="Jump to street scale">Street</button>
+        <button id="btnZoomIn" class="btn-sm" title="Zoom in">+</button>
+      </div>
+      <div class="hint">Drag to pan · Scroll to zoom · <b>Shift+drag</b> to rotate globe · Click any city to inspect</div>
 
       <div class="panel-sep"></div>
-      <div class="panel-title">SIMULATION</div>
-      <button id="btnBranchSim" class="btn-branch">⚡ Branch Sim From Here</button>
+      <div class="panel-title">WHAT-IF SIMULATION</div>
+      <button id="btnBranchSim" class="btn-branch">⚡ Branch History From Here</button>
       <div id="simControls" class="sim-controls" style="display:none;">
-        <label class="slider-lbl"><span>Aggression</span><span id="valAgg">1.0×</span></label>
+        <label class="slider-lbl"><span>Expansionism</span><span id="valAgg">1.0×</span></label>
         <input type="range" id="simAgg" min="0.3" max="2.5" step="0.1" value="1.0" />
-        <label class="slider-lbl"><span>Reach (h)</span><span id="valReach">120d</span></label>
+        <label class="slider-lbl"><span>Logistics Reach</span><span id="valReach">120d</span></label>
         <input type="range" id="simReach" min="40" max="260" step="10" value="120" />
-        <label class="slider-lbl"><span>Fragility</span><span id="valFrag">1.0×</span></label>
+        <label class="slider-lbl"><span>Imperial Fragility</span><span id="valFrag">1.0×</span></label>
         <input type="range" id="simFrag" min="0.2" max="2.5" step="0.1" value="1.0" />
       </div>
 
       <div class="panel-sep"></div>
-      <div class="panel-title">ZOOM</div>
-      <div class="zoom-row">
-        <button id="btnZoomOut" class="btn-sm">−</button>
-        <button id="btnZoomCity" class="btn-sm">City 28×</button>
-        <button id="btnZoomStreet" class="btn-sm">Street View</button>
-        <button id="btnZoomIn" class="btn-sm">+</button>
-      </div>
-      <div class="hint">Scroll seamlessly up to 32,000× (full-screen 1:10,000 streets) or click a city to pin its Town Chronicle</div>
+      <details class="adv-section">
+        <summary class="panel-title" style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;">
+          <span>RESEARCH &amp; DATA LAYERS</span>
+          <span style="font-size:11px;opacity:0.7;">▾</span>
+        </summary>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+          <label class="toggle"><input type="checkbox" id="chkCAInpaint" checked /> <span>Central Asia Estimates</span></label>
+          <label class="toggle"><input type="checkbox" id="chkProxies" checked /> <span>Archaeological Sites</span></label>
+          <label class="toggle"><input type="checkbox" id="chkUncertainty" checked /> <span>Historical Uncertainty</span></label>
+          <label class="toggle"><input type="checkbox" id="chkHydraulic" /> <span>Irrigation &amp; Canals</span></label>
+          <label class="toggle"><input type="checkbox" id="chkIndoSinic" /> <span>Indo-Sinic Influence</span></label>
+          <label class="toggle"><input type="checkbox" id="chkOrganism" /> <span>Resource &amp; Crop Flows</span></label>
+          <label class="toggle"><input type="checkbox" id="chkHouses" /> <span>Dynasties &amp; Archives</span></label>
+          <label class="toggle"><input type="checkbox" id="chkPFResid" /> <span>Model Residuals</span></label>
+          <label class="toggle"><input type="checkbox" id="chkMeso" /> <span>Town Demographics</span></label>
+          <div style="margin-top:4px;">
+            <div class="panel-title" style="margin-bottom:4px;">ESTIMATION VIEW</div>
+            <select id="caViewMode" class="select">
+              <option value="integrated">Integrated (Fill Gaps)</option>
+              <option value="statehood">Statehood Probability</option>
+              <option value="uncertainty">Uncertainty Band</option>
+              <option value="gap">Data Gap vs Estimate</option>
+            </select>
+          </div>
+        </div>
+      </details>
     </aside>
 
-    <!-- Right Inspector Panel: ACTIVE POLITIES pinned at top so hover changes NEVER make the list jump! -->
+    <!-- Right Inspector Panel -->
     <aside class="hud-right" id="inspector">
-      <div class="panel-title">ACTIVE POLITIES</div>
-      <div id="polityLegend" class="pol-legend" style="max-height:205px;overflow-y:auto;"></div>
+      <div class="panel-title">POLITIES IN VIEW</div>
+      <div id="polityLegend" class="pol-legend" style="max-height:175px;overflow-y:auto;"></div>
       <div class="panel-sep"></div>
-      <div class="panel-title">INSPECTOR</div>
+      <div class="panel-title">LOCATION INSPECTOR</div>
       <div id="inspContent" class="insp-body">
-        Hover or click any location on the map to inspect terrain, polity, Central Asia in-painting confidence, or plague risk.
+        Hover or click anywhere on Earth to inspect its terrain, ruling polity, urban history, and local architecture.
       </div>
     </aside>
 
     <!-- Bottom Timeline Bar -->
     <footer class="hud-bottom">
       <div class="time-controls">
-        <button id="btnStepBack" class="btn-icon" title="Step back">◀</button>
+        <button id="btnStepBack" class="btn-icon" title="Previous decade">◀</button>
         <button id="btnPlay" class="btn-play">▶ Play</button>
-        <button id="btnStepFwd" class="btn-icon" title="Step forward">▶</button>
-        <button id="btnSpeed" class="btn-sm">1×</button>
-        <button id="btnLogTime" class="btn-sm" title="Adaptive pacing: scales playback speed by actual rate of political & urban change per decade">Auto</button>
+        <button id="btnStepFwd" class="btn-icon" title="Next decade">▶</button>
+        <button id="btnSpeed" class="btn-sm" title="Playback speed">1×</button>
+        <button id="btnLogTime" class="btn-sm" title="Adaptive pacing: slows down during rapid historical change">Auto</button>
       </div>
 
       <div class="scrubber-wrap">
         <div class="year-display" id="yearDisplay">100 CE</div>
-        <input type="range" id="timeSlider" min="0" max="250" value="58" />
+        <input type="range" id="timeSlider" min="0" max="250" value="58" aria-label="Historical year" />
       </div>
 
       <div class="legend" id="legend"></div>
@@ -139,7 +149,7 @@
     <div style="position:relative;width:min(1120px,96vw);height:min(760px,90vh);background:#1b1f18;border:1px solid #525947;border-radius:12px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,0.75);display:flex;flex-direction:column;">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:rgba(20,24,18,0.96);border-bottom:1px solid #3f4638;color:#f3ebd3;font-family:Inter,system-ui,sans-serif;">
         <div>
-          <span id="cityPlateTitle" style="font-size:15px;font-weight:700;letter-spacing:0.3px;">Historical City Plate</span>
+          <span id="cityPlateTitle" style="font-size:15px;font-weight:700;letter-spacing:0.3px;">Historical City Plan</span>
           <span id="cityPlateSub" style="font-size:11px;color:#b8b29b;margin-left:10px;">1:10,000 True Scale</span>
         </div>
         <button id="btnCloseCityPlate" style="background:#2d3428;color:#fde68a;border:1px solid #5c6650;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;">✕ Close</button>
@@ -148,7 +158,7 @@
     </div>
   </div>
   <script src="osm_tile_engine.js?v=3"></script>
-<script src="gl_terrain.js?v=27"></script>
-<script src="app.js?v=149"></script>
+  <script src="gl_terrain.js?v=37"></script>
+  <script src="app.js?v=158"></script>
 </body>
 </html>
