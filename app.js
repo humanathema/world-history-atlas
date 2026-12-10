@@ -1776,35 +1776,43 @@ class AtlasApp {
     }
 
     // Active conquest / organic growth corridors (orient from existing polity node -> newly acquired city!)
-    // Animate BOTH conquests AND new network node formation STRICTLY along actual persistent globalBackbone edges
-    // (never phantom allEdges starbursts!), picking the single strongest persistent corridor into each emerging/conquered node!
+    // Animate EVERY newly forming or conquered persistent globalBackbone edge (including multi-edge closures & newly emerging polities!)
+    // so NO new network edge pops in without first growing smoothly from 0% -> 100%!
     const conquests = []; // [e, pid, reverseFlag]
-    const bestConqForTarget = new Map(); // targetNode -> [cost, e, pid, rev]
+    const seenConqEdge = new Set();
     const nextYr = yr + 10;
     for (let i = 0; i < globalBackbone.length; i++) {
-      const [e, cost] = globalBackbone[i];
+      const [e] = globalBackbone[i];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
-      if (e[3] && e[2] > 10) continue;
+      if (e[3] && e[2] > 12) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
-      // Case 1: Territory conquest or expansion into a previously stateless node along globalBackbone
-      // Case 2: Newly founded/awakened city node inside an existing polity (!activeNode -> nextActive)
-      const uNew = !activeNode[u] && (this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr);
-      const vNew = !activeNode[v] && (this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr);
-      if (pu > 0 && ((pu !== pv && nextPv === pu) || (vNew && activeNode[u] && nextPv === pu))) {
-        const cur = bestConqForTarget.get(v);
-        if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, pu, false]);
-      } else if (pv > 0 && ((pu !== pv && nextPu === pv) || (uNew && activeNode[v] && nextPu === pv))) {
-        const cur = bestConqForTarget.get(u);
-        if (!cur || cost < cur[0]) bestConqForTarget.set(u, [cost, e, pv, true]);
-      } else if (pu === 0 && pv === 0 && nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
-        const cur = bestConqForTarget.get(v);
-        if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, nextPu, false]);
+      const ek = u < v ? u * 65536 + v : v * 65536 + u;
+      if (seenConqEdge.has(ek)) continue;
+      const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
+      const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
+      if (!uNextActive || !vNextActive) continue;
+      const uNew = !activeNode[u] && uNextActive;
+      const vNew = !activeNode[v] && vNextActive;
+      // Already an active same-polity edge in this decade -> already drawn in static network
+      const alreadyOwned = pu > 0 && pu === pv && activeNode[u] && activeNode[v];
+      if (alreadyOwned) continue;
+      // Will become an active same-polity edge on the NEXT decade -> animate its organic growth along this exact edge!
+      if (nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
+        seenConqEdge.add(ek);
+        if (pu === nextPu && activeNode[u]) {
+          conquests.push([e, nextPu, false]); // grow u -> v
+        } else if (pv === nextPu && activeNode[v]) {
+          conquests.push([e, nextPu, true]);  // grow v -> u
+        } else if (uNew || vNew || (pu === 0 && pv === 0)) {
+          // Brand-new polity or twin-node emergence: grow from older/higher-urbanization node outward!
+          const rev = (this.world.nodes[v].u0 || 0) > (this.world.nodes[u].u0 || 0);
+          conquests.push([e, nextPu, rev]);
+        }
       }
     }
-    for (const [, e, pid, rev] of bestConqForTarget.values()) conquests.push([e, pid, rev]);
 
     const rgbByPid = new Map();
     for (let i = 0; i < networks.length; i++) rgbByPid.set(networks[i].pid, networks[i].rgb);
@@ -6282,10 +6290,11 @@ class AtlasApp {
     ctx.lineJoin = "round";
     for (let i = 0; i < cache.conquests.length; i++) {
       const [e, pid, rev] = cache.conquests[i];
-      if (isCentersC && (e[3] === "sea" || e[4] === 1)) continue;
+      const isSeaE = Boolean(e[3] === "sea" || e[3] === 1 || e[4] === 1);
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
-      if (isCentersC && Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat) > 4.5) continue;
+      const degSpan = Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat);
+      if (isCentersC && degSpan > (isSeaE ? 9.5 : 13.5)) continue;
       const poly = e[5];
       const pts = [];
       if (poly && poly.length >= 2) {
@@ -6318,16 +6327,18 @@ class AtlasApp {
         acc += seg;
       }
       const rawRgb = cache.rgbByPid.get(pid) || [255, 200, 100];
-      const rgb = (isCentersC && this.zoom < 10.5)
+      const rgb = isCentersC
         ? this.getLineageColor(pid, this.world.polities[pid]?.name || "", nu.lon, nu.lat)
         : rawRgb;
       const lwG = Math.max(1.3, 1.55 * zScale);
+      if (isSeaE) ctx.setLineDash([4, 4]);
       ctx.lineWidth = lwG + 1.8;
       ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
       ctx.stroke();
       ctx.lineWidth = lwG;
       ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)}, ${Math.min(255, rgb[1] + 55)}, ${Math.min(255, rgb[2] + 55)}, ${(0.95 * baseAlpha).toFixed(2)})`;
       ctx.stroke();
+      if (isSeaE) ctx.setLineDash([]);
       // Luminous frontier tip pulse (makes active expansion immediately legible!)
       const tipR = Math.max(1.8, lwG * 0.95);
       ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 105)}, ${Math.min(255, rgb[1] + 105)}, ${Math.min(255, rgb[2] + 105)}, ${(0.96 * baseAlpha).toFixed(2)})`;
@@ -8611,10 +8622,13 @@ class AtlasApp {
       ["Gandhara / Dardic / Pashtun",        -1800,   600, 34.2, 71.8, 33.5, 68.5, 1.8, 3.2, 10, 22, [216,154,96], 229, null, [-150, 450, "admixture", [202,138,80]]],
       ["Western Iranic (Media/Persis)",      -2200,  -550, 34.8, 48.5, 30.0, 52.8, 2.4, 4.0, 12, 24, [228,176,84], 233, null, [-1600, -900, "admixture", [251,113,133]]],
       ["Eastern Iranic (Sogdia/Bactria/Saka)",-1600,  750, 37.5, 67.0, 41.0, 65.5, 2.6, 5.2, 12, 26, [216,158,84], 239, null, [-200, 500, "elite_dominance", [202,138,80]]],
-      // Anatolian Neolithic Farmer Persistence & Expansion (-6800 -> -1600 BCE; GREENED to match the Anatolian Neolithic wave!)
-      ["Anatolian / Aegean Neolithic", -6800, -1800, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [152,222,74], 3,  null, null],
-      ["Starčevo / Vinča Farmers",     -6200, -1600, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [148,218,72], 5,  null, [-3200, -2000, "admixture", [244,63,94]]],
-      ["LBK & Cardial Farmers",        -5600, -1600, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [144,214,72], 7,  null, [-2900, -1900, "admixture", [244,63,94]]],
+      // Anatolian Neolithic Farmer Persistence & Seamless Yamnaya Admixture -> Bronze Age / Germanic / Celtic Continuum!
+      // Green Anatolian Neolithic [148,218,72] + Crimson Yamnaya [244,63,94] -> Warm Amber-Ochre [196,144,84] (Corded Ware / Germanic!)
+      ["Anatolian / Aegean Neolithic", -6800, -1400, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [152,222,74], 3,  null, null],
+      ["Starčevo / Vinča Farmers",     -6200, -1100, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [148,218,72], 5,  null, [-3200, -1600, "admixture", [244,63,94]]],
+      ["LBK & Cardial Farmers",        -5600, -1100, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [144,214,72], 7,  null, [-2900, -1600, "admixture", [244,63,94]]],
+      // Direct Anatolian-Farmer + Yamnaya-Steppe Synthesis bridging seamlessly into Urnfield/Hallstatt & Jastorf Germanic (ZERO gap!)
+      ["Corded Ware & Únětice Bronze", -2700,  -550, 51.8, 16.5, 52.8,  9.8, 2.2, 5.2, 12, 26, [196,144,84], 9,  null, null],
       // Green Sahara Pastoral Hubs & Full Radial Dispersal (North -> Maghreb/Amazigh, East -> Nile/Kush, South -> Sahel/Mali/Nok!)
       ["Green Sahara (Takarkori/Fezzan)",-8500,-3000, 24.8, 10.5, 26.5, 14.5, 2.8, 6.5, 10, 24, [156,192,126], 161, ["sahara_pump_nile", 0], null],
       ["Mega-Lake Chad & Wadi Howar",  -8000, -2400, 15.5, 15.5, 17.2, 24.5, 2.6, 6.5, 10, 22, [148,188,134], 163, ["sahara_pump_nile", 1], null],
@@ -8633,17 +8647,17 @@ class AtlasApp {
       ["Nordic Bronze Age",            -2100,  -550, 55.6, 11.2, 58.6, 14.5, 2.0, 4.0,  8, 18, [168,158,118], 11, null, null],
       ["Old Norse Petty Kingdoms",      -550,   920, 56.2, 10.6, 60.2, 16.5, 2.4, 5.4, 14, 28, [148,176,204], 17, ["viking_varangian", 0], null],
       ["West Norse Fjords",             -300,   920, 58.4,  6.5, 62.5,  8.5, 2.2, 3.6,  8, 18, [144,174,206], 19, ["viking_varangian", 1], null],
-      // Germanic Continuum: Jastorf -> Elbe-Germanic & Wielbark/Przeworsk -> Germanic Völkerwanderung
-      ["Jastorf Germanic",              -600,   -50, 53.8, 10.4, 51.8, 11.2, 1.6, 3.4, 12, 22, [176,162,116], 23, null, null],
-      ["Elbe-Germanic & Suebi",         -100,   380, 52.4, 10.4, 49.8, 11.0, 1.5, 3.4, 16, 26, [184,158,112], 37, ["germanic_volker", 0], [350, 430, "elite_dominance", [244,114,82]]],
-      ["Wielbark / Przeworsk",           -80,   390, 53.2, 18.0, 50.2, 20.5, 1.6, 3.6, 15, 24, [188,154,108], 51, ["germanic_volker", 1], [360, 420, "elite_dominance", [244,114,82]]],
+      // Germanic Continuum: Corded Ware/Únětice -> Jastorf -> Elbe-Germanic & Wielbark/Przeworsk (true Anatolian-Green + Yamnaya-Crimson amber-ochre blend!)
+      ["Jastorf Germanic",              -650,   -50, 53.8, 10.4, 51.8, 11.2, 1.6, 3.4, 12, 22, [196,144,84], 23, null, null],
+      ["Elbe-Germanic & Suebi",         -100,   380, 52.4, 10.4, 49.8, 11.0, 1.5, 3.4, 16, 26, [198,144,84], 37, ["germanic_volker", 0], [350, 430, "elite_dominance", [244,114,82]]],
+      ["Wielbark / Przeworsk",           -80,   390, 53.2, 18.0, 50.2, 20.5, 1.6, 3.6, 15, 24, [202,140,84], 51, ["germanic_volker", 1], [360, 420, "elite_dominance", [244,114,82]]],
       // Balto-Slavic Continuum: Forest -> Zarubintsy/Kiev -> Prague-Korchak Early Slavs
-      ["Balto-Slavic Forest",          -1600,  -250, 53.6, 25.8, 52.4, 27.4, 1.8, 4.2,  8, 14, [146,168,142], 67, null, null],
-      ["Zarubintsy / Kiev Culture",     -250,   520, 52.2, 28.4, 50.8, 29.8, 1.8, 4.0, 12, 22, [140,172,146], 83, ["slavic_exp", 0], [370, 450, "admixture", [218,162,102]]],
-      ["Prague-Korchak Slavs",           420,   865, 51.4, 24.5, 51.8, 18.5, 2.0, 5.0, 16, 26, [132,174,152], 97, ["slavic_exp", 1], [820, 882, "elite_dominance", [56,189,248]]],
-      // Celtic Continuum: Urnfield/Hallstatt -> La Tène Oppida
-      ["Urnfield / Hallstatt",         -1300,  -450, 48.2, 10.6, 47.8,  7.6, 1.7, 3.8, 12, 20, [154,168,128], 113, ["celtic_latene", 0], null],
-      ["La Tène Oppida",                -480,   -30, 48.0,  5.2, 48.6,  2.2, 1.9, 4.4, 15, 24, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
+      ["Balto-Slavic Forest",          -1600,  -250, 53.6, 25.8, 52.4, 27.4, 1.8, 4.2,  8, 14, [164,166,112], 67, null, null],
+      ["Zarubintsy / Kiev Culture",     -250,   520, 52.2, 28.4, 50.8, 29.8, 1.8, 4.0, 12, 22, [156,170,122], 83, ["slavic_exp", 0], [370, 450, "admixture", [218,162,102]]],
+      ["Prague-Korchak Slavs",           420,   865, 51.4, 24.5, 51.8, 18.5, 2.0, 5.0, 16, 26, [144,174,136], 97, ["slavic_exp", 1], [820, 882, "elite_dominance", [56,189,248]]],
+      // Celtic Continuum: Urnfield/Hallstatt -> La Tène Oppida (slightly higher Anatolian Neolithic green + Yamnaya crimson -> warm olive-ochre!)
+      ["Urnfield / Hallstatt",         -1300,  -450, 48.2, 10.6, 47.8,  7.6, 1.7, 3.8, 12, 20, [172,168,90], 113, ["celtic_latene", 0], null],
+      ["La Tène Oppida",                -480,   -30, 48.0,  5.2, 48.6,  2.2, 1.9, 4.4, 15, 24, [168,172,94], 131, null, [-120, -30, "admixture", [112,172,242]]],
       ["Finno-Ugric Taiga",            -1800,  1100, 60.0, 34.0, 59.4, 40.5, 2.2, 6.5,  7, 13, [144,158,164], 149, null, null],
     ];
 
