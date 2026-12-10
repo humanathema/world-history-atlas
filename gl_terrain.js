@@ -225,13 +225,11 @@
       ivec2 bid = ivec2(floor(stP));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      float stW = mix(0.082, 0.066, dNorm);
-      if (dBvd < 0.056) {
-        mat = 4; // Primary bright pale-stone town boulevard / high street (matches regional roads!)
-        return 0.0;
-      }
+      float stW = mix(0.088, 0.072, dNorm);
+      // Clean unified residential lanes (no unconstrained fat white dBvd streaks that chop off at Voronoi district seams!
+      // Real arterial boulevards are supplied continuously by osm_regional_roads.json & metro_density!)
       if (dSt < stW) {
-        mat = 3; // Quieter secondary residential street
+        mat = 3; // Residential street
         return 0.0;
       }
       // ~14% of historic blocks are open cream piazzas / markets or terraced gardens
@@ -933,8 +931,9 @@
     float dAng = mix(randAngM, uMorphParams.x, smoothstep(0.45, 0.85, clamp(uMorphParams.y, 0.0, 1.0)));
     float dSeed = hash2(mCid.x, mCid.y, 751);
 
-    // Tier-1 Corridor-Aligned Town High Street Spine (aligns with incoming regional roads & uses identical pale-stone/white curb styling!)
-    if (uPot > 0.20 && zoom >= 95.0) {
+    // Tier-1 synthetic cFrame.y white bar disabled (eliminates disconnected white strips slicing across regional towns;
+    // real connected arterial skeletons come from osm_regional_roads.json & metro_density!)
+    if (false && uPot > 0.20 && zoom >= 95.0) {
       float spCoord = cFrame.y * 5.2 + (fbm2 - 0.5) * 0.16;
       float dSpine = abs(fract(spCoord) - 0.5);
       float spW = clamp(1.75 * uPixStep / max(zoom / 5.2, 1.0), 0.012, 0.036);
@@ -1194,7 +1193,9 @@
       tiltCos = cos(uTiltDeg * 0.01745329);
       // Scale mountain relief proportionally with zoom (zero crazy spikes when zoomed out to whole globe!)
       float mtnLiftPx = clamp((uZoom - 2.0) * 0.48, 0.0, 38.0) * tiltCos;
-      float bldgLiftPx = clamp((uZoom - 220.0) * 0.028, 0.0, 26.0) * tiltCos;
+      // Disable noisy single-pixel building raymarching (eliminated vertical dripping needles on Manhattan & dense cities;
+      // mountain relief & world monuments still extrude cleanly in 2.5D while buildings use crisp NW-lit cast shadows!)
+      float bldgLiftPx = 0.0;
       float maxLiftPx = max(mtnLiftPx, bldgLiftPx);
       if (maxLiftPx >= 1.5) {
         float stepPx = max(uPixStep, maxLiftPx / 28.0);
@@ -2079,10 +2080,10 @@
                      (wL == 1 && wU == 1) || (wR == 1 && wD == 1) ||
                      (wL == 1 && wD == 1) || (wR == 1 && wU == 1);
         }
-        // Crisp organic block-clustered texel handoff (eliminates ghostly 50% semi-transparent overlapping roofs at the seam!)
-        float tNorm = clamp((rDist - 0.54) / 0.44, 0.0, 1.0);
-        float cMask = sNoise(float(hx) * 0.11, float(hy) * 0.11, 1.0, 823) * 0.72 + hash2(hx, hy, 829) * 0.28;
-        float edgeFade = (isLandmark || isBridge || tNorm <= 0.0) ? 1.0 : (cMask > tNorm ? 1.0 : 0.0);
+        // Smooth feathered core-to-suburb handoff (eliminates hard olive-green moat around Manhattan/London/Rome city_hf!)
+        float tNorm = clamp((rDist - 0.56) / 0.42, 0.0, 1.0);
+        float cMask = sNoise(float(hx) * 0.09, float(hy) * 0.09, 1.0, 823) * 0.65 + 0.35;
+        float edgeFade = (isLandmark || isBridge || tNorm <= 0.0) ? 1.0 : clamp((cMask - tNorm) * 3.8, 0.0, 1.0);
         float coreVis = clamp((uZoom - 40.0) / 50.0, 0.0, 1.0);
         float eraCut = uCoreParams.x * 255.0;
         float peakCut = uCoreParams.z * 255.0;

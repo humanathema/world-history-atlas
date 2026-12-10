@@ -1457,7 +1457,7 @@ class AtlasApp {
       }
       cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
 
-      const STRETCH = 2.15;
+      const STRETCH = 1.55; // Continuous branching & recombining coastal/valley loops (eliminates spiky MST fragments!)
       const dArr = new Float64Array(Nnodes);
       const sArr = new Int32Array(Nnodes);
       let stamp = 0;
@@ -8184,7 +8184,7 @@ class AtlasApp {
     );
     const zoomFade = this.zoom <= 9.5 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 9.5) / 5.5);
     if (zoomFade <= 0.02) return;
-    const phase = (performance.now() * 0.00035) % 1.0;
+    const phase = (performance.now() * 0.00028) % 1.0;
     const polPix = this.curPolGrid;
     const isStateOccupied = (lat, lon) => {
       if (!polPix) return false;
@@ -8192,105 +8192,171 @@ class AtlasApp {
       const gy = Math.round(((lat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1));
       if (gx < 0 || gx >= this.cols || gy < 0 || gy >= this.rows) return false;
       const pid = polPix[gy * this.cols + gx];
-      return pid > 0 && pid < 9000; // Real territorial state subsumes hinterland pockets
+      return pid > 0 && pid < 9000;
     };
 
     ctx.save();
-    // 1. HINTERLAND MATERIAL-CULTURE & TRIBAL VILLAGE POCKETS (continuous demographic evolution before migrations!)
-    //    [name, y0, y1, lat0, lon0, lat1, lon1, spreadLat, spreadLon, popMin, popMax, rgb, seed]
+    // 0. Subtle Pre-Imperial River & Amber/Tin Trade Threads tying Northern Europe into the Mediterranean Network
+    if (yr >= -1600 && yr <= 550) {
+      const protoRoutes = [
+        [-1600, 450, [[55.5,10.2],[52.5,13.4],[48.1,16.9],[45.6,13.8]]], // Amber Road (Jutland -> Elbe -> Carnuntum -> Adriatic)
+        [ -750,  50, [[43.3, 5.4],[45.8, 4.8],[48.6, 7.7],[50.9, 6.9]]], // Rhône-Rhine Wine/Tin Corridor (Massalia -> Gaul -> Rhine)
+        [ -650, 550, [[51.5,30.5],[48.5,32.0],[46.7,31.9]]],             // Dnieper-Black Sea Corridor (Forest-Steppe -> Olbia)
+      ];
+      ctx.lineWidth = 0.85;
+      ctx.setLineDash([3, 5]);
+      ctx.strokeStyle = `rgba(196, 178, 138, ${(0.24 * zoomFade).toFixed(3)})`;
+      ctx.beginPath();
+      for (const [ry0, ry1, rpts] of protoRoutes) {
+        if (yr < ry0 || yr > ry1) continue;
+        const p0 = ll2s(rpts[0][0], rpts[0][1]);
+        if (!Number.isFinite(p0[0])) continue;
+        ctx.moveTo(p0[0], p0[1]);
+        for (let k = 1; k < rpts.length; k++) {
+          const pk = ll2s(rpts[k][0], rpts[k][1]);
+          if (Number.isFinite(pk[0])) ctx.lineTo(pk[0], pk[1]);
+        }
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 1. QUIET EARTHY HINTERLAND SETTLEMENTS (river-valley anchored, NO neon fireflies!)
+    //    Visibly seeded by earlier waves, feed demographic "juice" into launching waves, and shift color by ABC mechanism on contact!
+    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nMin, nMax, rgb, seed, launchFeed, incomingMix]
+    //    launchFeed: [yStart, yEnd, dstLat, dstLon, waveRgb]  |  incomingMix: [yStart, yEnd, mech, inRgb]
     const hinterlands = [
-      // Germanic Continuum: Nordic Bronze Age -> Jastorf -> Elbe-Germanic & Wielbark/Przeworsk -> Völkerwanderung
-      ["Nordic Bronze Age",        -1800,  -550, 56.2, 10.6, 55.2, 11.4, 2.2, 4.2,  8, 16, [186,214,132], 11],
-      ["Jastorf Germanic",          -600,   -50, 53.6, 10.4, 52.2, 11.2, 2.1, 4.4, 14, 26, [196,218,124], 23],
-      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.8, 50.2, 10.6, 2.0, 4.0, 20, 34, [218,186,108], 37],
-      ["Wielbark / Przeworsk",       -80,   390, 52.8, 18.2, 50.8, 20.5, 2.2, 4.6, 18, 32, [224,174,102], 51],
-      // Balto-Slavic Continuum: Trzciniec/Milograd -> Zarubintsy/Kiev -> Prague-Korchak Early Slavs
-      ["Balto-Slavic Forest",      -1600,  -250, 53.4, 25.8, 52.8, 27.2, 2.4, 5.2,  8, 16, [132,204,174], 67],
-      ["Zarubintsy / Kiev Culture", -250,   480, 51.8, 28.5, 51.2, 29.8, 2.3, 5.0, 14, 28, [118,214,178], 83],
-      ["Prague-Korchak Slavs",       420,   720, 50.8, 23.5, 51.6, 17.8, 2.5, 5.8, 20, 34, [104,218,186], 97],
-      // Celtic Continuum: Urnfield -> Hallstatt -> La Tène Oppida (subsumed automatically as Rome expands!)
-      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.8, 47.8,  7.5, 2.1, 4.8, 14, 26, [116,196,154], 113],
-      ["La Tène Oppida",            -480,   -30, 48.0,  4.8, 48.6,  2.5, 2.4, 5.6, 20, 32, [108,204,148], 131],
-      // Northern Finno-Ugric Forest-Taiga Communities
-      ["Finno-Ugric Taiga",        -1800,  1100, 60.2, 34.0, 59.4, 41.0, 2.8, 8.0,  8, 16, [138,182,196], 149],
+      ["Nordic Bronze Age",        -1800,  -550, 56.0, 10.4, 55.2, 11.0, 1.8, 3.4,  8, 14, [168,158,118], 11, null, null],
+      ["Jastorf Germanic",          -600,   -50, 53.4, 10.4, 52.3, 11.0, 1.8, 3.6, 12, 22, [176,162,116], 23, null, null],
+      ["Elbe-Germanic & Suebi",     -100,   380, 51.8, 10.6, 50.6, 10.8, 1.7, 3.5, 18, 28, [184,158,112], 37, [150, 380, 48.2, 14.0, [245,158,11]], [350, 430, "elite_dominance", [244,114,82]]],
+      ["Wielbark / Przeworsk",       -80,   390, 52.6, 18.2, 51.0, 20.0, 1.8, 3.8, 16, 26, [188,154,108], 51, [160, 390, 46.5, 22.0, [245,158,11]], [360, 420, "elite_dominance", [244,114,82]]],
+      ["Balto-Slavic Forest",      -1600,  -250, 53.2, 25.8, 52.8, 27.0, 2.0, 4.4,  8, 14, [146,168,142], 67, null, null],
+      ["Zarubintsy / Kiev Culture", -250,   490, 51.8, 28.5, 51.3, 29.6, 1.9, 4.2, 12, 24, [140,172,146], 83, [440, 520, 50.5, 23.0, [52,211,153]], [370, 450, "admixture", [218,162,102]]],
+      ["Prague-Korchak Slavs",       420,   865, 51.0, 23.8, 52.0, 28.5, 2.2, 5.2, 18, 30, [132,174,152], 97, [480, 740, 48.0, 18.0, [52,211,153]], [820, 882, "elite_dominance", [56,189,248]]],
+      ["Urnfield / Hallstatt",     -1300,  -450, 48.2, 10.6, 47.9,  7.8, 1.8, 4.0, 12, 22, [154,168,128], 113, [-550, -400, 47.5, 3.5, [16,185,129]], null],
+      ["La Tène Oppida",            -480,   -30, 48.1,  4.8, 48.5,  2.8, 2.0, 4.6, 16, 26, [148,170,132], 131, null, [-120, -30, "admixture", [112,172,242]]],
+      ["Finno-Ugric Taiga",        -1800,  1100, 60.0, 34.0, 59.4, 40.5, 2.2, 6.5,  7, 13, [144,158,164], 149, null, null],
     ];
 
-    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed] of hinterlands) {
+    for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nMin, nMax, rgb, seed, launchFeed, inMix] of hinterlands) {
       if (yr < y0 || yr > y1) continue;
       const t = Math.max(0, Math.min(1, (yr - y0) / Math.max(1, y1 - y0)));
       const fade = Math.min(1.0, (yr - y0) / 140.0, (y1 - yr) / 140.0);
       const cLat = la0 + (la1 - la0) * t;
       const cLon = lo0 + (lo1 - lo0) * t;
       const nPockets = Math.round(nMin + (nMax - nMin) * Math.pow(t, 0.75));
+      // Mechanism-driven color interaction when an incoming wave contacts these settlements!
+      let coreRgb = rgb, ringRgb = rgb, mixFrac = 0.0, mech = null;
+      if (inMix && yr >= inMix[0] && yr <= inMix[1]) {
+        mixFrac = Math.min(1.0, (yr - inMix[0]) / Math.max(1, inMix[1] - inMix[0]));
+        mech = inMix[2];
+        const inR = inMix[3];
+        if (mech === "elite_dominance") {
+          ringRgb = [
+            Math.round(rgb[0] * (1 - mixFrac) + inR[0] * mixFrac),
+            Math.round(rgb[1] * (1 - mixFrac) + inR[1] * mixFrac),
+            Math.round(rgb[2] * (1 - mixFrac) + inR[2] * mixFrac),
+          ];
+        } else if (mech === "admixture") {
+          const mf = mixFrac * 0.55;
+          coreRgb = [Math.round(rgb[0] * (1 - mf) + inR[0] * mf), Math.round(rgb[1] * (1 - mf) + inR[1] * mf), Math.round(rgb[2] * (1 - mf) + inR[2] * mf)];
+          ringRgb = coreRgb;
+        } else {
+          coreRgb = [Math.round(rgb[0] * (1 - mixFrac) + inR[0] * mixFrac), Math.round(rgb[1] * (1 - mixFrac) + inR[1] * mixFrac), Math.round(rgb[2] * (1 - mixFrac) + inR[2] * mixFrac)];
+          ringRgb = coreRgb;
+        }
+      }
       const pts = [];
       for (let k = 0; k < nPockets; k++) {
         const h1 = hash2(seed, k * 7 + 1, 521) - 0.5;
         const h2 = hash2(seed, k * 7 + 2, 547) - 0.5;
         const h3 = hash2(seed, k * 7 + 3, 577);
-        // Gentle local shifting of village pockets over centuries (swidden/hamlet mobility)
-        const drift = Math.sin(t * 6.28 + k * 1.7) * 0.28;
-        const pLat = cLat + h1 * sLa * 1.85 + drift * 0.45;
-        const pLon = cLon + h2 * sLo * 1.85 + Math.cos(t * 5.0 + k) * 0.35;
+        // Anchored river-valley farmsteads (minimal local Wanderniederlassung drift — NO frantic orbiting!)
+        const pLat = cLat + h1 * sLa * 1.7;
+        const pLon = cLon + h2 * sLo * 1.7;
         if (isStateOccupied(pLat, pLon)) continue;
         const [sx, sy] = ll2s(pLat, pLon);
         if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
         pts.push([sx, sy, h3]);
       }
       if (pts.length < 3) continue;
-      // Faint inter-village track threads connecting nearby hinterland pockets
-      ctx.lineWidth = 0.75;
-      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.18 * fade * zoomFade).toFixed(3)})`;
+      // Quiet local inter-hamlet paths inside the cluster
+      ctx.lineWidth = 0.65;
+      ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.16 * fade * zoomFade).toFixed(3)})`;
       ctx.beginPath();
       for (let i = 0; i < pts.length; i++) {
         for (let j = i + 1; j < pts.length; j++) {
           const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
-          if (d < 26 * Math.min(1.6, 0.7 + this.zoom * 0.14)) {
+          if (d < 22 * Math.min(1.5, 0.7 + this.zoom * 0.13)) {
             ctx.moveTo(pts[i][0], pts[i][1]);
             ctx.lineTo(pts[j][0], pts[j][1]);
           }
         }
       }
       ctx.stroke();
-      // Soft growing village/confederation micro-pockets
+
+      // Outgoing demographic filaments ("juice") feeding from growing hinterland pockets into launching migration waves!
+      if (launchFeed && yr >= launchFeed[0] && yr <= launchFeed[1]) {
+        const lfFade = Math.min(1.0, (yr - launchFeed[0]) / 45.0, (launchFeed[1] - yr) / 45.0);
+        const [tx, ty] = ll2s(launchFeed[2], launchFeed[3]);
+        const lRgb = launchFeed[4];
+        if (Number.isFinite(tx) && lfFade > 0.05) {
+          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = `rgba(${lRgb[0]},${lRgb[1]},${lRgb[2]},${(0.32 * lfFade * zoomFade).toFixed(3)})`;
+          ctx.beginPath();
+          for (let i = 0; i < Math.min(pts.length, 6); i++) {
+            const [px, py] = pts[i];
+            const mx = (px + tx) * 0.5 + (i % 2 === 0 ? 8 : -8);
+            const my = (py + ty) * 0.5;
+            ctx.moveTo(px, py);
+            ctx.quadraticCurveTo(mx, my, tx, ty);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // Quiet, earthy settlement specks (NO neon radial halos!)
       for (let i = 0; i < pts.length; i++) {
         const [sx, sy, sz] = pts[i];
-        const r = Math.max(1.4, (1.5 + sz * 1.8 + t * 0.9) * Math.min(1.5, 0.7 + this.zoom * 0.14));
-        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.22 * fade * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, r * 2.1, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 35)},${Math.min(255, rgb[1] + 35)},${Math.min(255, rgb[2] + 25)},${(0.72 * fade * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, r * 0.75, 0, Math.PI * 2); ctx.fill();
+        const r = Math.max(1.1, (1.15 + sz * 1.15 + t * 0.55) * Math.min(1.4, 0.7 + this.zoom * 0.12));
+        if (mech === "elite_dominance" && mixFrac > 0.15) {
+          // Outer ring shifts to incoming elite lineage while inner core keeps local substrate color!
+          ctx.strokeStyle = `rgba(${ringRgb[0]},${ringRgb[1]},${ringRgb[2]},${(0.70 * fade * zoomFade).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.arc(sx, sy, r + 1.0, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.54 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
       }
-      if (this.opts.labels && this.zoom >= 2.4 && fade > 0.35) {
+      if (this.opts.labels && this.zoom >= 3.0 && fade > 0.40) {
         const [lx, ly] = ll2s(cLat, cLon);
         if (Number.isFinite(lx) && lx > 40 && lx < W - 40 && ly > 28 && ly < H - 28 && !isStateOccupied(cLat, cLon)) {
-          ctx.font = "italic 600 9.5px Inter, system-ui, sans-serif";
+          ctx.font = "italic 500 9px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
-          ctx.lineWidth = 2.6;
-          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.82 * fade * zoomFade).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.72 * fade * zoomFade).toFixed(3)})`;
           ctx.strokeText(nm, lx, ly);
-          ctx.fillStyle = `rgba(${Math.min(255, rgb[0] + 40)},${Math.min(255, rgb[1] + 40)},${Math.min(255, rgb[2] + 35)},${(0.86 * fade * zoomFade).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${Math.min(255, coreRgb[0] + 45)},${Math.min(255, coreRgb[1] + 45)},${Math.min(255, coreRgb[2] + 40)},${(0.72 * fade * zoomFade).toFixed(3)})`;
           ctx.fillText(nm, lx, ly);
           ctx.textAlign = "left";
         }
       }
     }
 
-    // 2. STEPPE NOMADIC PASTORALIST SHIFTING CLUSTERS (-1100 BCE -> 1750 CE)
-    //    Rendered as gently drifting seasonal herd/camp swarms migrating westward across the Eurasian Steppe!
-    //    [name, y0, y1, lat0, lon0, lat1, lon1, sLat, sLon, nCamps, rgb, seed]
+    // 2. STEPPE NOMADIC PASTORALIST SHIFTING CLUSTERS (-1100 BCE -> 1750 CE) — Muted bronze-sand (no neon halos!)
     const nomads = [
-      ["Cimmerians",       -1100, -620, 47.8, 41.0, 46.2, 33.5, 2.2, 6.5, 16, [218,162, 92], 211],
-      ["Scythians",         -800, -200, 48.2, 46.0, 47.4, 32.0, 2.5, 8.5, 24, [232,172, 96], 227],
-      ["Saka & Massagetae", -750, -120, 44.5, 68.0, 42.8, 63.0, 2.8, 8.0, 20, [224,158, 88], 241],
-      ["Sarmatians",        -350,  360, 49.0, 56.0, 47.5, 36.0, 2.6, 9.5, 24, [228,154, 86], 257],
-      ["Xiongnu",           -250,  160, 46.8,104.0, 45.8, 92.0, 2.6, 9.0, 24, [236,142, 82], 271],
-      ["Huns",               340,  465, 48.2, 52.0, 47.2, 20.5, 2.2, 7.5, 22, [242,126, 78], 283],
-      ["Avars",              540,  796, 47.5, 46.0, 47.2, 19.5, 2.0, 5.5, 18, [232,148, 86], 293],
-      ["Göktürks",           550,  745, 46.5, 96.0, 45.5, 72.0, 2.8,12.0, 26, [236,162, 86], 307],
-      ["Khazars",            650,  969, 47.2, 46.5, 46.8, 42.5, 2.4, 6.5, 20, [224,174, 98], 317],
-      ["Pechenegs",          860, 1091, 48.2, 52.0, 46.6, 30.5, 2.2, 7.0, 18, [232,158, 92], 331],
-      ["Cumans / Kipchaks", 1040, 1240, 49.0, 62.0, 47.5, 36.0, 2.5,11.0, 24, [236,168, 96], 347],
-      ["Kazakh Steppe",     1465, 1750, 47.5, 68.0, 48.2, 64.0, 2.8,10.5, 20, [224,166, 96], 359],
+      ["Cimmerians",       -1100, -620, 47.8, 41.0, 46.2, 33.5, 2.0, 5.8, 14, [196,154, 96], 211],
+      ["Scythians",         -800, -200, 48.2, 46.0, 47.4, 32.0, 2.3, 7.8, 20, [206,160, 98], 227],
+      ["Saka & Massagetae", -750, -120, 44.5, 68.0, 42.8, 63.0, 2.5, 7.2, 18, [198,150, 92], 241],
+      ["Sarmatians",        -350,  360, 49.0, 56.0, 47.5, 36.0, 2.4, 8.5, 20, [204,148, 92], 257],
+      ["Xiongnu",           -250,  160, 46.8,104.0, 45.8, 92.0, 2.4, 8.2, 20, [212,140, 88], 271],
+      ["Huns",               340,  465, 48.2, 52.0, 47.2, 20.5, 2.0, 6.8, 18, [218,128, 84], 283],
+      ["Avars",              540,  796, 47.5, 46.0, 47.2, 19.5, 1.8, 5.0, 16, [208,144, 90], 293],
+      ["Göktürks",           550,  745, 46.5, 96.0, 45.5, 72.0, 2.5,11.0, 22, [212,154, 92], 307],
+      ["Khazars",            650,  969, 47.2, 46.5, 46.8, 42.5, 2.2, 5.8, 16, [202,162,102], 317],
+      ["Pechenegs",          860, 1091, 48.2, 52.0, 46.6, 30.5, 2.0, 6.2, 16, [208,150, 94], 331],
+      ["Cumans / Kipchaks", 1040, 1240, 49.0, 62.0, 47.5, 36.0, 2.3,10.0, 20, [212,158, 98], 347],
+      ["Kazakh Steppe",     1465, 1750, 47.5, 68.0, 48.2, 64.0, 2.5, 9.5, 18, [202,158, 98], 359],
     ];
 
     for (const [nm, y0, y1, la0, lo0, la1, lo1, sLa, sLo, nCamps, rgb, seed] of nomads) {
@@ -8299,32 +8365,28 @@ class AtlasApp {
       const fade = Math.min(1.0, (yr - y0) / 80.0, (y1 - yr) / 80.0);
       const cLat = la0 + (la1 - la0) * t;
       const cLon = lo0 + (lo1 - lo0) * t;
-      // Gentle seasonal north-south transhumance oscillation + westward pastoral drift
-      const seasonLat = Math.sin(phase * Math.PI * 2 + seed) * 0.42;
+      const seasonLat = Math.sin(phase * Math.PI * 2 + seed) * 0.35;
       for (let k = 0; k < nCamps; k++) {
         const h1 = hash2(seed, k * 5 + 1, 619) - 0.5;
         const h2 = hash2(seed, k * 5 + 2, 641) - 0.5;
         const h3 = hash2(seed, k * 5 + 3, 661);
-        const orbit = phase * Math.PI * 2 + k * 1.1;
-        const pLat = cLat + h1 * sLa * 1.7 + seasonLat * (0.5 + h3 * 0.5) + Math.sin(orbit) * 0.22;
-        const pLon = cLon + h2 * sLo * 1.7 + Math.cos(orbit) * 0.35;
+        const pLat = cLat + h1 * sLa * 1.6 + seasonLat * (0.5 + h3 * 0.5);
+        const pLon = cLon + h2 * sLo * 1.6;
         const [sx, sy] = ll2s(pLat, pLon);
         if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
-        const r = Math.max(1.5, (1.6 + h3 * 1.7) * Math.min(1.45, 0.72 + this.zoom * 0.13));
-        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.24 * fade * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, r * 2.2, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(255, 236, 192, ${(0.76 * fade * zoomFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, r * 0.65, 0, Math.PI * 2); ctx.fill();
+        const r = Math.max(1.1, (1.15 + h3 * 1.1) * Math.min(1.35, 0.72 + this.zoom * 0.12));
+        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.56 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
       }
-      if (this.opts.labels && this.zoom >= 2.2 && fade > 0.35) {
-        const [lx, ly] = ll2s(cLat + seasonLat * 0.3, cLon);
+      if (this.opts.labels && this.zoom >= 2.6 && fade > 0.40) {
+        const [lx, ly] = ll2s(cLat + seasonLat * 0.25, cLon);
         if (Number.isFinite(lx) && lx > 40 && lx < W - 40 && ly > 28 && ly < H - 28) {
-          ctx.font = "italic 700 10px Inter, system-ui, sans-serif";
+          ctx.font = "italic 600 9.5px Inter, system-ui, sans-serif";
           ctx.textAlign = "center";
-          ctx.lineWidth = 2.8;
-          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.84 * fade * zoomFade).toFixed(3)})`;
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.76 * fade * zoomFade).toFixed(3)})`;
           ctx.strokeText("🐎 " + nm, lx, ly);
-          ctx.fillStyle = `rgba(253, 224, 152, ${(0.90 * fade * zoomFade).toFixed(3)})`;
+          ctx.fillStyle = `rgba(232, 202, 146, ${(0.78 * fade * zoomFade).toFixed(3)})`;
           ctx.fillText("🐎 " + nm, lx, ly);
           ctx.textAlign = "left";
         }
@@ -10442,7 +10504,7 @@ class AtlasApp {
       // Smooth proportional exponential zoom (gentle on Mac trackpads, responsive on mouse wheels, ZERO giant jumps!)
       const clampedDy = Math.max(-140, Math.min(140, dy));
       const factor = Math.exp(-clampedDy * (e.ctrlKey ? 0.0085 : 0.0028));
-      const nextZoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
+      const nextZoom = Math.max(0.85, Math.min(950, this.zoom * factor));
       if (!Number.isFinite(nextZoom) || nextZoom === this.zoom) return;
       if (this.projection === "globe") {
         // Google Earth-style centered-globe zoom: keep the sphere ALWAYS dead-center on screen (camX=cols/2, camY=rows/2)
