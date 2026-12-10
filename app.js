@@ -117,7 +117,7 @@ class AtlasApp {
     this.zoom = 1.1;        // screen pixels per projected cell
 
     // Layer flags
-    this.visualStyle = "network"; // 'network' (polycentric polity veins) | 'ribbons' (inner-glow polity borders)
+    this.visualStyle = "centers"; // 'centers' (shared-lineage shifting centers) | 'network' (individual polity veins) | 'ribbons' (inner-glow polity borders)
     this.netWeight = 0.65;        // 0.0 (pure Living Earth) -> 0.65 (balanced silk veins) -> 1.0 (bold analytical)
     this.hoverPolity = 0;         // Hover-to-illuminate polity id (from map or Active Polities legend)
     this.playFrac = 0.0;          // Continuous [0..1] interpolation between decade t and t+1 for organic growth!
@@ -1798,7 +1798,20 @@ class AtlasApp {
       return;
     }
     const cache = this.buildPolityNetworkCache();
-    const isNet = this.visualStyle === "network";
+    const isNet = this.visualStyle === "network" || this.visualStyle === "centers";
+    const isCenters = this.visualStyle === "centers";
+    const lineageBlend = isCenters ? Math.max(0.0, Math.min(1.0, (10.5 - this.zoom) / 5.0)) : 0.0;
+    const getStyleRgb = (pid, origRgb, lon = 15, lat = 42) => {
+      if (!origRgb) return null;
+      if (lineageBlend <= 0.02 || !pid || pid >= 9000) return origRgb;
+      const pName = (this.world && this.world.polities && this.world.polities[pid] ? this.world.polities[pid].name : "") || "";
+      const lin = this.getLineageColor(pid, pName, lon, lat);
+      return [
+        Math.round(origRgb[0] * (1 - lineageBlend) + lin[0] * lineageBlend),
+        Math.round(origRgb[1] * (1 - lineageBlend) + lin[1] * lineageBlend),
+        Math.round(origRgb[2] * (1 - lineageBlend) + lin[2] * lineageBlend),
+      ];
+    };
     const maxJump = 125 * this.zoom;
     // Arbitrary-precision pixel-art road renderer at regional/city zoom (z >= 14x):
     // Recursively subdivides graph edges with natural terrain jitter and snaps to the exact terrain pixel grid!
@@ -2045,8 +2058,9 @@ class AtlasApp {
           const isModEra = curYrH >= 1900;
           const stoneR = isModEra ? 222 : 222, stoneG = isModEra ? 218 : 210, stoneB = isModEra ? 208 : 178;
           for (const [pid, tiers] of byPid.entries()) {
-            const rgb = this.polRgb.get(pid);
-            if (!rgb) continue;
+            const rawRgb = this.polRgb.get(pid);
+            if (!rawRgb) continue;
+            const rgb = getStyleRgb(pid, rawRgb, 15, 42);
             const pr = Math.min(255, Math.round(rgb[0] * 1.08));
             const pg = Math.min(255, Math.round(rgb[1] * 1.02));
             const pb = Math.min(255, Math.round(rgb[2] * 1.02));
@@ -2286,7 +2300,8 @@ class AtlasApp {
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             for (const [pid, idxs] of byPid.entries()) {
-              const rgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+              const rawRgb = (pid > 0 && cache.rgbByPid) ? cache.rgbByPid.get(pid) : null;
+              const rgb = getStyleRgb(pid, rawRgb, 15, 48);
               const isHov = this.hoverPolity > 0 && pid === this.hoverPolity;
               const a = isHov ? 0.92 : (this.hoverPolity > 0 ? 0.14 : op * baseAlpha);
               if (a <= 0.02) continue;
@@ -2718,27 +2733,30 @@ class AtlasApp {
       this.updatePolityLegend(visiblePols.map((v) => v.net));
     }
 
-    // Readable, Zoom-Scaling Civilization & Steppe Confederation Labels (clean full names, smooth zoom scaling, clear halo!)
+    // Readable, Zoom-Scaling Civilization & Steppe Confederation Labels (clean concise names, smooth zoom scaling, clear halo!)
     if (this.zoom < 28.0) {
       const placed = [];
       const isUltraWide = this.zoom < 2.0;
+      const isCentersMacro = isCenters && this.zoom < 6.5;
+      const curYrLbl = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
       const fadeOut = this.zoom <= 18.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 18.0) / 10.0);
-      const isSteppeRe = /(xiongnu|scyth|sarmat|hun|gokturk|turk|mongol|avar|khazar|cuman|kipchak|rouran|yuezhi|hephthal|cimmer|nomad|horde|khanate|steppe|saka|massagetae|alan)/i;
+      const isSteppeRe = /(xiongnu|scyth|sarmat|hun\b|hunnic|gokturk|turkic|seljuk|mongol|avar|khazar|cuman|kipchak|rouran|yuezhi|hephthal|cimmer|nomad|horde|khanate|steppe|saka|massagetae|alan)/i;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let ni = 0; ni < cache.networks.length; ni++) {
         const net = cache.networks[ni];
+        if (isCentersMacro && net.nCities < 4 && net.capUrb < 180) continue;
         if (net.nCities < (isUltraWide ? 3 : 1) && net.capUrb < 40) continue;
         const [lx, ly] = this.gridToScreen(net.cx, net.cy);
         if (lx < 32 || lx > W - 32 || ly < 20 || ly > H - 20) continue;
-        const cleanFull = (net.name || "").replace(/^\(|\)$/g, "").trim();
-        const isSteppe = isSteppeRe.test(cleanFull);
+        const cleanFull = this.cleanPolityName(net.name || "");
+        const isSteppe = curYrLbl < 1750 && isSteppeRe.test(net.name || "");
         const label = isUltraWide ? this.abbreviatePolity(cleanFull, true).toUpperCase() : cleanFull;
         const zoomBoost = Math.min(5.5, Math.log2(Math.max(1.0, this.zoom)) * 1.45);
-        const fSz = Math.round(Math.max(9.5, Math.min(16.5, (isUltraWide ? 9.5 : 10.0) + Math.log1p(net.nCities) * 0.55 + zoomBoost)));
+        const fSz = Math.round(Math.max(9.5, Math.min(16.0, (isUltraWide ? 9.5 : 10.0) + Math.log1p(net.nCities) * 0.50 + zoomBoost)));
         ctx.font = `${isSteppe ? "italic " : ""}700 ${fSz}px Inter, system-ui, -apple-system, sans-serif`;
-        const tw = ctx.measureText(label).width + 20;
-        const th = fSz + (isSteppe && this.zoom >= 3.2 ? 22 : 12);
+        const tw = ctx.measureText(label).width + (isCentersMacro ? 34 : 20);
+        const th = fSz + (isSteppe && this.zoom >= 3.2 ? 22 : (isCentersMacro ? 18 : 12));
         let hit = false;
         for (let k = 0; k < placed.length; k++) {
           const p = placed[k];
@@ -2746,7 +2764,7 @@ class AtlasApp {
         }
         if (hit) continue;
         placed.push([lx, ly, tw, th]);
-        const [r, g, b] = net.rgb;
+        const [r, g, b] = getStyleRgb(net.pid, net.rgb) || net.rgb;
         ctx.lineWidth = 3.4;
         ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * fadeOut).toFixed(3)})`;
         ctx.strokeText(label, lx, ly - 8);
@@ -6044,7 +6062,7 @@ class AtlasApp {
     }
 
   drawConquestTendrils(ctx, W, H) {
-    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || this.visualStyle !== "network") return;
+    if (!this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
     if (!this.polNetCache || !this.polNetCache.conquests || !this.polNetCache.conquests.length) return;
     const cache = this.polNetCache;
     const z = this.zoom;
@@ -6119,6 +6137,7 @@ class AtlasApp {
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
       // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
+      this.drawShiftingCenters(this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
@@ -6467,7 +6486,7 @@ class AtlasApp {
       }
       if (hasRivClip) ctx.restore();
       // Pass 3: Polity-Controlled Navigable River Spines — macro/regional ONLY (z < 20x) & uses cached _rivProjArr!
-      if (z < 20 && this.opts.polities && this.netWeight > 0.05 && this.visualStyle === "network" && this.mode !== "plague" && ripWide.length) {
+      if (z < 20 && this.opts.polities && this.netWeight > 0.05 && (this.visualStyle === "network" || this.visualStyle === "centers") && this.mode !== "plague" && ripWide.length) {
         const netCacheR = this.buildPolityNetworkCache();
         const polPixR = this.curPolGrid;
         const rgbMapR = netCacheR.rgbByPid;
@@ -6524,7 +6543,7 @@ class AtlasApp {
     if (this.opts.routes && !this.isPrehistActive()) {
       const seaEdges = [], railEdges = [], roadEdges = [], trailEdges = [];
       const usePoly = true; // Trunk corridors are ~600 curved paths: fast and organic at every zoom!
-      const drawnByPol = (this.opts.polities && this.visualStyle === "network" && this.polNetCache) ? this.polNetCache.drawnEdgeSet : null;
+      const drawnByPol = (this.opts.polities && (this.visualStyle === "network" || this.visualStyle === "centers") && this.polNetCache) ? this.polNetCache.drawnEdgeSet : null;
       for (let ei = 0; ei < this.trunkEdges.length; ei++) {
         if (drawnByPol && drawnByPol.has(ei)) continue; // Never double-draw roads already colored by a polity!
         const e = this.trunkEdges[ei];
@@ -7238,6 +7257,7 @@ class AtlasApp {
       this.drawPrehistoryWaves(ctx, W, H);
     }
     this.drawBayesianOverlays(ctx, W, H);
+    this.drawShiftingCenters(ctx, W, H);
     // 6f. Crisp Monument Name Labels & Paris Arrondissements (all genuine monument & outer-city feature footprints render
     //     as true world-aligned 3D pixel-art heightfields inside gl_terrain.js, never clashing with city_hf!)
     if (this.zoom >= 95 && this.mode !== "plague" && !this.isPrehistActive()) {
@@ -7962,6 +7982,236 @@ class AtlasApp {
         ctx.fillText(nm, sx, sy);
       }
       ctx.textAlign = "left";
+    }
+    ctx.restore();
+  }
+
+  cleanPolityName(raw) {
+    let s = (raw || "").replace(/^\(|\)$/g, "").trim();
+    if (!s) return "";
+    const exact = {
+      "Federated Republic of Germany": "Germany",
+      "French Fifth Republic": "France",
+      "Third Hellenic Republic": "Greece",
+      "Commonwealth of Nations": "United Kingdom",
+      "Union of Soviet Socialist Republics": "USSR",
+      "People's Republic of China": "China",
+      "Democratic People's Republic of Algeria": "Algeria",
+      "Kingdom of Spain": "Spain",
+      "Republic of Italy": "Italy",
+      "Republic of Poland": "Poland",
+      "Republic of Turkey": "Turkey",
+      "Russian Federation": "Russia",
+      "East Franks nominally subject to Carolingian Empire": "East Francia",
+      "Second Republic of Austria": "Austria",
+      "Swiss Confederation": "Switzerland",
+      "Arab Republic of Egypt": "Egypt",
+      "Islamic Republic of Iran": "Iran",
+      "Syrian Arab Republic": "Syria",
+      "State of Israel": "Israel",
+      "United States of America": "United States",
+    };
+    if (exact[s]) return exact[s];
+    s = s.replace(/^(Federated |People's |Democratic |Socialist |Islamic |Arab |Second |Third |Fourth |Fifth )+/i, "")
+         .replace(/^(Republic of |Kingdom of |State of )/i, "")
+         .trim();
+    return s || raw;
+  }
+
+  getLineageColor(pid, name, lon = 15, lat = 42) {
+    const nm = (name || "").toLowerCase();
+    let base = [110, 162, 208]; // Default Mediterranean / Western steel-blue
+    if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|egypt|pharaoh|kush|uruk|mitanni|median)/.test(nm)) {
+      base = [224, 174, 86]; // Fertile Crescent / Ancient Near East / Iranian warm gold
+    } else if (/(caliph|umayyad|abbasid|fatimid|ayyubid|mamluk|ottoman|cordoba|almohad|almoravid|ghaznav|seljuk|safavid|arab|syria|algeria|morocco|tunisia|libya|saudi|yemen|oman|iraq|jordan|palestin|aghlab|idris|tulun|rustamid)/.test(nm)) {
+      base = [62, 182, 148]; // Islamic / MENA emerald-teal
+    } else if (/(byzant|eastern roman|rus|russia|ussr|muscov|novgorod|bulgar|serb|ukrain|belarus|greek|hellen|macedon|athen|sparta|achaean|georgia|armenia|romania)/.test(nm)) {
+      base = [168, 122, 204]; // Byzantine / Orthodox / Eastern Slavic plum-violet
+    } else if (/(china|qin|han|tang|song|ming|qing|zhou|shang|jin|sui|yuan|korea|joseon|goryeo|japan|tokugawa|meiji|viet|dai viet)/.test(nm)) {
+      base = [218, 98, 84]; // Sinosphere cinnabar-vermilion
+    } else if (/(maurya|gupta|chola|delhi|mughal|maratha|vijayanag|india|pala|rashtrakuta|pratihara|khmer|srivijaya|majapahit|siam|thai|burma|myanmar|indones)/.test(nm)) {
+      base = [228, 152, 68]; // Indic / SE Asia saffron-ochre
+    } else if (/(xiongnu|scyth|hun\b|hunnic|gokturk|turkic|mongol|khazar|kipchak|cuman|golden horde|timur|chagatai|rouran|avar|hephthal|saka|steppe)/.test(nm)) {
+      base = [202, 138, 80]; // Steppe burnished bronze
+    } else if (/(roman|frank|caroling|france|french|spain|castil|aragon|portug|england|britain|united kingdom|commonwealth|germany|prussia|austria|holy roman|italy|venice|genoa|lombard|norman|norse|viking|swed|norway|denmark|netherland|dutch|belg|swiss|poland|hungar|czech|ireland|scot|usa|united states|canada|australia|new zealand)/.test(nm)) {
+      base = [94, 156, 214]; // Western / Mediterranean / Latin-Germanic Aegean blue
+    } else if (lon < -30) {
+      base = [118, 180, 114]; // Americas jade-green
+    } else if (lat < 15 && lon > -20 && lon < 55) {
+      base = [194, 142, 88]; // Sub-Saharan warm terracotta-ochre
+    }
+    // Subtle deterministic +/- 14% shade shift per polity so neighbors remain quietly legible without rainbow clash!
+    const h = ((pid * 2654435761) >>> 0) % 100 / 100.0 - 0.5;
+    const mul = 1.0 + h * 0.22;
+    return [
+      Math.max(40, Math.min(242, Math.round(base[0] * mul))),
+      Math.max(40, Math.min(242, Math.round(base[1] * mul))),
+      Math.max(40, Math.min(242, Math.round(base[2] * mul))),
+    ];
+  }
+
+  drawShiftingCenters(ctx, W, H) {
+    if (this.visualStyle !== "centers" || this.mode === "plague" || !this.opts.polities || this.zoom >= 13.0) return;
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    const g = this.world.grid;
+    const ll2s = (lat, lon) => this.gridToScreen(
+      (lon - g.lon0) / (g.lon1 - g.lon0) * (this.cols - 1),
+      (lat - g.lat0) / (g.lat1 - g.lat0) * (this.rows - 1)
+    );
+    const zoomFade = this.zoom <= 8.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 8.0) / 5.0);
+    if (zoomFade <= 0.02) return;
+    const phase = (performance.now() * 0.00045) % 1.0;
+
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // A. CONTINUOUS FERTILE CRESCENT -> MEDITERRANEAN CIVILIZATION EXPANSION (-6500 BCE -> 450 CE)
+    //    Shows the birth of urban civilization radiating organically from Mesopotamia/Levant/Nile across Anatolia, Aegean & Mediterranean!
+    if (yr >= -6500 && yr <= 450) {
+      const civArcs = [
+        // [y0, y1, pts[[lat,lon]...], color, label]
+        [-6500, -1800, [[37.2,38.9],[36.3,43.1],[32.5,44.4],[31.3,45.6],[30.9,46.1]], "#fbbf24", "Fertile Crescent Hearth"],
+        [-5800, -1400, [[37.2,38.9],[37.7,32.8],[39.9,26.2],[38.0,23.7],[35.3,25.1]], "#f59e0b", "Anatolian → Aegean Arc"],
+        [-4200, -1200, [[32.0,35.4],[31.2,29.9],[29.8,31.2],[25.7,32.6]], "#fbbf24", "Nile Valley"],
+        [-2200, -350,  [[33.3,35.2],[34.9,33.6],[35.3,25.1],[36.8,10.2],[36.5,-6.3]], "#38bdf8", "Phoenician Mediterranean Ring"],
+        [-1100,  250,  [[38.0,23.7],[37.1,15.3],[41.9,12.5],[43.3,5.4],[41.1,1.2],[45.8,4.8],[51.5,-0.1]], "#60a5fa", "Classical Mediterranean → Europe"],
+        [-3200, -1400, [[31.3,45.6],[29.9,52.9],[27.3,68.1],[30.6,72.9]], "#f59e0b", "Mesopotamia → Indus"],
+      ];
+      for (const [y0, y1, pts, col] of civArcs) {
+        if (yr < y0) continue;
+        const prog = Math.min(1.0, (yr - y0) / Math.max(400, y1 - y0));
+        const fade = yr > y1 ? Math.max(0.18, 1.0 - (yr - y1) / 900.0) : 1.0;
+        const maxK = Math.max(1, Math.min(pts.length - 1, Math.ceil(prog * (pts.length - 1))));
+        const spts = [];
+        for (let k = 0; k <= maxK; k++) {
+          const p = ll2s(pts[k][0], pts[k][1]);
+          if (Number.isFinite(p[0])) spts.push(p);
+        }
+        if (spts.length < 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(spts[0][0], spts[0][1]);
+        for (let k = 1; k < spts.length; k++) {
+          if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > W * 0.4) ctx.moveTo(spts[k][0], spts[k][1]);
+          else if (k + 1 < spts.length) ctx.quadraticCurveTo(spts[k][0], spts[k][1], (spts[k][0] + spts[k + 1][0]) * 0.5, (spts[k][1] + spts[k + 1][1]) * 0.5);
+          else ctx.lineTo(spts[k][0], spts[k][1]);
+        }
+        ctx.globalAlpha = 0.24 * fade * zoomFade;
+        ctx.lineWidth = Math.max(5.0, 7.5 * Math.min(1.8, this.zoom * 0.45));
+        ctx.strokeStyle = col;
+        ctx.stroke();
+        ctx.globalAlpha = 0.72 * fade * zoomFade;
+        ctx.lineWidth = Math.max(1.4, 2.0 * Math.min(1.6, this.zoom * 0.4));
+        ctx.strokeStyle = col;
+        ctx.stroke();
+        // Travelling bioluminescent civilization pulse along the expansion arc
+        ctx.globalAlpha = 0.85 * fade * zoomFade;
+        ctx.setLineDash([8, 22]);
+        ctx.lineDashOffset = -phase * 30;
+        ctx.lineWidth = Math.max(1.8, 2.4 * Math.min(1.5, this.zoom * 0.4));
+        ctx.strokeStyle = "#fef3c7";
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1.0;
+    }
+
+    // B. PERSISTENT MEDITERRANEAN MARITIME SPINE (-1200 BCE -> 2020 CE)
+    //    Enduring sea-lane ring around the Mediterranean whose flow brightens toward active centers!
+    if (yr >= -1200) {
+      const medRing = [
+        [[31.2,29.9],[33.9,35.5],[36.2,36.1],[36.4,28.2],[38.0,23.7],[41.0,29.0]],
+        [[38.0,23.7],[37.1,15.3],[41.9,12.5],[44.4,8.9],[43.3,5.4],[41.4,2.2],[36.5,-6.3]],
+        [[31.2,29.9],[32.9,13.2],[36.8,10.2],[37.1,15.3]],
+        [[41.9,12.5],[45.4,12.3],[38.0,23.7]],
+      ];
+      const medAlpha = Math.min(1.0, (yr + 1200) / 600.0) * zoomFade;
+      ctx.beginPath();
+      for (const leg of medRing) {
+        const p0 = ll2s(leg[0][0], leg[0][1]);
+        if (!Number.isFinite(p0[0])) continue;
+        ctx.moveTo(p0[0], p0[1]);
+        for (let k = 1; k < leg.length; k++) {
+          const pk = ll2s(leg[k][0], leg[k][1]);
+          if (Number.isFinite(pk[0]) && Math.hypot(pk[0] - p0[0], pk[1] - p0[1]) < W * 0.45) ctx.lineTo(pk[0], pk[1]);
+        }
+      }
+      ctx.lineWidth = Math.max(2.6, 3.8 * Math.min(1.5, this.zoom * 0.38));
+      ctx.strokeStyle = `rgba(244, 212, 146, ${(0.12 * medAlpha).toFixed(3)})`;
+      ctx.stroke();
+      ctx.lineWidth = Math.max(0.9, 1.25 * Math.min(1.4, this.zoom * 0.35));
+      ctx.strokeStyle = `rgba(248, 226, 174, ${(0.34 * medAlpha).toFixed(3)})`;
+      ctx.stroke();
+      ctx.setLineDash([6, 26]);
+      ctx.lineDashOffset = -phase * 32;
+      ctx.strokeStyle = `rgba(255, 246, 214, ${(0.58 * medAlpha).toFixed(3)})`;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // C. BREATHING SHIFTING HEGEMONIC CENTERS OF GRAVITY (Slime-Mold Metabolic Cores!)
+    //    [name, lat, lon, y0, yPeak0, yPeak1, y1, rgb]
+    const centers = [
+      ["Uruk & Babylon",  32.5,  44.4, -3600, -3000,  -550,  -300, [244,188, 92]],
+      ["Memphis & Thebes",29.8,  31.2, -3100, -2600,  -525,  -200, [244,188, 92]],
+      ["Knossos",         35.3,  25.1, -2100, -1800, -1400, -1150, [245,172, 82]],
+      ["Tyre & Carthage", 36.8,  10.2,  -950,  -700,  -200,  -146, [ 72,186,232]],
+      ["Athens",          38.0,  23.7,  -600,  -480,  -320,  -146, [104,174,236]],
+      ["Alexandria",      31.2,  29.9,  -330,  -280,   150,   640, [118,186,238]],
+      ["Rome",            41.9,  12.5,  -300,  -150,   330,   476, [112,172,242]],
+      ["Constantinople",  41.0,  29.0,   330,   400,  1204,  1453, [186,136,226]],
+      ["Baghdad",         33.3,  44.4,   750,   780,  1200,  1258, [ 68,204,166]],
+      ["Córdoba",         37.9,  -4.8,   756,   820,  1031,  1236, [ 68,204,166]],
+      ["Cairo",           30.0,  31.2,   969,  1000,  1517,  1798, [ 68,204,166]],
+      ["Venice",          45.4,  12.3,  1080,  1204,  1570,  1750, [112,176,236]],
+      ["Istanbul",        41.0,  29.0,  1453,  1520,  1780,  1922, [ 68,204,166]],
+      ["Paris",           48.9,   2.3,  1180,  1640,  1914,  2020, [112,176,236]],
+      ["London",          51.5,  -0.1,  1588,  1760,  1945,  2020, [112,176,236]],
+      ["Vienna",          48.2,  16.4,  1526,  1683,  1914,  1945, [112,176,236]],
+      ["Berlin",          52.5,  13.4,  1815,  1871,  1945,  2020, [112,176,236]],
+      ["Moscow",          55.7,  37.6,  1480,  1650,  1991,  2020, [186,136,226]],
+      ["Chang'an",        34.3, 108.9, -1100,  -220,   907,  1000, [238,116, 98]],
+      ["Beijing",         39.9, 116.4,  1271,  1420,  1850,  2020, [238,116, 98]],
+      ["Delhi",           28.6,  77.2,  1206,  1556,  1750,  2020, [242,164, 78]],
+      ["Samarkand",       39.7,  66.9,  -300,   650,  1450,  1600, [218,154, 92]],
+      ["New York",        40.7, -74.0,  1825,  1900,  2020,  2030, [112,176,236]],
+      ["Tokyo",           35.7, 139.7,  1603,  1880,  2020,  2030, [238,116, 98]],
+    ];
+    const pulse = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
+    for (const [nm, lat, lon, y0, yp0, yp1, y1, rgb] of centers) {
+      if (yr < y0 || yr > y1) continue;
+      let w = 1.0;
+      if (yr < yp0) w = Math.max(0.15, (yr - y0) / Math.max(1, yp0 - y0));
+      else if (yr > yp1) w = Math.max(0.15, (y1 - yr) / Math.max(1, y1 - yp1));
+      const [sx, sy] = ll2s(lat, lon);
+      if (!Number.isFinite(sx) || sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
+      const baseR = Math.max(7, Math.min(26, (9.0 + w * 11.0) * Math.min(1.4, 0.72 + this.zoom * 0.14)));
+      const rHalo = baseR * (1.15 + 0.18 * pulse);
+      const grad = ctx.createRadialGradient(sx, sy, 1, sx, sy, rHalo * 1.9);
+      grad.addColorStop(0.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.42 * w * zoomFade).toFixed(3)})`);
+      grad.addColorStop(0.45, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${(0.16 * w * zoomFade).toFixed(3)})`);
+      grad.addColorStop(1.0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(sx, sy, rHalo * 1.9, 0, Math.PI * 2); ctx.fill();
+
+      // Crisp metabolic core ring
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(${Math.min(255, rgb[0] + 55)},${Math.min(255, rgb[1] + 55)},${Math.min(255, rgb[2] + 55)},${(0.78 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, Math.max(3.2, baseR * 0.36 + pulse * 1.4), 0, Math.PI * 2); ctx.stroke();
+
+      ctx.fillStyle = `rgba(255, 250, 232, ${(0.92 * w * zoomFade).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, Math.PI * 2); ctx.fill();
+
+      if (this.opts.labels && w >= 0.45) {
+        ctx.font = "700 10.5px Inter, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * w * zoomFade).toFixed(3)})`;
+        ctx.strokeText("✦ " + nm, sx, sy - Math.max(9, baseR * 0.55));
+        ctx.fillStyle = `rgba(255, 248, 224, ${(0.94 * w * zoomFade).toFixed(3)})`;
+        ctx.fillText("✦ " + nm, sx, sy - Math.max(9, baseR * 0.55));
+        ctx.textAlign = "left";
+      }
     }
     ctx.restore();
   }
