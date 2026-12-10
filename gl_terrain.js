@@ -229,7 +229,8 @@
       float blkSeed = hash2(bid.x, bid.y, 613);
 
       // Wide Primary Boulevards + Narrower Secondary Streets
-      if (dBvd < 0.048 || dSt < mix(0.115, 0.088, dNorm)) {
+      float stW = mix(0.115, 0.088, dNorm);
+      if (dBvd < 0.048 || dSt < stW) {
         mat = 3; // Street / avenue
         return 0.0;
       }
