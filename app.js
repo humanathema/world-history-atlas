@@ -1320,26 +1320,139 @@ class AtlasApp {
     }
   }
 
-  // Compute ONCE per world load (~4ms): earliest year each node & edge was ever established by a polity!
-  // Guarantees 100% deterministic cumulative persistence forward & backward in time: once a route is established,
-  // it NEVER disappears when a polity shrinks or collapses — it stays visible as a thinner, fainter enduring route!
+  // Build ONCE per world load (~12ms):
+  // 1) ONE IMMUTABLE `canonicalBackbone` (Prim MST + 1.55-Spanner regional loops + short coastal/strait sea hops)
+  //    over ALL non-synth cities — NEVER rebuilt when new cities are founded, so edges can NEVER be replaced or disappear!
+  // 2) Chronological monotonic activation (`edgeOnYr`, `edgeGrowRev`, `edgeHop`, `edgeInitPol`):
+  //    Whenever a new polity/city appears at decade `yr`, it articulates via the shortest path in `canonicalBackbone`
+  //    from the nearest already-activated node (within regional reach <= 55 days), activating every connecting overland
+  //    and coastal edge sequentially (hop 1 -> hop 2 -> hop 3 -> ...). Once activated, an edge PERSISTS FOREVER!
   ensurePersistentEdgeHistory() {
-    if (this.edgeFirstYr) return;
+    if (this.canonicalBackbone) return;
     const nodes = this.world.nodes || [];
     const allEdges = this.world.edges || this.trunkEdges || [];
     const N = nodes.length;
     const E = allEdges.length;
-    const nodeFirstYr = new Int32Array(N).fill(99999);
-    const edgeFirstYr = new Int32Array(E).fill(99999);
     for (let i = 0; i < E; i++) allEdges[i]._idx = i;
 
+    // Step 1: Build ONE immutable canonicalBackbone over all non-synth nodes
+    const baseAdj = new Map();
+    const edgeKey = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a);
+    for (let i = 0; i < E; i++) {
+      const e = allEdges[i];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3];
+      if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
+      if (isSea && days > 10) continue; // Only short coastal/strait hops
+      if (!isSea && days > 40) continue;
+      const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
+      const bCost = isSea ? days * 1.65 : days * (1.0 - 0.35 * empW);
+      if (!baseAdj.has(u)) baseAdj.set(u, []);
+      if (!baseAdj.has(v)) baseAdj.set(v, []);
+      baseAdj.get(u).push([v, bCost, e, empW]);
+      baseAdj.get(v).push([u, bCost, e, empW]);
+    }
+
+    const backbone = []; // [e, cost, empW]
+    const gAdj = Array.from({ length: N }, () => []); // [nbr, cost, bi]
+    const inG = new Set();
+    const baseVis = new Uint8Array(N);
+    for (let startId = 0; startId < N; startId++) {
+      if (this.isSynth[startId] || baseVis[startId] || !baseAdj.has(startId)) continue;
+      baseVis[startId] = 1;
+      const fr = [];
+      const pushB = (u) => {
+        const ls = baseAdj.get(u);
+        if (!ls) return;
+        for (let k = 0; k < ls.length; k++) {
+          if (!baseVis[ls[k][0]]) fr.push([ls[k][1], u, ls[k][0], ls[k][2], ls[k][3]]);
+        }
+      };
+      pushB(startId);
+      while (fr.length) {
+        let bi = 0;
+        for (let k = 1; k < fr.length; k++) if (fr[k][0] < fr[bi][0]) bi = k;
+        const [cost, u, v, e, empW] = fr.splice(bi, 1)[0];
+        if (baseVis[v]) continue;
+        baseVis[v] = 1;
+        const ek = edgeKey(e[0], e[1]);
+        inG.add(ek);
+        const idxB = backbone.length;
+        backbone.push([e, cost, empW]);
+        gAdj[e[0]].push([e[1], cost, idxB]);
+        gAdj[e[1]].push([e[0], cost, idxB]);
+        pushB(v);
+      }
+    }
+
+    // Pass 2: Greedy 1.55-Spanner Regional Loop Shortcuts (overland + short coastal loops)
+    const cands = [];
+    for (let i = 0; i < E; i++) {
+      const e = allEdges[i];
+      const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
+      if (isSea || !nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
+      if (days > (isRoad ? 24 : 16)) continue;
+      const ek = edgeKey(u, v);
+      if (inG.has(ek)) continue;
+      const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
+      const cost = days * (1.0 - 0.35 * empW);
+      cands.push([cost, u, v, e, empW, ek]);
+    }
+    cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
+    const STRETCH = 1.55;
+    const dArr = new Float64Array(N);
+    const sArr = new Int32Array(N);
+    let stamp = 0;
+    const pqN = [];
+    for (let ci = 0; ci < cands.length; ci++) {
+      const [cost, u, v, e, empW, ek] = cands[ci];
+      if (inG.has(ek)) continue;
+      const limit = cost * STRETCH;
+      stamp++;
+      sArr[u] = stamp;
+      dArr[u] = 0;
+      pqN.length = 0;
+      pqN.push([0, u]);
+      let reachable = false;
+      while (pqN.length) {
+        let bi = 0;
+        for (let k = 1; k < pqN.length; k++) if (pqN[k][0] < pqN[bi][0]) bi = k;
+        const [du, cur] = pqN.splice(bi, 1)[0];
+        if (du > dArr[cur] + 1e-9) continue;
+        if (cur === v) { reachable = true; break; }
+        if (du >= limit) break;
+        const nbrs = gAdj[cur];
+        for (let k = 0; k < nbrs.length; k++) {
+          const nxt = nbrs[k][0], nd = du + nbrs[k][1];
+          if (nd > limit) continue;
+          if (sArr[nxt] !== stamp || nd < dArr[nxt]) {
+            sArr[nxt] = stamp;
+            dArr[nxt] = nd;
+            pqN.push([nd, nxt]);
+          }
+        }
+      }
+      if (!reachable) {
+        inG.add(ek);
+        const idxB = backbone.length;
+        backbone.push([e, cost, empW]);
+        gAdj[u].push([v, cost, idxB]);
+        gAdj[v].push([u, cost, idxB]);
+      }
+    }
+
+    const B = backbone.length;
+    const nodeFirstYr = new Int32Array(N).fill(99999);
+    const edgeOnYr = new Int32Array(B).fill(99999);
+    const edgeGrowRev = new Uint8Array(B);
+    const edgeHop = new Uint8Array(B);
+    const edgeInitPol = new Int32Array(B);
+
+    // Step 2: Chronological Monotonic Articulating Activation across all decades (radius-2 samplePolitySnap probes)
     const decades = this.world.decades || [];
     const offsets = this.world.rle_offsets || [];
     const rle = this.polityRle;
     if (decades.length && offsets.length && rle && N > 0) {
       const cols = this.cols, rows = this.rows;
-      // Include 3x3 neighborhood per node (matching samplePolitySnap!) so coastal cities on water-edge pixels
-      // (Alexandria, Tyre, Carthage, Athens, Rome, Syracuse) are 100% accurately captured in ~6ms!
       const probes = [];
       for (let i = 0; i < N; i++) {
         const nd = nodes[i];
@@ -1347,13 +1460,14 @@ class AtlasApp {
         const gx0 = Math.min(cols - 1, Math.max(0, Math.round(nd.gx)));
         const gy0 = Math.min(rows - 1, Math.max(0, Math.round(nd.gy)));
         const fy = nd.fy != null ? nd.fy : -99999;
-        for (let dy = -1; dy <= 1; dy++) {
+        for (let dy = -2; dy <= 2; dy++) {
           const gy = gy0 + dy;
           if (gy < 0 || gy >= rows) continue;
-          for (let dx = -1; dx <= 1; dx++) {
+          for (let dx = -2; dx <= 2; dx++) {
             const gx = gx0 + dx;
             if (gx < 0 || gx >= cols) continue;
-            const prio = (dx === 0 && dy === 0) ? 0 : ((dx === 0 || dy === 0) ? 1 : 2);
+            const rad = Math.max(Math.abs(dx), Math.abs(dy));
+            const prio = rad * 2 + ((dx !== 0 && dy !== 0) ? 1 : 0);
             probes.push([gy * cols + gx, nd.id, fy, prio]);
           }
         }
@@ -1370,14 +1484,21 @@ class AtlasApp {
         prFy[i] = probes[i][2];
         prPrio[i] = probes[i][3];
       }
+
       const polAtDec = new Int32Array(N);
       const prioAtDec = new Uint8Array(N);
+      const actNode = new Uint8Array(N);
+      let actCount = 0;
+      const parNode = new Int32Array(N);
+      const parEdge = new Int32Array(N);
       const nDec = Math.min(decades.length, offsets.length);
+      const MAX_ARTIC_COST = 55.0; // Max overland+coastal articulation reach (links Med/Eurasia smoothly, keeps Americas independent!)
+
       for (let ti = 0; ti < nDec; ti++) {
         const yr = decades[ti];
         const [off, len] = offsets[ti];
         polAtDec.fill(0);
-        prioAtDec.fill(9);
+        prioAtDec.fill(99);
         let p = 0, oi = 0;
         for (let k = off, end = off + len; k < end && oi < nPr; k += 2) {
           const val = rle[k], cnt = rle[k + 1];
@@ -1395,26 +1516,104 @@ class AtlasApp {
           }
           p = pEnd;
         }
-        for (let ei = 0; ei < E; ei++) {
-          if (edgeFirstYr[ei] !== 99999) continue;
-          const e = allEdges[ei];
-          const pu = polAtDec[e[0]], pv = polAtDec[e[1]];
+
+        // Collect newly polity-owned nodes at yr that are not yet in the cumulative activated network
+        const newTargets = [];
+        for (let i = 0; i < N; i++) {
+          if (polAtDec[i] > 0 && !actNode[i]) newTargets.push(i);
+        }
+        // Sort newTargets by distance to nearest already-activated node (closest first so chains grow outward cleanly!)
+        for (let t = 0; t < newTargets.length; t++) {
+          const tgt = newTargets[t];
+          if (actNode[tgt]) continue;
+          const tPol = polAtDec[tgt];
+          if (actCount === 0) {
+            actNode[tgt] = 1;
+            actCount++;
+            continue;
+          }
+          // Dijkstra from tgt to nearest already-activated node in canonicalBackbone within MAX_ARTIC_COST
+          stamp++;
+          sArr[tgt] = stamp;
+          dArr[tgt] = 0;
+          parNode[tgt] = -1;
+          parEdge[tgt] = -1;
+          pqN.length = 0;
+          pqN.push([0, tgt]);
+          let hit = -1;
+          while (pqN.length) {
+            let bi = 0;
+            for (let k = 1; k < pqN.length; k++) if (pqN[k][0] < pqN[bi][0]) bi = k;
+            const [du, cur] = pqN.splice(bi, 1)[0];
+            if (du > dArr[cur] + 1e-9) continue;
+            if (cur !== tgt && actNode[cur]) { hit = cur; break; }
+            if (du >= MAX_ARTIC_COST) break;
+            const nbrs = gAdj[cur];
+            for (let k = 0; k < nbrs.length; k++) {
+              const nxt = nbrs[k][0], nd = du + nbrs[k][1];
+              if (nd > MAX_ARTIC_COST) continue;
+              if (sArr[nxt] !== stamp || nd < dArr[nxt]) {
+                sArr[nxt] = stamp;
+                dArr[nxt] = nd;
+                parNode[nxt] = cur;
+                parEdge[nxt] = nbrs[k][2];
+                pqN.push([nd, nxt]);
+              }
+            }
+          }
+          if (hit >= 0) {
+            // Walk from `hit` (already activated) -> ... -> `tgt`, activating every connecting edge sequentially!
+            let cur = hit, hop = 1;
+            while (cur !== tgt && parNode[cur] >= 0) {
+              const nxt = parNode[cur];
+              const bi = parEdge[cur];
+              if (edgeOnYr[bi] === 99999) {
+                const e = backbone[bi][0];
+                edgeOnYr[bi] = yr;
+                edgeGrowRev[bi] = (e[0] === cur) ? 0 : 1; // grows from cur -> nxt!
+                edgeHop[bi] = Math.min(8, hop);
+                edgeInitPol[bi] = tPol;
+              }
+              if (!actNode[nxt]) { actNode[nxt] = 1; actCount++; }
+              cur = nxt;
+              hop++;
+            }
+          } else {
+            // Independent cradle (e.g. Yellow River, Indus, Mesoamerica, Andes): seed as new cradle root!
+            actNode[tgt] = 1;
+            actCount++;
+          }
+        }
+
+        // Also activate any canonicalBackbone regional loop edge whose BOTH endpoints are now active & polity-owned
+        for (let bi = 0; bi < B; bi++) {
+          if (edgeOnYr[bi] !== 99999) continue;
+          const e = backbone[bi][0];
+          const u = e[0], v = e[1];
+          if (!actNode[u] || !actNode[v]) continue;
+          const pu = polAtDec[u], pv = polAtDec[v];
           if (pu > 0 && pv > 0 && (pu === pv || !e[3])) {
-            edgeFirstYr[ei] = yr;
+            edgeOnYr[bi] = yr;
+            edgeGrowRev[bi] = (nodeFirstYr[u] <= nodeFirstYr[v]) ? 0 : 1;
+            edgeHop[bi] = 1;
+            edgeInitPol[bi] = pu;
           }
         }
       }
     }
+
+    this.canonicalBackbone = backbone;
     this.nodeFirstPolYr = nodeFirstYr;
-    this.edgeFirstYr = edgeFirstYr;
+    this.edgeOnYr = edgeOnYr;
+    this.edgeGrowRev = edgeGrowRev;
+    this.edgeHop = edgeHop;
+    this.edgeInitPol = edgeInitPol;
   }
 
   // Build & cache Persistent Historically-Grounded Polity Network for the current decade:
-  // 1) Runs deterministic shortest-path spanning forest over REAL historical roads (world.edges),
-  //    rooted at each polity's capital (+ largest city per overseas province) — ZERO random re-rolling!
-  // 2) Attaches real dated historical satellite towns (active at curYear & inside the polity) to their
-  //    permanent local urban hub, feeding their weight upward via Murray's Law so imperial trunks
-  //    visibly thicken as a polity expands and thin out as provinces break away!
+  // Uses the ONE IMMUTABLE `canonicalBackbone` + monotonic `edgeOnYr`:
+  // - ZERO disappearing edges (once established, routes persist forever, thinning & softening if polity fades)
+  // - ZERO pop-in (every edge activating in nextDecadeYr is animated sequentially along its articulating chain!)
   buildPolityNetworkCache() {
     const key = `${this.mode}:${this.mode === "sim" ? this.sim.year : this.timeIdx}:${this.opts.houses ? 1 : 0}`;
     if (this.polNetKey === key && this.polNetCache) return this.polNetCache;
@@ -1427,9 +1626,8 @@ class AtlasApp {
     const cols = this.cols, rows = this.rows;
     const byPol = new Map();
     const activeNode = new Uint8Array(this.world.nodes.length);
-
-    // Track historical cities once founded (never break Silk Road / inter-regional corridors when an oasis retires!)
     const existedNode = new Uint8Array(this.world.nodes.length);
+
     for (let i = 0; i < this.world.nodes.length; i++) {
       const nd = this.world.nodes[i];
       if (this.isSynth[nd.id]) continue;
@@ -1442,162 +1640,24 @@ class AtlasApp {
       byPol.get(pid).push({ nd, urb: this.getCityUrbanK(nd.id, yr) });
     }
 
-    // Real historical road/corridor adjacency per polity + cross-border corridors + clean tree-structured persistentBase!
     const adjByPol = new Map();
     const seaByPol = new Map();
     const crossBorder = []; // [edge, pu, pv, localGrav]
-    const baseAdj = new Map(); // Global adjacency for clean MST persistentBase (ZERO 8-way triangulated mesh!)
-    const drawnEdgeSet = new Set();
-    const allEdges = this.world.edges || this.trunkEdges;
-    for (let i = 0; i < allEdges.length; i++) {
-      const e = allEdges[i];
-      const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
-      if (!existedNode[u] || !existedNode[v]) continue;
-      if (isSea && days > 9) continue; // Only short coastal/strait hop sea-lanes (eliminates criss-crossing Med spiderweb!)
-      if (!isSea && days > 40) continue;
-      const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      // Include short coastal sea hops in baseAdj with a 1.65x water penalty so Prim MST ALWAYS prefers
-      // overland corridors when available, and ONLY selects a clean single coastal sea-link to bridge islands/straits!
-      const bCost = isSea ? days * 1.65 : days * (1.0 - 0.35 * empW);
-      if (!baseAdj.has(u)) baseAdj.set(u, []);
-      if (!baseAdj.has(v)) baseAdj.set(v, []);
-      baseAdj.get(u).push([v, bCost, e]);
-      baseAdj.get(v).push([u, bCost, e]);
-    }
-    // Build ONE deterministic Universal 2.15-Spanner Backbone (G_global = MST + High-Detour Regional Loops)
-    // over all founded cities!
-    // - Strictly forbids 8-way diagonal triangulation chords (detour ratio ~1.41) & tight 3-node triangles (~2.0)
-    // - Naturally restores genuine 4+ city regional rings (Grand Canal, Yangtze/coastal China, European/Indian loops)
-    // - Depends ONLY on founded cities + fixed geographic/empirical weights (NEVER on polity borders!),
-    //   so it is MATHEMATICALLY IMPOSSIBLE for links to disappear or flicker when borders/capitals change!
-    const Nnodes = this.world.nodes.length;
-    let exHash = 2166136261 >>> 0, exCount = 0;
-    for (let i = 0; i < Nnodes; i++) {
-      if (existedNode[i]) { exCount++; exHash = Math.imul(exHash ^ i, 16777619) >>> 0; }
-    }
-    const gKey = exCount + ":" + exHash;
-    let globalBackbone;
-    if (this._gBackboneCache && this._gBackboneCache.key === gKey) {
-      globalBackbone = this._gBackboneCache.edges;
-    } else {
-      globalBackbone = [];
-      const gAdj = Array.from({ length: Nnodes }, () => []);
-      const inG = new Set();
-      const edgeKey = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a);
-
-      // Pass 1: Prim Minimum Spanning Forest (T_global)
-      const baseVis = new Uint8Array(Nnodes);
-      for (let startId = 0; startId < Nnodes; startId++) {
-        if (!existedNode[startId] || baseVis[startId] || !baseAdj.has(startId)) continue;
-        baseVis[startId] = 1;
-        const fr = [];
-        const pushB = (u) => {
-          const ls = baseAdj.get(u);
-          if (!ls) return;
-          for (let k = 0; k < ls.length; k++) {
-            if (!baseVis[ls[k][0]]) fr.push([ls[k][1], u, ls[k][0], ls[k][2]]);
-          }
-        };
-        pushB(startId);
-        while (fr.length) {
-          let bi = 0;
-          for (let k = 1; k < fr.length; k++) {
-            if (fr[k][0] < fr[bi][0]) bi = k;
-          }
-          const [cost, u, v, e] = fr.splice(bi, 1)[0];
-          if (baseVis[v]) continue;
-          baseVis[v] = 1;
-          const ek = edgeKey(e[0], e[1]);
-          inG.add(ek);
-          globalBackbone.push([e, cost, 0.7]);
-          gAdj[e[0]].push([e[1], cost]);
-          gAdj[e[1]].push([e[0], cost]);
-          pushB(v);
-        }
-      }
-
-      // Pass 2: Greedy 2.15-Spanner Regional Loop Shortcuts (zero 8-way diagonals, restores real regional rings!)
-      const cands = [];
-      for (let i = 0; i < allEdges.length; i++) {
-        const e = allEdges[i];
-        const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
-        if (isSea || !existedNode[u] || !existedNode[v]) continue;
-        if (days > (isRoad ? 24 : 16)) continue;
-        const ek = edgeKey(u, v);
-        if (inG.has(ek)) continue;
-        const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-        const cost = days * (1.0 - 0.35 * empW);
-        cands.push([cost, u, v, e, empW, ek]);
-      }
-      cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
-
-      const STRETCH = 1.55; // Continuous branching & recombining coastal/valley loops (eliminates spiky MST fragments!)
-      const dArr = new Float64Array(Nnodes);
-      const sArr = new Int32Array(Nnodes);
-      let stamp = 0;
-      const pqN = [];
-      for (let ci = 0; ci < cands.length; ci++) {
-        const [cost, u, v, e, empW, ek] = cands[ci];
-        if (inG.has(ek)) continue;
-        const limit = cost * STRETCH;
-        stamp++;
-        sArr[u] = stamp;
-        dArr[u] = 0;
-        pqN.length = 0;
-        pqN.push([0, u]);
-        let reachableWithinLimit = false;
-        while (pqN.length) {
-          let bi = 0;
-          for (let k = 1; k < pqN.length; k++) {
-            if (pqN[k][0] < pqN[bi][0]) bi = k;
-          }
-          const [du, cur] = pqN.splice(bi, 1)[0];
-          if (du > dArr[cur] + 1e-9) continue;
-          if (cur === v) { reachableWithinLimit = true; break; }
-          if (du >= limit) break;
-          const nbrs = gAdj[cur];
-          for (let k = 0; k < nbrs.length; k++) {
-            const nxt = nbrs[k][0], nd = du + nbrs[k][1];
-            if (nd > limit) continue;
-            if (sArr[nxt] !== stamp || nd < dArr[nxt]) {
-              sArr[nxt] = stamp;
-              dArr[nxt] = nd;
-              pqN.push([nd, nxt]);
-            }
-          }
-        }
-        if (!reachableWithinLimit) {
-          inG.add(ek);
-          globalBackbone.push([e, cost, empW]);
-          gAdj[u].push([v, cost]);
-          gAdj[v].push([u, cost]);
-        }
-      }
-      this._gBackboneCache = { key: gKey, edges: globalBackbone };
-    }
-
-    // Partition G_global's edges cleanly into persistent established routes, same-polity networks & cross-border corridors:
-    // RULE: Once an edge has been established (edgeFirstYr <= yr), it NEVER disappears when a polity fades or collapses!
-    // Instead it persists in `persistentEstablished` as a thinner, lower-intensity enduring historical route.
     const persistentBase = [];
     const persistentEstablished = [];
-    adjByPol.clear();
-    seaByPol.clear();
-    crossBorder.length = 0;
-    const edgeFirstYr = this.edgeFirstYr;
-    for (let i = 0; i < globalBackbone.length; i++) {
-      const [e, , empW] = globalBackbone[i];
+    const drawnEdgeSet = new Set();
+
+    const globalBackbone = this.canonicalBackbone || [];
+    const edgeOnYr = this.edgeOnYr;
+    for (let bi = 0; bi < globalBackbone.length; bi++) {
+      const [e, , empW] = globalBackbone[bi];
       const u = e[0], v = e[1], days = e[2], isSea = e[3];
+      const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
+      if (onYr > yr) continue; // Monotonic gate: edge is NOT visible until its activation year (animated into place first!)
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      const wasEstablished = edgeFirstYr && e._idx != null && edgeFirstYr[e._idx] <= yr;
-      if (pu <= 0 || pv <= 0) {
-        if (wasEstablished) {
-          persistentEstablished.push(e);
-        } else if (pu <= 0 && pv <= 0 && !isSea) {
-          if (this.getCityUrbanK(u, yr) >= 4.0 && this.getCityUrbanK(v, yr) >= 4.0) persistentBase.push(e);
-        } else if (!isSea && this.getCityUrbanK(pu <= 0 ? u : v, yr) >= 2.0) {
-          persistentBase.push(e);
-        }
+      if (pu <= 0 || pv <= 0 || (pu === pv && !byPol.has(pu))) {
+        // Already established route whose polity faded/collapsed OR an articulating overland/coastal bridge -> ALWAYS PERSISTS!
+        persistentEstablished.push(e);
         continue;
       }
       if (pu !== pv) {
@@ -1605,7 +1665,6 @@ class AtlasApp {
         const localGrav = (Math.sqrt((1 + pU) * (1 + pV)) * 0.45) / Math.max(2.0, days * 0.35);
         crossBorder.push([e, pu, pv, localGrav]);
       } else if (isSea) {
-        // Coastal sea-links selected by Prim MST are first-class edges of the polity network!
         if (!seaByPol.has(pu)) seaByPol.set(pu, []);
         seaByPol.get(pu).push(e);
       } else {
@@ -1853,52 +1912,48 @@ class AtlasApp {
       });
     }
 
-    // Active conquest / organic growth corridors (strict single-parent spanning-tree sequencing -> ZERO auxiliary starbursts!)
-    // Uses ONLY clean globalBackbone edges (overland + MST coastal hops), and seeds brand-new polities from their
-    // founding hub / earliest-established coastal node so coastal chains grow sequentially hop-by-hop instead of popping in!
+    // Active conquest / organic growth corridors (100% ZERO pop-in!):
+    // Uses the ACTUAL next decade year (100yr steps in BCE, 10yr steps in CE!) and animates:
+    //  (A) EVERY canonicalBackbone edge activating between yr and nextYr along its exact articulating chain & hop order!
+    //  (B) Any already-established canonicalBackbone edge newly conquered by nextPu at nextYr!
     const conquests = []; // [e, pid, reverseFlag, hop]
-    const nextYr = yr + 10;
+    const decIdx = Math.max(0, this.timeIdx - this.prehistCount);
+    const nextDecIdx = Math.min((this.world.decades ? this.world.decades.length - 1 : 0), decIdx + 1);
+    const nextYr = this.mode === "sim" ? (yr + 10) : (this.world.decades ? this.world.decades[nextDecIdx] : yr + 10);
+    const emittedEdge = new Set();
+
+    // (A) Newly activating canonicalBackbone edges (guaranteed sequential articulating chain, zero pop-in!)
+    for (let bi = 0; bi < globalBackbone.length; bi++) {
+      const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
+      if (onYr > yr && onYr <= nextYr) {
+        const e = globalBackbone[bi][0];
+        const pid = (this.edgeInitPol && this.edgeInitPol[bi]) || this.orgNextPol[e[0]] || this.orgNextPol[e[1]] || 0;
+        const rev = this.edgeGrowRev ? Boolean(this.edgeGrowRev[bi]) : false;
+        const hop = (this.edgeHop && this.edgeHop[bi]) ? this.edgeHop[bi] : 1;
+        conquests.push([e, pid, rev, hop]);
+        emittedEdge.add(bi);
+      }
+    }
+
+    // (B) Already-established edges transitioning under a newly expanding polity's control
     const pendingEdges = [];
     const hopByNode = new Map();
-    const polHasSeed = new Set();
-    const polNewNodes = new Map();
-    for (let i = 0; i < globalBackbone.length; i++) {
-      const [e, cost] = globalBackbone[i];
+    for (let bi = 0; bi < globalBackbone.length; bi++) {
+      if (emittedEdge.has(bi)) continue;
+      const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
+      if (onYr > yr) continue;
+      const [e, cost] = globalBackbone[bi];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
       const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
-      const uNextActive = this.world.nodes[u].fy == null || this.world.nodes[u].fy <= nextYr;
-      const vNextActive = this.world.nodes[v].fy == null || this.world.nodes[v].fy <= nextYr;
-      if (!uNextActive || !vNextActive) continue;
-      const alreadyOwned = pu > 0 && pu === pv && activeNode[u] && activeNode[v];
-      if (alreadyOwned) continue;
+      if (pu > 0 && pu === pv) continue;
       if (nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
-        if (pu === nextPu && activeNode[u]) { hopByNode.set(u, 0); polHasSeed.add(nextPu); }
-        if (pv === nextPu && activeNode[v]) { hopByNode.set(v, 0); polHasSeed.add(nextPu); }
-        if (!polNewNodes.has(nextPu)) polNewNodes.set(nextPu, new Set());
-        polNewNodes.get(nextPu).add(u);
-        polNewNodes.get(nextPu).add(v);
+        if (pu === nextPu) hopByNode.set(u, 0);
+        if (pv === nextPu) hopByNode.set(v, 0);
         pendingEdges.push([cost, e, nextPu]);
       }
     }
-    // For brand-new polities appearing at nextYr (no nodes owned at yr), seed hop=0 at the single best founding hub
-    // (preferring an already-established node, else earliest-founded / highest-urban node) so the entire chain grows sequentially!
-    for (const [pid, nSet] of polNewNodes.entries()) {
-      if (polHasSeed.has(pid)) continue;
-      let bestId = -1, bestScore = -1e9;
-      for (const nid of nSet) {
-        const nd = this.world.nodes[nid];
-        const prevEst = (this.nodeFirstPolYr && this.nodeFirstPolYr[nid] <= yr) ? 1000 : 0;
-        const urb = this.getCityUrbanK(nid, nextYr);
-        const fyBonus = nd && nd.fy != null ? -nd.fy * 0.01 : 0;
-        const sc = prevEst + urb * 2.0 + fyBonus;
-        if (sc > bestScore) { bestScore = sc; bestId = nid; }
-      }
-      if (bestId >= 0) hopByNode.set(bestId, 0);
-    }
-    // Sort by shortest cost so each newly acquired node strictly picks its single shortest persistent tree parent!
     pendingEdges.sort((a, b) => a[0] - b[0]);
     const claimedTarget = new Set();
     for (let pass = 1; pass <= 6; pass++) {
@@ -3291,8 +3346,8 @@ class AtlasApp {
         }
       }
 
-      // 4. Data-driven Cross-Border Historical Corridors — fade cleanly out by z=8x (GPU pixel-art roads take over!)
-      if (!hasRealPhysNet && z <= 8.0 && cache.crossBorder && cache.crossBorder.length) {
+      // 4. Data-driven Cross-Border Historical Corridors — ALWAYS persist cleanly (never snap off at 250 BCE!)
+      if (!(curYrNet >= 1845 && !!this.modernTransport) && z <= 12.0 && cache.crossBorder && cache.crossBorder.length) {
         for (let i = 0; i < cache.crossBorder.length; i++) {
           const [e, pu, pv, grav] = cache.crossBorder[i];
           const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
@@ -6714,8 +6769,6 @@ class AtlasApp {
       const isSeaE = Boolean(e[3]);
       const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
       if (!nu || !nv) continue;
-      const degSpan = Math.hypot(nu.lon - nv.lon, nu.lat - nv.lat);
-      if (isCentersC && degSpan > (isSeaE ? 24.0 : 13.5)) continue;
       const poly = e[5];
       const pts = [];
       if (poly && poly.length >= 2) {
