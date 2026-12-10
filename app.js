@@ -4588,7 +4588,7 @@ class AtlasApp {
           const dd = Math.hypot(dLa, dLo);
           if (dd < bestMD) { bestMD = dd; bestM = cm; }
         }
-        if (bestM) {
+        if (bestM && bestMD < 0.55) {
           this.activeMorphParams = [
             (bestM.ax || 0) * Math.PI / 180.0,
             bestM.gr ?? 0.38,
@@ -4598,6 +4598,24 @@ class AtlasApp {
           const cgx = (bestM.lon - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
           const cgy = (bestM.lat - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
           this.activeMorphCenter = [cgx, cgy, bestM.pt || 0.0, 0.14];
+        } else if (this.morphDNA && this.morphDNA.settlements) {
+          // Use the 3,370-settlement Morphology DNA for peripheral & regional towns!
+          let bestS = null, bestSD = 1.6;
+          for (const st of this.morphDNA.settlements) {
+            const dLa = Math.abs(mLat - st.lat);
+            if (dLa > bestSD) continue;
+            const dLo = Math.abs(((mLon - st.lon + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestSD) { bestSD = dd; bestS = st; }
+          }
+          if (bestS && bestS.morph) {
+            this.activeMorphParams = [
+              (bestS.morph.axis_deg || 0) * Math.PI / 180.0,
+              bestS.morph.gridness ?? 0.38,
+              Math.max(0.65, Math.min(1.45, 78.0 / Math.max(45.0, bestS.morph.block_m || 78.0))),
+              0.0,
+            ];
+          }
         }
       }
       if (this.glTerrain && this.glTerrain.ready) {

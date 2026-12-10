@@ -677,8 +677,8 @@
       }
     }
 
-    // 2. CIVIC MONUMENT / CATHEDRAL / PALACE / PUBLIC BUILDING — selective dense core landmark (~6% of core cells)
-    if (dNorm >= 0.56 && hKind >= 0.80 && hKind <= 0.86) {
+    // 2. CIVIC MONUMENT disabled as independent-grid overlay (prevents floating blocks overlapping streets!)
+    if (false && dNorm >= 0.56 && hKind >= 0.80 && hKind <= 0.86) {
       vec2 ap = abs(p);
       if (ap.x < 0.22 && ap.y < 0.22) {
         hit = true;
@@ -696,8 +696,8 @@
       }
     }
 
-    // 3. CBD COMMERCIAL SKYSCRAPER / LARGE OFFICE COMPLEXES (1905+, dense downtown core)
-    if (curYear >= 1905.0 && dNorm >= 0.70 && hKind >= 0.42 && hKind < 0.72) {
+    // 3. CBD COMMERCIAL SKYSCRAPER disabled as independent-grid overlay (commercial buildings now align 100% inside unified evalProcHeightfield lots!)
+    if (false && curYear >= 1905.0 && dNorm >= 0.70 && hKind >= 0.42 && hKind < 0.72) {
       vec2 sp = fract(rotG * 54.0);
       ivec2 sid = ivec2(floor(rotG * 54.0));
       float sH = hash2(sid.x, sid.y, 1429);
@@ -892,10 +892,10 @@
     float rdHalfW = max(0.012, min(0.036, pxInCor));
     float pkwyHalfW = max(0.030, rdHalfW * 2.0);
 
-    // Only post-1920 large metropolises get wide through-going expressways/parkways;
-    // pre-1920 cities & small towns use their real road spine + pixel-art heightfield blocks cleanly!
+    // Gate orthogonal square-grid parkways STRICTLY to high-gridness surveyed cities (uMorphParams.y >= 0.68)!
+    // Organic & peripheral towns (like Cirencester) keep their unified Voronoi historic street & lot layout!
     float lineVis = clamp((zoom - 90.0) / 280.0, 0.22, 0.84);
-    if (curYear >= 1920.0 && uPot > 0.62 && dMin < pkwyHalfW) {
+    if (uMorphParams.y >= 0.68 && curYear >= 1920.0 && uPot > 0.62 && dMin < pkwyHalfW) {
       bool isParkway = (corSeed > 0.55) && !isAmer;
       if (isParkway) {
         if (dMin < rdHalfW) return mix(bgCol, vec3(186.0, 182.0, 170.0), lineVis);
