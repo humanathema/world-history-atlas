@@ -1770,23 +1770,29 @@ class AtlasApp {
     }
 
     // Active conquest / organic growth corridors (orient from existing polity node -> newly acquired city!)
-    // Animate growth/conquest STRICTLY along actual persistent globalBackbone edges (never phantom allEdges starbursts!),
-    // picking the single strongest persistent corridor into each newly conquered/expanded city so the edge persists seamlessly!
+    // Animate BOTH conquests AND new network node formation STRICTLY along actual persistent globalBackbone edges
+    // (never phantom allEdges starbursts!), picking the single strongest persistent corridor into each emerging/conquered node!
     const conquests = []; // [e, pid, reverseFlag]
     const bestConqForTarget = new Map(); // targetNode -> [cost, e, pid, rev]
     for (let i = 0; i < globalBackbone.length; i++) {
       const [e, cost] = globalBackbone[i];
       const u = e[0], v = e[1];
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (pu === pv || this.isSynth[u] || this.isSynth[v]) continue;
+      if (this.isSynth[u] || this.isSynth[v]) continue;
       if (pu >= 9000 || pv >= 9000) continue;
       if (e[3] && e[2] > 10) continue;
-      if (pu > 0 && this.orgNextPol[v] === pu) {
+      const nextPu = this.orgNextPol[u], nextPv = this.orgNextPol[v];
+      // Case 1: Territory conquest or expansion into a previously stateless/newly founded node along globalBackbone
+      if (pu > 0 && pu !== pv && nextPv === pu) {
         const cur = bestConqForTarget.get(v);
         if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, pu, false]);
-      } else if (pv > 0 && this.orgNextPol[u] === pv) {
+      } else if (pv > 0 && pu !== pv && nextPu === pv) {
         const cur = bestConqForTarget.get(u);
         if (!cur || cost < cur[0]) bestConqForTarget.set(u, [cost, e, pv, true]);
+      } else if (pu === 0 && pv === 0 && nextPu > 0 && nextPu < 9000 && nextPu === nextPv) {
+        // Case 2: Newly emerging urban link awakening inside a growing polity along canonical globalBackbone
+        const cur = bestConqForTarget.get(v);
+        if (!cur || cost < cur[0]) bestConqForTarget.set(v, [cost, e, nextPu, false]);
       }
     }
     for (const [, e, pid, rev] of bestConqForTarget.values()) conquests.push([e, pid, rev]);
@@ -2143,15 +2149,18 @@ class AtlasApp {
                 ctx.lineWidth = roadW;
                 ctx.strokeStyle = `rgba(${r},${g},${b},${(sp.op * Math.max(baseAlpha, landBlend * 0.95)).toFixed(2)})`;
                 ctx.stroke();
-                // Collinear braided dual-influence strand in Shifting Centers mode (e.g. Roman substrate under Visigoths/Byzantines/Umayyads/Ottomans!)
+                // Collinear braided dual-influence strand in Shifting Centers mode (latitude-graded cultural continuity!)
                 if (isCenters && landBlend < 0.45 && t <= 1) {
                   const pNm = (this.world && this.world.polities && this.world.polities[pid] ? this.world.polities[pid].name : "") || "";
-                  const braid = this.getBraidSubstrate(pNm, curYrH);
+                  // Sample representative midpoint lat/lon of this polity's road batch for latitude-graded braiding (e.g. Southern Spain / Northern Gaul)
+                  const repPts = list[segIdxs[segIdxs.length >> 1]];
+                  const repMid = repPts ? repPts[repPts.length >> 1] : [10, 42];
+                  const braid = this.getBraidSubstrate(pNm, curYrH, repMid[0], repMid[1]);
                   if (braid) {
                     ctx.save();
                     ctx.setLineDash([6, 8]);
                     ctx.lineWidth = Math.max(0.9, roadW * 0.62);
-                    ctx.strokeStyle = `rgba(${braid[0]},${braid[1]},${braid[2]},${(0.72 * (1 - landBlend) * baseAlpha).toFixed(2)})`;
+                    ctx.strokeStyle = `rgba(${braid[0]},${braid[1]},${braid[2]},${((braid[3] ?? 0.72) * (1 - landBlend) * baseAlpha).toFixed(2)})`;
                     ctx.stroke();
                     ctx.restore();
                   }
@@ -2446,7 +2455,7 @@ class AtlasApp {
         const capN0 = net.capNode || (net.cities && net.cities[0]);
         const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
         const [r0, g0, b0] = getStyleRgb(net.pid, net.rgb, capLon, capLat) || net.rgb;
-        const braidRgb = isCenters ? this.getBraidSubstrate(net.name || "", curYrNet) : null;
+        const braidRgb = isCenters ? this.getBraidSubstrate(net.name || "", curYrNet, capLon, capLat) : null;
         const roadMix = usePixNet ? Math.min(0.68, (z - 14) / 85.0) : 0.0;
         const r = Math.round(r0 * (1 - roadMix) + 212 * roadMix);
         const g = Math.round(g0 * (1 - roadMix) + 198 * roadMix);
@@ -8113,31 +8122,48 @@ class AtlasApp {
     ];
   }
 
-  // Returns an enduring substrate color to braid collinearly along a ruling polity's network
-  // when a new ruling elite inherits an existing civilizational network (e.g., Rome -> Visigoths/Franks/Byzantines -> Umayyads/Ottomans),
-  // smoothly settling into a single unified color after ~250-350 years of fusion!
-  getBraidSubstrate(name, yr) {
+  // Returns [r, g, b, strength] for a collinear braided dual-influence strand grounded in historical & aDNA continuity:
+  // - Roman Gaul: subtle Celtic/Gallic sage substrate under Roman blue (stronger in N. Gaul)
+  // - Visigoths/Ostrogoths/Lombards/Franks: enduring Roman-Mediterranean blue primary + Germanic migration amber-gold elite braid
+  //   (stronger in N. Gaul/Lombardy; S. Gaul/Aquitaine stays overwhelmingly Roman, percolating north as they fuse!)
+  // - Post-Reconquista Spain/Portugal: enduring Andalusian/Islamic emerald-teal strand (strongest in Andalusia/South, fading over centuries)
+  getBraidSubstrate(name, yr, lon = 10, lat = 42) {
     const nm = (name || "").toLowerCase();
-    // Germanic successor kingdoms inheriting the Western Roman / Mediterranean network (400-800 CE)
-    if (yr >= 400 && yr <= 820 && /(visigoth|ostrogoth|vandal|lombard|frank|meroving|aquitaine|burgund|caroling)/.test(nm)) {
-      return [112, 172, 236]; // Enduring Roman-Mediterranean blue braided with Germanic successor
+    // 1. Roman Gaul (-50 -> 450 CE): enduring Celtic/Gallic substrate beneath Roman blue (stronger north of Narbonensis)
+    if (yr >= -50 && yr <= 460 && /(^roman |western roman)/.test(nm) && lon >= -5 && lon <= 8 && lat >= 44.5 && lat <= 51.5) {
+      const gallicStr = lat >= 47.0 ? 0.56 : 0.34;
+      return [122, 182, 136, gallicStr];
     }
-    // Byzantine Empire IS the continuous Roman state (no foreign-elite braid needed — smooth Roman->Greco-Roman color drift handles it!)
-    // Umayyad / Fatimid / Ottoman Mediterranean rule over Greco-Roman / Byzantine coastal networks
+    // 2. Germanic successor kingdoms over Roman-Mediterranean populations (Visigoths, Ostrogoths, Lombards, Vandals, Franks/Merovingians/Carolingians):
+    //    Germanic migration amber-gold elite strand braided onto the enduring Roman-Mediterranean blue network!
+    if (yr >= 400 && yr <= 950 && /(visigoth|ostrogoth|vandal|lombard|frank|meroving|aquitaine|burgund|caroling)/.test(nm)) {
+      const fuseFade = yr <= 750 ? 1.0 : Math.max(0.22, 1.0 - (yr - 750) / 220.0);
+      // Stronger Germanic elite strand in N. Gaul/Rhineland/Lombardy; S. Gaul (Aquitaine) & Iberia stay heavily Roman!
+      const latFactor = /aquitaine/.test(nm) ? 0.35 : (lat >= 46.5 ? 0.78 : 0.48);
+      return [238, 166, 66, Math.min(0.85, latFactor * fuseFade)]; // Matches Germanic migration wave amber-gold!
+    }
+    // 3. Post-Reconquista Spain, Castile, Aragon & Portugal (1085 -> 1780 CE):
+    //    Enduring Islamic/Andalusian emerald-teal influence (Mudéjar, irrigation, lexicon) — strongest in Southern Spain/Andalusia!
+    if (yr >= 1085 && yr <= 1780 && /(castil|aragon|spain|portug|leon|navarr)/.test(nm)) {
+      const timeFade = yr <= 1492 ? 0.82 : Math.max(0.20, 0.82 - (yr - 1492) / 360.0);
+      const southWeight = lat < 39.5 ? 1.0 : (lat < 41.2 ? 0.62 : 0.36);
+      return [62, 184, 150, Math.min(0.82, timeFade * southWeight)];
+    }
+    // 4. Umayyad / Fatimid / Ottoman Mediterranean rule over Greco-Roman / Byzantine coastal networks
     if (yr >= 635 && yr <= 1680 && /(umayyad|fatimid|cordoba|ottoman|ayyubid|mamluk|seljuk)/.test(nm)) {
-      return yr < 1200 ? [168, 128, 206] : [182, 138, 198]; // Byzantine/Mediterranean substrate braided with Islamic emerald
+      return [142, 148, 212, 0.66]; // Enduring Greco-Roman Mediterranean substrate braided with Islamic emerald
     }
-    // Varangian / Kievan Rus' over East Slavic forest-steppe substrate (860-1150 CE)
+    // 5. Varangian / Kievan Rus' over East Slavic forest-steppe substrate (860-1150 CE)
     if (yr >= 860 && yr <= 1150 && /(kievan rus|novgorod)/.test(nm)) {
-      return [120, 196, 168]; // East Slavic substrate braided with Rus' plum-violet
+      return [120, 196, 168, 0.68];
     }
-    // Norman England / Danelaw over Anglo-Saxon substrate (865-1220 CE)
+    // 6. Norman England / Danelaw over Anglo-Saxon substrate (865-1220 CE)
     if (yr >= 865 && yr <= 1220 && /(norman|danelaw|angevin|england)/.test(nm)) {
-      return [196, 178, 122]; // Anglo-Saxon substrate braided with Norman-Western blue
+      return [196, 178, 122, 0.65];
     }
-    // Yuan / Qing dynasties over Sinosphere substrate
+    // 7. Yuan / Qing dynasties over Sinosphere substrate
     if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
-      return [222, 110, 92]; // Sinosphere vermilion braided with Steppe/Manchu elite
+      return [222, 110, 92, 0.70];
     }
     return null;
   }
