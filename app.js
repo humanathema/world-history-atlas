@@ -2230,17 +2230,17 @@ class AtlasApp {
           });
         }
         const polPixO = this.curPolGrid;
-        // Tier-aware polity-to-stone blend: major inter-city arterials (tier 0/1) KEEP their polity lineage color at higher zoom
-        // so you can read regional detail while still seeing the polity network conforming to real OSM highways!
+        // Tier-aware polity-to-stone blend: polity color cuts out cleanly at mid-regional zoom so street/city views aren't dominated,
+        // while major inter-city arteries (tier 0) still carry their era tech casing!
         const roadBlendByTier = [
-          z <= 90 ? 0.0 : Math.min(0.62, (z - 90) / 170.0),   // tier 0 (trunk/motorway): vivid polity color to 90x, retains >=38% tint to 260x+!
-          z <= 60 ? 0.0 : Math.min(0.84, (z - 60) / 110.0),   // tier 1 (primary): polity color to 60x, blends smoothly to stone by 170x
-          z <= 36 ? 0.15 : Math.min(1.0, 0.15 + (z - 36) / 48.0), // tier 2 (secondary): crisp physical city collector streets
+          z <= 36 ? 0.0 : Math.min(0.92, (z - 36) / 69.0),     // tier 0: polity color to 36x, clean stone by 105x
+          z <= 24 ? 0.0 : Math.min(1.0, (z - 24) / 46.0),      // tier 1: polity color to 24x, clean stone by 70x
+          z <= 20 ? 0.25 : Math.min(1.0, 0.25 + (z - 20) / 24.0), // tier 2: stone by 44x
         ];
-        const wScaleO = z <= 36 ? Math.max(0.68, zScale * 0.74) : Math.min(2.6, 0.90 + Math.log2(z / 36.0) * 0.48);
-        // Strong hierarchical width distinction: trunk/motorway >> primary >> secondary!
-        const tierW = [Math.max(1.8, 2.45 * wScaleO), Math.max(1.05, 1.38 * wScaleO), Math.max(0.62, 0.76 * wScaleO)];
-        const tierOp = [0.97, 0.88, 0.74];
+        const wScaleO = z <= 36 ? Math.max(0.58, zScale * 0.62) : Math.min(2.0, 0.72 + Math.log2(z / 36.0) * 0.36);
+        // Crisp dendritic taper: tier 0 trunks emphasized >> tier 1 primary >> tier 2 secondary!
+        const tierW = [Math.max(1.4, 1.85 * wScaleO), Math.max(0.82, 1.02 * wScaleO), Math.max(0.50, 0.58 * wScaleO)];
+        const tierOp = [0.95, 0.84, 0.70];
         // Group by (pid, tier, decayFlag) so post-Roman decaying feeders render faintly while active spines stay crisp!
         const byGroup = new Map();
         const subStreetSeeds = [];
@@ -2476,10 +2476,26 @@ class AtlasApp {
             ctx.stroke();
             ctx.restore();
           }
+          const osmTech = this.getEraTechProfile((pid > 0 && this.world.polities[pid]) ? this.world.polities[pid].name : "", -1.2, 51.4, curYrH0, false);
           if ((roadBlendT > 0.15 || tier === 0) && !isDecayed) {
-            ctx.lineWidth = lw + (tier === 0 ? 2.4 : (roadBlendT > 0.2 ? 2.0 : 1.2));
-            ctx.strokeStyle = `rgba(28, 30, 34, ${(0.68 * op).toFixed(2)})`;
-            ctx.stroke();
+            if (tier === 0 && osmTech.isIndustrial) {
+              ctx.save();
+              ctx.translate(0, 1.2);
+              ctx.lineWidth = lw + 2.6;
+              ctx.strokeStyle = `rgba(10, 12, 16, ${(0.82 * op).toFixed(2)})`; // Industrial black underside
+              ctx.stroke();
+              ctx.translate(0, -2.2);
+              ctx.lineWidth = lw + 1.8;
+              ctx.strokeStyle = `rgba(174, 190, 206, ${(0.78 * op).toFixed(2)})`; // Steel-silver upper rim
+              ctx.stroke();
+              ctx.restore();
+            } else {
+              ctx.lineWidth = lw + (tier === 0 ? 2.6 : (roadBlendT > 0.2 ? 1.8 : 1.1));
+              ctx.strokeStyle = tier === 0
+                ? `rgba(${osmTech.outR}, ${osmTech.outG}, ${osmTech.outB}, ${(0.78 * op).toFixed(2)})`
+                : `rgba(34, 34, 34, ${(0.58 * op).toFixed(2)})`;
+              ctx.stroke();
+            }
           }
           const cr = rgb ? Math.round(rgb[0] * (1 - roadBlendT) + eraRoadRgb[0] * roadBlendT) : eraRoadRgb[0];
           const cg = rgb ? Math.round(rgb[1] * (1 - roadBlendT) + eraRoadRgb[1] * roadBlendT) : eraRoadRgb[1];
@@ -2489,6 +2505,17 @@ class AtlasApp {
           ctx.strokeStyle = `rgba(${cr},${cg},${cb},${op.toFixed(2)})`;
           ctx.stroke();
           if (isDecayed || isTrack) ctx.setLineDash([]);
+          // Electrification subtle cyan-white pulse along tier-0 arteries (1910+)
+          if (tier === 0 && osmTech.isElectric && !isDecayed && z < 160) {
+            const elecO = (performance.now() * 0.0022) % 1.0;
+            ctx.save();
+            ctx.setLineDash([4, 22]);
+            ctx.lineDashOffset = -elecO * 26;
+            ctx.lineWidth = Math.max(0.75, lw * 0.34);
+            ctx.strokeStyle = `rgba(186, 242, 255, ${(0.72 * op).toFixed(2)})`;
+            ctx.stroke();
+            ctx.restore();
+          }
         }
       }
 
@@ -2559,8 +2586,8 @@ class AtlasApp {
               if (!byPid.has(pid)) byPid.set(pid, []);
               byPid.get(pid).push(i);
             }
-            const roadBlendM = z <= 55 ? 0.0 : Math.min(0.68, (z - 55) / 125.0);
-            const physWScale = z <= 32 ? 1.0 : Math.min(2.6, 1.0 + Math.log2(z / 32.0) * 0.42);
+            const roadBlendM = z <= 28 ? 0.0 : Math.min(0.94, (z - 28) / 68.0);
+            const physWScale = z <= 32 ? 1.0 : Math.min(1.85, 1.0 + Math.log2(z / 32.0) * 0.28);
             ctx.lineCap = "round";
             ctx.lineJoin = "round";
             for (const [pid, idxs] of byPid.entries()) {
@@ -2598,35 +2625,59 @@ class AtlasApp {
               const mr = rgb ? Math.round(rgb[0] * (1 - roadBlendM) + 218 * roadBlendM) : 218;
               const mg = rgb ? Math.round(rgb[1] * (1 - roadBlendM) + 214 * roadBlendM) : 214;
               const mb = rgb ? Math.round(rgb[2] * (1 - roadBlendM) + 204 * roadBlendM) : 204;
-              if (withGlow && roadBlendM < 0.7) {
-                ctx.lineWidth = effLw * 3.8;
-                ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${(0.14 * a * (1 - roadBlendM)).toFixed(2)})`;
+              const modTech = this.getEraTechProfile((pid > 0 && this.world.polities[pid]) ? this.world.polities[pid].name : "", 15, 48, curYrM, false);
+              if (withGlow && roadBlendM < 0.65) {
+                ctx.lineWidth = effLw * 3.0;
+                ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${(0.11 * a * (1 - roadBlendM)).toFixed(2)})`;
                 ctx.stroke();
               }
               if (withCasing || roadBlendM > 0.05) {
-                ctx.lineWidth = effLw + (roadBlendM > 0.05 ? 2.2 : (withGlow ? 1.5 : 0.95));
-                ctx.strokeStyle = `rgba(14, 18, 22, ${(0.44 * a).toFixed(2)})`;
-                ctx.stroke();
+                if (withGlow && modTech.isIndustrial) {
+                  ctx.save();
+                  ctx.translate(0, 1.2);
+                  ctx.lineWidth = effLw + 2.6;
+                  ctx.strokeStyle = `rgba(10, 12, 16, ${(0.82 * a).toFixed(2)})`; // Industrial black coal-smoke underside
+                  ctx.stroke();
+                  ctx.translate(0, -2.2);
+                  ctx.lineWidth = effLw + 1.8;
+                  ctx.strokeStyle = `rgba(176, 192, 208, ${(0.78 * a).toFixed(2)})`; // Steel-silver upper rim
+                  ctx.stroke();
+                  ctx.restore();
+                } else {
+                  ctx.lineWidth = effLw + (withGlow ? 2.0 : 1.0);
+                  ctx.strokeStyle = `rgba(14, 18, 22, ${(0.48 * a).toFixed(2)})`;
+                  ctx.stroke();
+                }
               }
               ctx.lineWidth = effLw;
               ctx.strokeStyle = `rgba(${mr}, ${mg}, ${mb}, ${a.toFixed(2)})`;
               ctx.stroke();
+              if (withGlow && modTech.isElectric) {
+                const elecM = (performance.now() * 0.0022) % 1.0;
+                ctx.save();
+                ctx.setLineDash([4, 20]);
+                ctx.lineDashOffset = -elecM * 24;
+                ctx.lineWidth = Math.max(0.7, effLw * 0.34);
+                ctx.strokeStyle = `rgba(186, 242, 255, ${(0.76 * a).toFixed(2)})`;
+                ctx.stroke();
+                ctx.restore();
+              }
             }
           };
-          // Connected 3-tier dendritic hierarchy (draw finest -> boldest so main trunks sit cleanly on top of subsidiary limbs!):
-          // Tier 2: Tertiary Local Branches (hidden below z=10.5x so macro views stay crisp; fade in cleanly on deeper zoom)
+          // Connected 3-tier sleek dendritic hierarchy (boldest trunks emphasized, subsidiary limbs delicately tapered!):
+          // Tier 2: Tertiary Local Branches
           if (curYrM >= 1885 && z >= 10.5) {
             const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 10.5) / 4.0);
-            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.75, Math.min(1.4, 0.85 * zScale)), 0.58 * regProg, false, true);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.50, Math.min(0.95, 0.56 * zScale)), 0.54 * regProg, false, true);
           }
-          // Tier 1: Secondary Regional Arteries (connected limbs branching cleanly off Tier-0 trunks from z >= 3.5x!)
+          // Tier 1: Secondary Regional Arteries
           if (curYrM >= 1920 && z >= 3.5) {
             const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 3.5) / 2.5);
-            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(1.15, Math.min(2.2, 1.35 * zScale)), 0.72 * hwyProg, false, true);
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.78, Math.min(1.45, 0.88 * zScale)), 0.68 * hwyProg, false, true);
           }
-          // Tier 0: Primary Continental Trunk Corridors (100% connected, bold, glowing, cased backbone!)
+          // Tier 0: Primary Continental Trunk Corridors (clearly emphasized over tapered branches!)
           const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
-          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(2.0, Math.min(4.0, 2.45 * zScale)), 0.90 * railProg, true, true);
+          drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.45, Math.min(2.75, 1.68 * zScale)), 0.88 * railProg, true, true);
         }
       }
 
@@ -2771,30 +2822,26 @@ class AtlasApp {
           const drawTier = (list, lw, op, hasCore) => {
             if (!list.length || !traceSmoothEdges(list)) return;
             if (roadMix > 0.12) {
-              ctx.lineWidth = lw + (hasCore ? 4.4 : 3.2);
-              ctx.strokeStyle = `rgba(154, 146, 112, ${(0.24 * roadMix * alphaMul).toFixed(2)})`;
+              ctx.lineWidth = lw + (hasCore ? 3.8 : 2.6);
+              ctx.strokeStyle = `rgba(154, 146, 112, ${(0.20 * roadMix * alphaMul).toFixed(2)})`;
               ctx.stroke();
-              if (caseMul > 0.08) {
-                ctx.lineWidth = lw + (hasCore ? 1.8 : 1.4);
-                ctx.strokeStyle = `rgba(52, 44, 34, ${((hasCore ? 0.52 : 0.44) * caseMul).toFixed(2)})`;
-                ctx.stroke();
-              }
-            } else if (caseMul > 0.08) {
-              // Military & Industrial tech outline (Bronze / Silvery-Iron / Stirrup-Brown / Gunpowder-Black / Industrial Steel-on-Black!)
+            }
+            if (caseMul > 0.08) {
+              // Consistent Military & Industrial tech outline visible at BOTH macro & zoomed-in scales!
               if (techProf.isIndustrial && hasCore) {
                 ctx.save();
-                ctx.translate(0, 1.3);
-                ctx.lineWidth = lw + 2.6;
-                ctx.strokeStyle = `rgba(12, 14, 18, ${(0.88 * caseMul).toFixed(2)})`; // Black coal-smoke underside
+                ctx.translate(0, 1.4);
+                ctx.lineWidth = lw + 3.0;
+                ctx.strokeStyle = `rgba(10, 12, 16, ${(0.90 * caseMul).toFixed(2)})`; // Black coal-smoke underside
                 ctx.stroke();
-                ctx.translate(0, -2.4);
-                ctx.lineWidth = lw + 1.8;
-                ctx.strokeStyle = `rgba(158, 174, 190, ${(0.76 * caseMul).toFixed(2)})`; // Steel-grey upper rim
+                ctx.translate(0, -2.6);
+                ctx.lineWidth = lw + 2.0;
+                ctx.strokeStyle = `rgba(176, 192, 210, ${(0.84 * caseMul).toFixed(2)})`; // Steel-silver upper rim
                 ctx.stroke();
                 ctx.restore();
               } else {
-                ctx.lineWidth = lw + (hasCore ? 2.5 : 1.8);
-                ctx.strokeStyle = `rgba(${techProf.outR}, ${techProf.outG}, ${techProf.outB}, ${((hasCore ? 0.84 : 0.68) * caseMul).toFixed(2)})`;
+                ctx.lineWidth = lw + (hasCore ? 3.0 : 1.7);
+                ctx.strokeStyle = `rgba(${techProf.outR}, ${techProf.outG}, ${techProf.outB}, ${((hasCore ? 0.90 : 0.68) * caseMul).toFixed(2)})`;
                 ctx.stroke();
               }
             }
@@ -2834,10 +2881,10 @@ class AtlasApp {
               }
             }
           };
-          // Distal twigs soft & delicate -> mid branches balanced -> proximal core trunks bold & vivid!
-          drawTier(minorList, Math.max(0.70, Math.min(1.8, 0.90 * zScale * wBoost * effDom)), 0.58, false);
-          drawTier(branchList, Math.max(1.15, Math.min(3.0, 1.65 * zScale * wBoost * effDom)), 0.86, false);
-          drawTier(trunkList, Math.max(1.70, Math.min(4.8, 2.70 * zScale * wBoost * effDom)), 1.0, true);
+          // Sleek dendritic taper: delicate distal twigs -> tapered mid-branches -> emphasized primary core trunks!
+          drawTier(minorList, Math.max(0.50, Math.min(1.15, 0.56 * zScale * wBoost)), 0.52, false);
+          drawTier(branchList, Math.max(0.85, Math.min(1.95, 1.08 * zScale * wBoost * Math.min(1.1, effDom))), 0.80, false);
+          drawTier(trunkList, Math.max(1.45, Math.min(3.40, 1.95 * zScale * wBoost * effDom)), 0.96, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -9002,11 +9049,11 @@ class AtlasApp {
     let outR = 6, outG = 10, outB = 16;
     let isIndustrial = false, isElectric = false;
     if (yr < -1150) {
-      outR = 162; outG = 112; outB = 52; // Bronze Age warm bronze outline
+      outR = 198; outG = 136; outB = 64; // Bronze Age warm burnished bronze outline
     } else if (isSteppe && yr >= 200 && yr <= 1450) {
-      outR = 128; outG = 78; outB = 38;  // Steppe horse/stirrup saddle-brown outline
+      outR = 148; outG = 88; outB = 42;  // Steppe horse/stirrup saddle-brown outline
     } else if (yr < 450) {
-      outR = 152; outG = 164; outB = 178;// Iron Age silvery-iron outline
+      outR = 178; outG = 194; outB = 212;// Iron Age crisp silvery-iron outline
     } else if (yr >= 1450 && yr < 1815) {
       outR = 14; outG = 14; outB = 18;   // Gunpowder charcoal-black outline
     } else if (yr >= 1815 && yr < 1910) {
