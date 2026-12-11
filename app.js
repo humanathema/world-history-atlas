@@ -1345,7 +1345,9 @@ class AtlasApp {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3];
       if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
-      if (isSea && days > 10) continue; // Only short coastal/strait hops
+      const inMed0 = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
+                  && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
+      if (isSea && days > (inMed0 ? 48 : 18)) continue; // Include Cyprus(Enkomi)->Knossos(43.6d)->Mycenae(17.1d) in Prim MST!
       if (!isSea && days > 40) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
       // Historical ORBIS transport calibration: overland corridors stay primary on land (Hittites-Nineveh-Ugarit),
@@ -1500,7 +1502,7 @@ class AtlasApp {
       const parNode = new Int32Array(N);
       const parEdge = new Int32Array(N);
       const nDec = Math.min(decades.length, offsets.length);
-      const MAX_ARTIC_COST = 55.0; // Max overland+coastal articulation reach (links Med/Eurasia smoothly, keeps Americas independent!)
+      const MAX_ARTIC_COST = 95.0; // Allows Levant -> Enkomi(Cyprus) -> Knossos(Crete) -> Mycenae -> Italy -> Carthage continuous chain!
 
       for (let ti = 0; ti < nDec; ti++) {
         const yr = decades[ti];
@@ -2180,7 +2182,7 @@ class AtlasApp {
       //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       this._activeRoadGrowth = []; // 60fps growing real-road segments (DARMC, Al-Thurayya, modernTransport, OSM) animated in drawConquestTendrils!
-      if (this.histRoads && curYrH0 < 1845 && z >= 0.4 && z < 350.0 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1845 && z >= 6.0 && z < 350.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -3014,10 +3016,9 @@ class AtlasApp {
       // 0b. Persistent Previously-Established Historical Routes (NEVER disappear when a polity collapses like Akkad 2100 BCE!)
       // Rendered with crisp dark casing + softened establishing lineage color (~0.60x active trunk weight) so they remain
       // unmistakably visible over BOTH desert sand and forest, and re-light at full intensity when a successor polity expands!
-      const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && !!this.histRoads);
+      const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && z >= 6.0 && !!this.histRoads);
       if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
-        const estLandByCol = new Map();
-        const estSeaByCol = new Map();
+        const estByCol = new Map();
         for (let i = 0; i < cache.persistentEstablished.length; i++) {
           const item = cache.persistentEstablished[i];
           const e = Array.isArray(item[0]) ? item[0] : item;
@@ -3027,40 +3028,26 @@ class AtlasApp {
           const baseRgb = (initPid > 0 && isCenters)
             ? this.getLineageColor(initPid, pNameE, nu ? nu.lon : 40, nu ? nu.lat : 34)
             : [212, 184, 128];
-          // Soften slightly (~28% toward muted slate-parchment) so faded links read clearly as dormant/enduring vs active trunks
-          const sr = Math.round(baseRgb[0] * 0.72 + 52);
-          const sg = Math.round(baseRgb[1] * 0.72 + 48);
-          const sb = Math.round(baseRgb[2] * 0.72 + 42);
+          // Soften gently (~20% toward warm slate) while keeping bold solid continuity across land & sea!
+          const sr = Math.round(baseRgb[0] * 0.80 + 38);
+          const sg = Math.round(baseRgb[1] * 0.80 + 36);
+          const sb = Math.round(baseRgb[2] * 0.80 + 34);
           const cKey = `${sr},${sg},${sb}`;
-          const mapT = e[3] ? estSeaByCol : estLandByCol;
-          if (!mapT.has(cKey)) mapT.set(cKey, []);
-          mapT.get(cKey).push(e);
+          if (!estByCol.has(cKey)) estByCol.set(cKey, []);
+          estByCol.get(cKey).push(e);
         }
-        const estFade = hasRealPhysNet0 ? Math.max(0.45, 0.85 - Math.max(0, (z - 2.0) / 8.0) * 0.35) : 0.92;
-        const lwE = Math.max(1.15, Math.min(1.85, 1.18 * zScale));
-        for (const [cKey, list] of estLandByCol.entries()) {
+        const estFade = hasRealPhysNet0 ? Math.max(0.48, 0.88 - Math.max(0, (z - 6.0) / 8.0) * 0.35) : 0.94;
+        const lwE = Math.max(1.60, Math.min(2.40, 1.65 * zScale));
+        for (const [cKey, list] of estByCol.entries()) {
           if (!traceSmoothEdges(list)) continue;
           if (baseCaseA * estFade > 0.08) {
-            ctx.lineWidth = lwE + 2.0;
-            ctx.strokeStyle = `rgba(8, 12, 18, ${(0.68 * baseCaseA * estFade).toFixed(2)})`;
+            ctx.lineWidth = lwE + 2.4;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.78 * baseCaseA * estFade).toFixed(2)})`;
             ctx.stroke();
           }
           ctx.lineWidth = lwE;
-          ctx.strokeStyle = `rgba(${cKey}, ${(0.72 * baseAlpha * estFade).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(${cKey}, ${(0.82 * baseAlpha * estFade).toFixed(2)})`;
           ctx.stroke();
-        }
-        for (const [cKey, list] of estSeaByCol.entries()) {
-          if (!traceSmoothEdges(list)) continue;
-          ctx.setLineDash([6, 4]);
-          if (baseCaseA * estFade > 0.08) {
-            ctx.lineWidth = lwE + 1.8;
-            ctx.strokeStyle = `rgba(8, 12, 18, ${(0.58 * baseCaseA * estFade).toFixed(2)})`;
-            ctx.stroke();
-          }
-          ctx.lineWidth = lwE;
-          ctx.strokeStyle = `rgba(${cKey}, ${(0.62 * baseAlpha * estFade).toFixed(2)})`;
-          ctx.stroke();
-          ctx.setLineDash([]);
         }
       }
       if (!hasRealPhysNet0 && z <= 6.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
@@ -3077,7 +3064,7 @@ class AtlasApp {
       }
 
       const curYrNet = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
-      const hasRealPhysNet = (curYrNet >= 1845 && !!this.modernTransport) || (curYrNet >= -250 && curYrNet < 1845 && !!this.histRoads);
+      const hasRealPhysNet = (curYrNet >= 1845 && !!this.modernTransport) || (curYrNet >= -250 && curYrNet < 1845 && z >= 6.0 && !!this.histRoads);
       for (let ni = 0; ni < cache.networks.length; ni++) {
         const net = cache.networks[ni];
         const isHov = this.hoverPolity > 0 && net.pid === this.hoverPolity;
@@ -3085,8 +3072,8 @@ class AtlasApp {
         // Suppress 8-way macro spokes ONLY where real roads are actually active at this zoom & era!
         const capN0 = net.cap || net.capNode || (net.cities && net.cities[0]);
         const capLon = capN0 ? capN0.lon : 15, capLat = capN0 ? capN0.lat : 42;
-        const inDarmcBox = z >= 2.2 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
-        const inAlThBox = z >= 2.2 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
+        const inDarmcBox = z >= 6.0 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
+        const inAlThBox = z >= 6.0 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
         const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
         // In modern era (1845+), modernTransport IS the unified network; in pre-1845 historical eras, smoothly downweight
         // polityNetwork where DARMC/Al-Thurayya roads overlap instead of snapping it to 0.0 at z=2.2!
@@ -3167,30 +3154,28 @@ class AtlasApp {
           ctx.fill();
         }
 
-        // 2. First-Class Polity Maritime Corridors (same bold visual weight & dark casing as overland polity trunks, dashed [8,4] to indicate sea!)
+        // 2. Established Maritime Polity Links — SOLID, STRONG, CONTINUOUS polity trunks (dashed ONLY during growth!)
         if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
-          const lwSea = Math.max(1.80, Math.min(3.00, 1.95 * zScale * wBoost));
-          ctx.setLineDash([8, 4]);
+          const lwSea = Math.max(2.15, Math.min(3.50, 2.25 * zScale * wBoost));
           if (caseMul > 0.08) {
-            ctx.lineWidth = lwSea + 2.6;
-            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.84 * caseMul).toFixed(2)})`;
+            ctx.lineWidth = lwSea + 2.8;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * caseMul).toFixed(2)})`;
             ctx.stroke();
           }
           ctx.lineWidth = lwSea;
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.94 * alphaMul).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.95 * alphaMul).toFixed(2)})`;
           ctx.stroke();
           if (braidRgb && roadMix < 0.45) {
             const strS = braidRgb[3] ?? 0.65;
-            const secWS = Math.max(1.05, lwSea * (0.34 + 0.30 * strS));
+            const secWS = Math.max(1.15, lwSea * (0.34 + 0.30 * strS));
             const offS = (lwSea + secWS) * 0.44;
             ctx.save();
             ctx.translate(offS, offS);
             ctx.lineWidth = secWS;
-            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.88 * alphaMul).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.90 * alphaMul).toFixed(2)})`;
             ctx.stroke();
             ctx.restore();
           }
-          ctx.setLineDash([]);
         }
 
         // 3. Center-Weighted Dendritic Trade-Gravity Network (thickest & most vivid near center, tapering & softening distally!)
@@ -3280,10 +3265,10 @@ class AtlasApp {
               }
             }
           };
-          // Sleek dendritic taper: delicate distal twigs -> tapered mid-branches -> emphasized primary core trunks!
-          drawTier(minorList, Math.max(0.40, Math.min(0.85, 0.42 * zScale * wBoost)), 0.48, false);
-          drawTier(branchList, Math.max(0.65, Math.min(1.40, 0.78 * zScale * wBoost * Math.min(1.08, effDom))), 0.76, false);
-          drawTier(trunkList, Math.max(1.10, Math.min(2.45, 1.42 * zScale * wBoost * effDom)), 0.94, true);
+          // Bold dendritic hierarchy: crisp hero trunks -> strong branches -> clean subsidiary twigs!
+          drawTier(minorList, Math.max(0.85, Math.min(1.55, 0.90 * zScale * wBoost)), 0.68, false);
+          drawTier(branchList, Math.max(1.40, Math.min(2.40, 1.48 * zScale * wBoost * Math.min(1.10, effDom))), 0.86, false);
+          drawTier(trunkList, Math.max(2.15, Math.min(3.65, 2.28 * zScale * wBoost * effDom)), 0.96, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -3440,21 +3425,19 @@ class AtlasApp {
           const rawB = cache.rgbByPid.get(pv) || [220, 180, 120];
           const rgbA = getStyleRgb(pu, rawA, nu.lon, nu.lat) || rawA;
           const rgbB = getStyleRgb(pv, rawB, nv.lon, nv.lat) || rawB;
-          const lwC = Math.max(1.0, Math.min(3.4, (0.95 + Math.min(2.0, Math.pow(Math.max(1, grav), 0.30) * 0.52)) * zScale));
+          const lwC = Math.max(1.85, Math.min(3.4, (1.75 + Math.min(1.5, Math.pow(Math.max(1, grav), 0.30) * 0.48)) * zScale));
           if (traceSmoothEdges([e])) {
-            if (e[3]) ctx.setLineDash([5, 5]);
-            if (baseCaseA > 0.08 && !e[3]) {
-              ctx.lineWidth = lwC + 1.8;
-              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.62 * baseCaseA).toFixed(2)})`;
+            if (baseCaseA > 0.08) {
+              ctx.lineWidth = lwC + 2.4;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.80 * baseCaseA).toFixed(2)})`;
               ctx.stroke();
             }
             const grad = ctx.createLinearGradient(ux, uy, vx, vy);
-            grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.90 * aMul).toFixed(2)})`);
-            grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.90 * aMul).toFixed(2)})`);
+            grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.94 * aMul).toFixed(2)})`);
+            grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.94 * aMul).toFixed(2)})`);
             ctx.lineWidth = lwC;
             ctx.strokeStyle = grad;
             ctx.stroke();
-            if (e[3]) ctx.setLineDash([]);
           }
         }
       }
@@ -6884,13 +6867,13 @@ class AtlasApp {
       const rgb = isCentersC
         ? this.getLineageColor(pid, this.world.polities[pid]?.name || "", nu.lon, nu.lat)
         : rawRgb;
-      const lwG = Math.max(1.0, Math.min(2.1, 1.15 * zScale));
-      if (isSeaE) ctx.setLineDash([4, 4]);
-      ctx.lineWidth = lwG + 1.4;
-      ctx.strokeStyle = `rgba(6, 10, 16, ${(0.58 * baseCaseA).toFixed(2)})`;
+      const lwG = Math.max(2.0, Math.min(3.4, 2.15 * zScale));
+      if (isSeaE) ctx.setLineDash([6, 4]);
+      ctx.lineWidth = lwG + 2.4;
+      ctx.strokeStyle = `rgba(6, 10, 16, ${(0.80 * baseCaseA).toFixed(2)})`;
       ctx.stroke();
       ctx.lineWidth = lwG;
-      ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(0.90 * baseAlpha).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(0.96 * baseAlpha).toFixed(2)})`;
       ctx.stroke();
       if (isSeaE) ctx.setLineDash([]);
     }
