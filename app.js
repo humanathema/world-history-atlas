@@ -3612,12 +3612,13 @@ class AtlasApp {
         }
       }
 
-      // 4b. Zoomed-in Aegean Island Polis Network (800 BCE -> 500 CE, z >= 7.5x):
-      //     Lights up the co-evolving Greek island poleis (Lesbos, Chios, Samos, Delos, Naxos, Paros, Kos, Rhodes, Thera, Euboea)
-      //     in Greco-Aegean lineage color with delicate dashed island-hopping links (zero macro clutter!)
-      if (z >= 7.5 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
-        const aegFade = Math.min(1.0, (z - 7.5) / 4.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
-        if (aegFade > 0.04) {
+      // 4b. Aegean Island Polis Constellation (800 BCE -> 500 CE, visible from macro z >= 2.0x!):
+      //     At macro zoom (2x-7.5x): crisp glowing Greco-Aegean island nodes showing the contiguous archipelago bridging
+      //     Mainland Greece & Ionia (no empty blue gap!); on zoom-in (z >= 7.5x): delicate dashed island-hopping links & labels!
+      if (z >= 2.0 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
+        const nodeFade = Math.min(1.0, (z - 2.0) / 1.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
+        const linkFade = z < 7.5 ? 0.0 : Math.min(1.0, (z - 7.5) / 4.5) * nodeFade;
+        if (nodeFade > 0.04) {
           const aegIsles = [
             [38.46, 23.60, "Chalcis", -800],   // 0 Euboea
             [37.75, 23.43, "Aegina", -750],    // 1 Saronic Gulf
@@ -3642,34 +3643,36 @@ class AtlasApp {
             return [sx, sy, nm, fy];
           });
           ctx.save();
-          ctx.setLineDash([4, 4]);
-          ctx.lineWidth = Math.max(0.85, Math.min(1.5, 0.95 * zScale));
-          ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.48 * aegFade).toFixed(2)})`;
-          ctx.beginPath();
-          for (let i = 0; i < aegHops.length; i++) {
-            const a0 = ptsS[aegHops[i][0]], b0 = ptsS[aegHops[i][1]];
-            if (curYrNet < a0[3] || curYrNet < b0[3]) continue;
-            if ((a0[0] < -40 && b0[0] < -40) || (a0[0] > W + 40 && b0[0] > W + 40) || (a0[1] < -40 && b0[1] < -40) || (a0[1] > H + 40 && b0[1] > H + 40)) continue;
-            ctx.moveTo(a0[0], a0[1]);
-            ctx.lineTo(b0[0], b0[1]);
+          if (linkFade > 0.03) {
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = Math.max(0.85, Math.min(1.5, 0.95 * zScale));
+            ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.48 * linkFade).toFixed(2)})`;
+            ctx.beginPath();
+            for (let i = 0; i < aegHops.length; i++) {
+              const a0 = ptsS[aegHops[i][0]], b0 = ptsS[aegHops[i][1]];
+              if (curYrNet < a0[3] || curYrNet < b0[3]) continue;
+              if ((a0[0] < -40 && b0[0] < -40) || (a0[0] > W + 40 && b0[0] > W + 40) || (a0[1] < -40 && b0[1] < -40) || (a0[1] > H + 40 && b0[1] > H + 40)) continue;
+              ctx.moveTo(a0[0], a0[1]);
+              ctx.lineTo(b0[0], b0[1]);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
-          ctx.stroke();
-          ctx.setLineDash([]);
-          const dotR = Math.max(2.2, Math.min(4.0, 1.8 + z * 0.06));
+          const dotR = Math.max(1.7, Math.min(3.8, 1.45 + Math.log1p(z) * 0.65));
           for (let i = 0; i < ptsS.length; i++) {
             const [sx, sy, nm, fy] = ptsS[i];
             if (curYrNet < fy || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
-            ctx.fillStyle = `rgba(8, 12, 18, ${(0.78 * aegFade).toFixed(2)})`;
-            ctx.beginPath(); ctx.arc(sx, sy, dotR + 1.2, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.92 * aegFade).toFixed(2)})`;
+            ctx.fillStyle = `rgba(8, 12, 18, ${(0.76 * nodeFade).toFixed(2)})`;
+            ctx.beginPath(); ctx.arc(sx, sy, dotR + 1.1, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.92 * nodeFade).toFixed(2)})`;
             ctx.beginPath(); ctx.arc(sx, sy, dotR, 0, Math.PI * 2); ctx.fill();
             if (z >= 14.0 && this.opts.labels && nm !== "Delos" && nm !== "Rhodes") {
               ctx.font = "600 10px Inter, system-ui, sans-serif";
               ctx.textAlign = "left";
               ctx.lineWidth = 2.6;
-              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.86 * aegFade).toFixed(2)})`;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.86 * linkFade).toFixed(2)})`;
               ctx.strokeText(nm, sx + dotR + 4, sy + 3);
-              ctx.fillStyle = `rgba(226, 236, 248, ${(0.90 * aegFade).toFixed(2)})`;
+              ctx.fillStyle = `rgba(226, 236, 248, ${(0.90 * linkFade).toFixed(2)})`;
               ctx.fillText(nm, sx + dotR + 4, sy + 3);
             }
           }
