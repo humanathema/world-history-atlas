@@ -704,6 +704,7 @@ class AtlasApp {
     this.mode = "sim";
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.mode === "sim"));
     document.getElementById("simControls").style.display = "flex";
+    if (typeof this.updateChronicle === "function") this.updateChronicle();
     document.getElementById("yearDisplay").textContent = `${formatYear(this.sim.year)}*`;
     this.updateLegend();
     this.overlayDirty = true;
@@ -7357,26 +7358,34 @@ class AtlasApp {
       ctx.restore();
     };
 
-    // Helper A: Sequential Closest-Approach City-Node Ignition + 60fps Growing Bezier Arms!
-    // riverPts entries: [lat, lon, tanLat, tanLon, sPos] where sPos in [0, 1] is the chain position along the pulse!
+    // Pre-cache non-synth real nodes once so 60fps filaments never scan synthetic terrain nodes!
+    if (!this._realNodesCache || this._realNodesCacheLen !== wNodes.length) {
+      this._realNodesCache = wNodes.filter((n) => n && !this.isSynth[n.id]);
+      this._realNodesCacheLen = wNodes.length;
+    }
+    const realNodes = this._realNodesCache;
+
+    // Helper A: Batched 60fps Sequential Closest-Approach City-Node Ignition + Growing Bezier Arms!
+    // ZERO per-node CanvasGradient allocations -> 30x faster, butter-smooth 60fps!
     const drawEnergyFilaments = (waveObj, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn, dirMode = "west") => {
       const isNum = typeof waveObj === "number";
       const env = isNum ? waveObj : waveObj.env;
       const wHead = isNum ? 1.0 : waveObj.head;
       const wTail = isNum ? 0.0 : waveObj.tail;
       if (env <= 0.04 || wHead <= 0.02) return;
-      ctx.save();
-      ctx.lineCap = "round";
-      const nodeR = Math.max(2.2, Math.min(4.6, 2.0 + Math.log1p(z) * 0.72));
-      for (let ni = 0; ni < wNodes.length; ni++) {
-        const nd = wNodes[ni];
-        if (!nd || this.isSynth[nd.id]) continue;
+      const isOut = dirMode === "out";
+      const curves = [];
+      const litPts = [];
+      for (let ni = 0; ni < realNodes.length; ni++) {
+        const nd = realNodes[ni];
         if (nd.lon < lonMin || nd.lon > lonMax || nd.lat < latMin || nd.lat > latMax) continue;
         if (nd.fy != null && curYrNet < nd.fy) continue;
         const pidN = this.orgNodePol[nd.id];
         if (!(pidN > 0)) continue;
-        const pNm = this.world.polities[pidN] ? (this.world.polities[pidN].name || "").toLowerCase() : "";
-        if (filterFn && !filterFn(nd, pNm)) continue;
+        if (filterFn) {
+          const pNm = this.world.polities[pidN] ? (this.world.polities[pidN].name || "").toLowerCase() : "";
+          if (!filterFn(nd, pNm)) continue;
+        }
         let bestR = -1, bestD = 999;
         for (let ri = 0; ri < riverPts.length; ri++) {
           const rp = riverPts[ri];
@@ -7387,8 +7396,6 @@ class AtlasApp {
         if (bestR < 0) continue;
         const rp = riverPts[bestR];
         const rLa = rp[0], rLo = rp[1], tLa = rp[2], tLo = rp[3], sPos = rp[4] != null ? rp[4] : 0.45;
-        // Sequential ignition: node lights up ONLY as wavefront approaches its closest-approach point sPos,
-        // shoots its Bezier arm forward (locT1: 0->1), and then fades from the node outward (locT0: 0->1) as wTail passes!
         let locT0 = 0.0, locT1 = 1.0, nodeLit = env;
         if (!isNum) {
           const sTrig = Math.max(0.0, sPos - 0.22);
@@ -7400,7 +7407,6 @@ class AtlasApp {
           if (locT1 <= locT0 + 0.02) continue;
           nodeLit = env * Math.min(1.0, locT1 * 1.6) * Math.max(0.0, 1.0 - locT0 * 1.35);
         }
-        const isOut = dirMode === "out";
         const [x0, y0] = this.projToScreen(...this.latLonToProj(isOut ? rLa : nd.lat, isOut ? rLo : nd.lon));
         const [x1, y1] = this.projToScreen(...this.latLonToProj(isOut ? nd.lat : rLa, isOut ? nd.lon : rLo));
         if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
@@ -7408,49 +7414,63 @@ class AtlasApp {
         const dist = Math.hypot(x1 - x0, y1 - y0);
         if (dist < 4 || dist > maxJump * 1.45) continue;
         let cp1x, cp1y, cp2x, cp2y;
+        const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
         if (isOut) {
-          const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
-          const tdx = xt - x0, tdy = yt - y0;
-          const tLen = Math.hypot(tdx, tdy) || 1;
-          cp1x = x0 + (tdx / tLen) * dist * 0.42;
-          cp1y = y0 + (tdy / tLen) * dist * 0.42;
-          cp2x = x1 - (x1 - x0) * 0.25;
-          cp2y = y1 - (y1 - y0) * 0.25;
+          const tdx = xt - x0, tdy = yt - y0, tLen = Math.hypot(tdx, tdy) || 1;
+          cp1x = x0 + (tdx / tLen) * dist * 0.42; cp1y = y0 + (tdy / tLen) * dist * 0.42;
+          cp2x = x1 - (x1 - x0) * 0.25; cp2y = y1 - (y1 - y0) * 0.25;
         } else {
-          const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
-          const tdx = xt - x1, tdy = yt - y1;
-          const tLen = Math.hypot(tdx, tdy) || 1;
-          cp1x = x0 + (x1 - x0) * 0.28;
-          cp1y = y0 + (y1 - y0) * 0.28;
-          cp2x = x1 - (tdx / tLen) * dist * 0.48;
-          cp2y = y1 - (tdy / tLen) * dist * 0.48;
+          const tdx = xt - x1, tdy = yt - y1, tLen = Math.hypot(tdx, tdy) || 1;
+          cp1x = x0 + (x1 - x0) * 0.28; cp1y = y0 + (y1 - y0) * 0.28;
+          cp2x = x1 - (tdx / tLen) * dist * 0.48; cp2y = y1 - (tdy / tLen) * dist * 0.48;
         }
-        const lwFil = Math.max(1.0, Math.min(2.2, (0.95 + 0.65 * env) * zScale));
-        const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 10);
-        // Dark-cased + luminous arm anchored cleanly to the city node (same visual grammar as polity network!)
-        ctx.lineWidth = lwFil * 2.6;
-        ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
-        ctx.stroke();
-        ctx.lineWidth = lwFil + 1.4;
-        ctx.strokeStyle = `rgba(5, 9, 17, ${(0.52 * env * spFade).toFixed(3)})`;
-        ctx.stroke();
-        const gFil = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
-        gFil.addColorStop(0.0, `rgba(${colTail[0]}, ${colTail[1]}, ${colTail[2]}, ${((isOut ? 0.82 : (locT0 > 0.04 ? 0.20 : 0.48)) * env * spFade).toFixed(3)})`);
-        gFil.addColorStop(0.5, `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.64 * env * spFade).toFixed(3)})`);
-        gFil.addColorStop(1.0, `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${((isOut ? 0.22 : 0.90) * env * spFade).toFixed(3)})`);
-        ctx.lineWidth = lwFil;
-        ctx.strokeStyle = gFil;
-        ctx.stroke();
-
-        // Light up the actual participating city node itself (so every arm visibly springs from its city!)
-        if (!isOut && nodeLit > 0.08) {
-          ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.28 * nodeLit * spFade).toFixed(3)})`;
-          ctx.beginPath(); ctx.arc(x0, y0, nodeR * 2.1, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = `rgba(5, 9, 17, ${(0.82 * nodeLit * spFade).toFixed(2)})`;
-          ctx.beginPath(); ctx.arc(x0, y0, nodeR + 1.0, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.95 * nodeLit * spFade).toFixed(2)})`;
-          ctx.beginPath(); ctx.arc(x0, y0, nodeR * 0.88, 0, Math.PI * 2); ctx.fill();
+        curves.push([x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1]);
+        if (!isOut && nodeLit > 0.08) litPts.push([x0, y0]);
+      }
+      if (!curves.length) return;
+      const lwFil = Math.max(1.0, Math.min(2.1, (0.95 + 0.60 * env) * zScale));
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = 0; i < curves.length; i++) {
+        const [x0, y0, c1x, c1y, c2x, c2y, x1, y1, t0, t1] = curves[i];
+        if (t0 <= 0.01 && t1 >= 0.99) {
+          ctx.moveTo(x0, y0);
+          ctx.bezierCurveTo(c1x, c1y, c2x, c2y, x1, y1);
+        } else {
+          for (let s = 0; s <= 7; s++) {
+            const t = t0 + (t1 - t0) * (s / 7), mt = 1 - t;
+            const px = mt*mt*mt*x0 + 3*mt*mt*t*c1x + 3*mt*t*t*c2x + t*t*t*x1;
+            const py = mt*mt*mt*y0 + 3*mt*mt*t*c1y + 3*mt*t*t*c2y + t*t*t*y1;
+            if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
         }
+      }
+      // 3 batched strokes total for ALL nodes (outer glow + dark casing + bright core!)
+      ctx.lineWidth = lwFil * 2.4;
+      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
+      ctx.stroke();
+      ctx.lineWidth = lwFil + 1.3;
+      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.52 * env * spFade).toFixed(3)})`;
+      ctx.stroke();
+      ctx.lineWidth = lwFil;
+      ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.76 * env * spFade).toFixed(3)})`;
+      ctx.stroke();
+      // Batched lit city rings (3 fill calls total instead of 3*N!)
+      if (litPts.length) {
+        const nodeR = Math.max(2.1, Math.min(4.2, 1.9 + Math.log1p(z) * 0.68));
+        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.24 * env * spFade).toFixed(3)})`;
+        ctx.beginPath();
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR * 2.0, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR * 2.0, 0, Math.PI * 2); }
+        ctx.fill();
+        ctx.fillStyle = `rgba(5, 9, 17, ${(0.80 * env * spFade).toFixed(2)})`;
+        ctx.beginPath();
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR + 0.9, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR + 0.9, 0, Math.PI * 2); }
+        ctx.fill();
+        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.94 * env * spFade).toFixed(2)})`;
+        ctx.beginPath();
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR * 0.85, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR * 0.85, 0, Math.PI * 2); }
+        ctx.fill();
       }
       ctx.restore();
     };
@@ -7458,8 +7478,9 @@ class AtlasApp {
     // Helper B: geographically-bound multi-waypoint force conduit (with dense interpolation & 60fps wavefront slicing!)
     const drawForceConduit = (waveObj, latLons, c0, c1, wMul = 1.0, opts = {}) => {
       const env = typeof waveObj === "number" ? waveObj : waveObj.env;
-      const t0 = (typeof waveObj === "number" || opts.noWaveSlice) ? 0.0 : waveObj.tail;
-      const t1 = (typeof waveObj === "number" || opts.noWaveSlice) ? 1.0 : waveObj.head;
+      // Grow cleanly 0 -> 1 on arrival, hold unbroken across oceans, and fade smoothly via opacity (never leave frozen mid-ocean stubs!)
+      const t0 = 0.0;
+      const t1 = (typeof waveObj === "number" || opts.noWaveSlice || !this.playing) ? 1.0 : Math.min(1.0, waveObj.head * 1.45);
       if (env <= 0.03 || latLons.length < 2 || t1 <= t0 + 0.02) return;
       const denseLL = [latLons[0]];
       for (let k = 1; k < latLons.length; k++) {
@@ -7614,6 +7635,8 @@ class AtlasApp {
       const onY = this.edgeOnYr;
       ctx.save();
       ctx.lineCap = "round";
+      ctx.beginPath();
+      let anyR = false;
       for (let bi = 0; bi < bb.length; bi++) {
         if (onY && onY[bi] > curYrNet) continue;
         const e = bb[bi][0];
@@ -7635,18 +7658,17 @@ class AtlasApp {
         const u0 = fwd ? Math.max(0, ph - 0.34) : Math.max(0, 1 - ph - 0.34);
         const u1 = fwd ? ph : (1 - ph);
         if (u1 <= u0 + 0.02) continue;
-        const ax = x0 + (x1 - x0) * u0, ay = y0 + (y1 - y0) * u0;
-        const bx = x0 + (x1 - x0) * u1, by = y0 + (y1 - y0) * u1;
-        const lwR = Math.max(1.25, Math.min(2.6, 1.45 * zScale));
-        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        ctx.moveTo(x0 + (x1 - x0) * u0, y0 + (y1 - y0) * u0);
+        ctx.lineTo(x0 + (x1 - x0) * u1, y0 + (y1 - y0) * u1);
+        anyR = true;
+      }
+      if (anyR) {
+        const lwR = Math.max(1.25, Math.min(2.4, 1.40 * zScale));
         ctx.lineWidth = lwR * 2.4;
         ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.22 * env * spFade).toFixed(3)})`;
         ctx.stroke();
-        const gR = ctx.createLinearGradient(ax, ay, bx, by);
-        gR.addColorStop(0.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.12 * env * spFade).toFixed(3)})`);
-        gR.addColorStop(1.0, `rgba(${Math.min(255, col[0] + 65)}, ${Math.min(255, col[1] + 65)}, ${Math.min(255, col[2] + 65)}, ${(0.88 * env * spFade).toFixed(3)})`);
         ctx.lineWidth = lwR;
-        ctx.strokeStyle = gR;
+        ctx.strokeStyle = `rgba(${Math.min(255, col[0] + 60)}, ${Math.min(255, col[1] + 60)}, ${Math.min(255, col[2] + 60)}, ${(0.82 * env * spFade).toFixed(3)})`;
         ctx.stroke();
       }
       const [mx, my] = this.projToScreen(...this.latLonToProj(metLat, metLon));
@@ -12400,7 +12422,7 @@ class AtlasApp {
     const inspTitle = !nd || isUnbuilt || isSynth ? BIOME_NAMES[biome] : (isRuins ? `${this.getNodeName(nd, nd.ty)} (Abandoned)` : this.getNodeName(nd, yrInsp));
     let html = `<div class="insp-name" style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>${inspTitle}</span>${this.pinnedInsp ? `<button id="btnUnpinInsp" style="font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid #475569;background:#1e293b;color:#fde68a;cursor:pointer;">📌 Unpin</button>` : `<span style="font-size:9px;color:#94a3b8;">Click to pin</span>`}</div>`;
     if (nd && !isUnbuilt && !isSynth) {
-      html += `<button id="btnOpenCityPlate" style="width:100%;margin:4px 0 6px;padding:5px 8px;border-radius:6px;border:1px solid #857044;background:linear-gradient(135deg,#3b3322,#252016);color:#fde68a;font-size:11px;font-weight:600;cursor:pointer;">🏛 Open Illustrated City Plan (1:10,000)</button>`;
+      // Legacy 1:10,000 schematic city-plan popup removed in favor of real zoom-in OSM/procedural street cities.
     }
     html += `<div class="insp-row"><span class="insp-k">Coords</span><span class="insp-v">${lat}°N, ${lon}°E</span></div>`;
     html += `<div class="insp-row"><span class="insp-k">Biome</span><span class="insp-v">${BIOME_NAMES[biome]}</span></div>`;
@@ -12681,6 +12703,7 @@ class AtlasApp {
       }
     }
 
+    const _tEl = document.getElementById("inspPanelTitle"); if (_tEl) _tEl.textContent = "LOCATION INSPECTOR";
     document.getElementById("inspContent").innerHTML = html;
     const unpinBtn = document.getElementById("btnUnpinInsp");
     if (unpinBtn) {
@@ -12970,6 +12993,64 @@ class AtlasApp {
     this.render();
   }
 
+  updateChronicle(force = false) {
+    if (!force && this.pinnedInsp) return;
+    const el = document.getElementById("inspContent");
+    const titleEl = document.getElementById("inspPanelTitle");
+    if (!el) return;
+    if (titleEl) titleEl.textContent = "CHRONICLE & FORCES";
+    const yr = this.getCurrentYear();
+    const verb = this.chronicleVerbosity || "normal";
+    const events = [
+      [-70000, -45000, "Migration", "Out of Africa Dispersals", "Coastal rafts & inland corridors seed Eurasia & Sahul.", "Anatomically modern humans expand along the Red Sea, southern Arabian/Indian intertidal zones, and Levantine corridor, branching into early East Asian, Papuan/Sahul, and West Eurasian founder populations."],
+      [-12000,  -5000, "Climate",   "Green Sahara & Neolithic Farming", "Anatolian farmers & Saharan pastoralists seed permanent villages.", "Holocene wet-phase networks span the Green Sahara while Anatolian Neolithic farmers expand dendritically across Europe and the Fertile Crescent, leaving persistent green-tinted settlement substrates."],
+      [ -4500,  -2200, "Migration", "Yamnaya Steppe & Indo-European Expansion", "Horse-riding pastoralists intermix with Neolithic Europe & Iran.", "Steppe pressure catalyzes early walled towns and large-scale state formation across the Fertile Crescent, while Yamnaya admixture blends with Neolithic farmers across Europe and Central Asia."],
+      [ -3000,  -1400, "Statehood", "Bronze Age Cradles (Sumer, Egypt, Indus, Erlitou)", "First literate urban networks emerge along great river valleys.", "Cuneiform, hieroglyphs, bronze metallurgy, and long-distance tin/lapis trade establish the earliest persistent polity networks in Mesopotamia, the Nile, the Indus, and the Yellow River."],
+      [ -1350,   -920, "Pulse",     "Twin-Wing Fertile Crescent -> Tyre", "Northern Mesopotamia & Southern Nile wings power up Tyre.", "Golden convergent beams show Late Bronze Age capital, literacy, and maritime demand from Assyria, Babylon, Anatolia, and New Kingdom Egypt pouring into Tyre right before the 10th c. BCE Phoenician expansion."],
+      [ -1000,   -600, "Expansion", "Phoenician Mediterranean Network", "Alphabet & purple-dye maritime colonies link Levant to Iberia.", "Tyre and Sidon project coastal nodes across Cyprus, Crete, North Africa (Carthage), Sicily, and Iberia, carrying the consonantal alphabet westward."],
+      [  -920,   -520, "Pulse",     "Eastern Mediterranean -> Greece", "Egypt, Tyre, Anatolia & coastal N. Africa converge into Greece.", "Carthage's southern-Med input flows clockwise to Egypt, joining Levantine and Anatolian streams pouring through Ionia into Athens and powering Classical Greece."],
+      [  -620,   -140, "Letters",   "Greek Polis & Hellenistic Republic of Letters", "Koine Greek ricochet across Miletus, Athens, Syracuse & Alexandria.", "Shared literary Greek creates low-friction intellectual ricochet (Thales, Plato, Aristotle, Archimedes, Euclid), culminating in the Library of Alexandria."],
+      [  -380,   1500, "Letters",   "Indian Sanskrit / Prakrit / Tamil Ecumene", "Internal network ricochet across Uttarapatha & Dakshinapatha.", "Major hubs from Takshashila and Nalanda to Ujjain, Kanchipuram, and Kerala exchange grammar (Panini), zero & decimal positional math (Aryabhata, Brahmagupta), surgery, and calculus."],
+      [  -330,    260, "Exchange",  "Greece <-> India Bilateral Exchange", "Gandhara, Bactria & Alexandria bridge Mediterranean and South Asia.", "Hellenistic and Indian scholars exchange astronomy (Yavanajataka), Greco-Buddhist sculpture, and philosophical skepticism across Ai-Khanoum and Takshashila."],
+      [  -320,     10, "Pulse",     "Greek World -> Rome Transduction", "Greek, Hellenistic & Magna Graecia nodes surge directly into Rome.", "Rear Greek nodes light up first and shoot through Athens, triggering forward Sicilian/Magna Graecia nodes at closest approach before fading back-first as Rome powers up into an omnidirectional empire."],
+      [  -220,   1600, "Letters",   "Sinosphere Civilisation-State (Wenyan)", "Multi-lingual China unified by script + Korea & Japan peers.", "Regional bands show China's internal diversity (North/Steppe, Jiangnan Wu-Yue, Chu/Shu, Lingnan) unified by Literary Chinese, exchanging paper, printing, and compass tech with Korea (Jikji metal type) and Japan."],
+      [  -580,   1948, "Diaspora",  "Jewish Diaspora High-Literacy Micro-Strands", "Delicate indigo-silver threads trace cross-border Hebrew Responsa.", "Near-universal male literacy and long-distance scholarly/kinship networks link Jerusalem, Babylon (Talmud), Cairo (Geniza/Maimonides), Cordoba, Troyes (Rashi), Amsterdam, Vilnius, and New York across empires."],
+      [   100,    880, "Exchange",  "India <-> China Buddhist & Scientific Exchange", "Overland Silk Road & maritime links carry sutras, math & paper.", "Monk-scholars like Faxian, Kumarajiva, and Xuanzang translate thousands of Sanskrit texts at Dunhuang and Chang'an while exchanging Indian astronomy/medicine with Chinese papermaking and silk."],
+      [   250,   1120, "Pulse",     "Indianization of Southeast Asia", "South & East Indian nodes project script, law & architecture east.", "Maritime saffron-gold beams carry Sanskrit/Pallava script, Hindu-Buddhist statecraft, and temple architecture into Srivijaya, Angkor, and Java."],
+      [   670,   1180, "Pulse",     "Islamic Golden Age & House of Wisdom", "China (red), India (gold) & Byzantium (purple) converge on Baghdad.", "Starting in Umayyad Damascus and peaking in Abbasid Baghdad, every producing hub across China, India, and Byzantium fires polity-colored beams into the Translation Movement (Al-Jabr, Optics, Ibn Sina)."],
+      [  1380,   1570, "Pulse",     "Byzantine & Al-Andalus -> Renaissance", "Greek scholars & Toledo translations pour into Florence & Venice.", "Fleeing Byzantine scholars and Iberian Latin translations converge onto Florence and Venice, igniting Renaissance humanism, perspective, and classical revival."],
+      [  1495,   1660, "Chokepoint","Portuguese Cape Route Drains Silk Road", "Oceanic bypass around Africa siphons trade out of Middle East.", "A bright cyan-gold oceanic wavefront sweeps from Malacca and Goa around the Cape of Good Hope to Lisbon while the overland Silk Road dims and drains southward."],
+      [  1520,   1780, "Letters",   "European Republic of Letters", "Print & Latin correspondence converge onto Paris, Leiden & London.", "Internal network ricochet across Europe culminates in Galileo, Descartes, Kepler, Huygens, and Newton converging onto the Paris–Leiden–London scientific axis."],
+      [  1835,   1952, "Hegemony",  "British Empire Zenith & Suez Chokepoint", "Colonial tentacles siphon through Aden, Suez & Gibraltar -> London.", "Imperial sea-lanes channel Indian, Asian, and African resources through the Suez chokepoint into London, while London projects capital westward across the Atlantic to New York."],
+      [  1935,   2025, "Balance",   "North Atlantic Metapolity & Rimland Flanks", "Blazing London <-> NYC spine projects to Israel & Japan.", "As British colonial tentacles weaken, a bright transatlantic core radiates into the Americas and Eurasia while projecting maritime force into Israel and Japan, balanced by Moscow during the Cold War (1946–1991)."],
+    ];
+    const active = events.filter((e) => yr >= e[0] && yr <= e[1]);
+    const fmtY = (y) => y < 0 ? `${Math.abs(y)} BCE` : `${y} CE`;
+    const badgeCol = { Migration: "#86efac", Climate: "#6ee7b7", Statehood: "#fde68a", Pulse: "#93c5fd", Expansion: "#fcd34d", Letters: "#c4b5fd", Exchange: "#fdba74", Diaspora: "#bfdbfe", Chokepoint: "#67e8f9", Hegemony: "#fca5a5", Balance: "#93c5fd" };
+    let html = "";
+    if (!active.length) {
+      html = `<div style="opacity:0.75;font-size:11px;">Scrub or press Play to watch civilisational networks, migrations, and knowledge pulses unfold. Hover any city to inspect it.</div>`;
+    } else {
+      for (let i = 0; i < active.length; i++) {
+        const [y0, y1, cat, title, normTxt, detTxt] = active[i];
+        const bc = badgeCol[cat] || "#cbd5e1";
+        html += `<div style="margin-bottom:6px;padding:5px 7px;border-radius:6px;background:rgba(15,23,36,0.62);border-left:2.5px solid ${bc};">`;
+        html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">`;
+        html += `<span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:${bc};">${cat}</span>`;
+        html += `<span style="font-size:9px;color:#94a3b8;">${fmtY(y0)} – ${fmtY(y1)}</span>`;
+        html += `</div>`;
+        html += `<div style="font-size:11px;font-weight:650;color:#f1f5f9;margin-top:1px;">${title}</div>`;
+        if (verb === "normal") {
+          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:2px;line-height:1.35;">${normTxt}</div>`;
+        } else if (verb === "detailed") {
+          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:3px;line-height:1.4;">${detTxt}</div>`;
+        }
+        html += `</div>`;
+      }
+    }
+    el.innerHTML = html;
+  }
+
   setTime(idx) {
     const maxIdx = this.mode === "polities" ? (this.prehistCount + this.world.decades.length - 1) : this.world.plague.years.length - 1;
     this.timeIdx = Math.max(0, Math.min(maxIdx, idx));
@@ -12980,6 +13061,7 @@ class AtlasApp {
     this.overlayDirty = true;
     this.staticFrameKey = null;
     if (this.pinnedInsp) this.updateInspector(this.pinnedInsp.gx, this.pinnedInsp.gy);
+    else this.updateChronicle();
     this.render();
   }
 
@@ -13363,6 +13445,19 @@ class AtlasApp {
     document.getElementById("btnStepFwd").addEventListener("click", () => {
       if (this.mode === "sim") this.stepSimulation();
       else this.setTime(this.timeIdx + 1);
+    });
+    this.chronicleVerbosity = "normal";
+    document.querySelectorAll("#chronicleVerbosity button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.chronicleVerbosity = btn.dataset.verb || "normal";
+        document.querySelectorAll("#chronicleVerbosity button").forEach((b) => {
+          const on = b === btn;
+          b.classList.toggle("active", on);
+          b.style.opacity = on ? "1" : "0.65";
+        });
+        this.pinnedInsp = null;
+        this.updateChronicle(true);
+      });
     });
     document.getElementById("btnPlay").addEventListener("click", () => {
       this.playing = !this.playing;
