@@ -1527,10 +1527,13 @@ class AtlasApp {
           p = pEnd;
         }
 
-        // Collect newly polity-owned nodes at yr that are not yet in the cumulative activated network
+        // Collect newly polity-owned OR newly-founded major urban nodes (e.g. Knossos 2600 BCE!) not yet in the cumulative network
         const newTargets = [];
         for (let i = 0; i < N; i++) {
-          if (polAtDec[i] > 0 && !actNode[i]) newTargets.push(i);
+          if (actNode[i] || this.isSynth[i]) continue;
+          const nd = nodes[i];
+          const isMajorFounded = nd && nd.fy != null && yr >= nd.fy;
+          if (polAtDec[i] > 0 || isMajorFounded) newTargets.push(i);
         }
         // Sort newTargets by distance to nearest already-activated node (closest first so chains grow outward cleanly!)
         for (let t = 0; t < newTargets.length; t++) {
@@ -6796,7 +6799,21 @@ class AtlasApp {
 
   drawConquestTendrils(ctx, W, H) {
     // Only animate edge growth while actually playing (NEVER leave frozen half-grown stubs on screen when paused!)
-    if (!this.playing || !this.opts.polities || this.mode === "plague" || this.isPrehistActive() || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
+    const isPreBirth = this.timeIdx === this.prehistCount - 1;
+    if (!this.playing || !this.opts.polities || this.mode === "plague" || (this.isPrehistActive() && !isPreBirth) || (this.visualStyle !== "network" && this.visualStyle !== "centers")) return;
+    // On the final prehistory frame right before 3000 BCE, animate the birth of the earliest 3000 BCE cradles!
+    if (isPreBirth && (!this.polNetCache || !this.polNetCache._isPreBirth)) {
+      this.ensurePersistentEdgeHistory();
+      const birthConq = [];
+      const bb = this.canonicalBackbone || [];
+      const onY = this.edgeOnYr;
+      for (let bi = 0; bi < bb.length; bi++) {
+        if (onY && onY[bi] <= -3000) {
+          birthConq.push([bb[bi][0], (this.edgeInitPol && this.edgeInitPol[bi]) || 0, this.edgeGrowRev ? Boolean(this.edgeGrowRev[bi]) : false, (this.edgeHop && this.edgeHop[bi]) || 1]);
+        }
+      }
+      this.polNetCache = { _isPreBirth: true, conquests: birthConq, rgbByPid: new Map() };
+    }
     const hasConq = !!(this.polNetCache && this.polNetCache.conquests && this.polNetCache.conquests.length);
     const hasRoadG = !!(this._activeRoadGrowth && this._activeRoadGrowth.length);
     if (!hasConq && !hasRoadG) return;
@@ -12243,6 +12260,13 @@ class AtlasApp {
       let interval = 600 / this.speed;
       if (this.logTime && this.mode === "polities" && this.world?.decades) {
         interval *= this.getDecadeActivityMult();
+      }
+      // Guarantee every decade that grows new network edges gets a full, clearly visible 60fps growth window
+      // (fixes early BCE ticks like Byblos/Akkad flashing past in 168ms so edges looked like they popped in!)
+      const cLen = (this.polNetCache && this.polNetCache.conquests) ? this.polNetCache.conquests.length : 0;
+      if (this.mode === "polities" && (cLen > 0 || this.timeIdx === this.prehistCount - 1)) {
+        const minGrowMs = (cLen >= 12 ? 1250 : 900) / Math.max(0.25, this.speed);
+        if (interval < minGrowMs) interval = minGrowMs;
       }
       const elapsed = ts - this.lastTick;
       if (elapsed >= interval) {
