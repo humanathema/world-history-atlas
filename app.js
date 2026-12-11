@@ -7336,9 +7336,9 @@ class AtlasApp {
       ctx.fill();
       ctx.restore();
     };
-    drawEclipseVeil(eRelay1, 33.8, 38.0, 10.5, 0.38);
-    drawEclipseVeil(eRelay2, 36.2, 29.0, 12.0, 0.40);
-    drawEclipseVeil(eRelay3, 39.2, 20.5, 12.5, 0.44);
+    drawEclipseVeil(eRelay1, 33.8, 38.0, 10.5, 0.46);
+    drawEclipseVeil(eRelay2, 36.2, 29.0, 12.0, 0.48);
+    drawEclipseVeil(eRelay3, 39.2, 20.5, 12.5, 0.50);
     drawEclipseVeil(eIslam,  33.5, 44.5, 15.0, 0.34);
     drawEclipseVeil(eCape,   12.0, 42.0, 22.0, 0.24);
     drawEclipseVeil(eBritish, 36.0, 18.0, 24.0, 0.26);
@@ -7383,6 +7383,8 @@ class AtlasApp {
       const isOut = dirMode === "out";
       const curves = [];
       const litPts = [];
+      const minNodeGap = z < 2.0 ? 15 : (z < 3.2 ? 9 : 4);
+      const minNodeGapSq = minNodeGap * minNodeGap;
       for (let ni = 0; ni < realNodes.length; ni++) {
         const nd = realNodes[ni];
         if (nd.lon < lonMin || nd.lon > lonMax || nd.lat < latMin || nd.lat > latMax) continue;
@@ -7398,7 +7400,7 @@ class AtlasApp {
           const rp = riverPts[ri];
           if (dirMode === "west" && rp[1] >= nd.lon + 0.35) continue;
           const d = Math.hypot((rp[1] - nd.lon) * 0.8, rp[0] - nd.lat);
-          if (d > 0.55 && d < maxDistDeg && d < bestD) { bestD = d; bestR = ri; }
+          if (d > 1.2 && d < maxDistDeg && d < bestD) { bestD = d; bestR = ri; }
         }
         if (bestR < 0) continue;
         const rp = riverPts[bestR];
@@ -7419,7 +7421,17 @@ class AtlasApp {
         if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
         if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) continue;
         const dist = Math.hypot(x1 - x0, y1 - y0);
-        if (dist < 4 || dist > maxJump * 1.45) continue;
+        const minFilPx = z < 2.0 ? 14 : 6;
+        if (dist < minFilPx || dist > maxJump * 1.45) continue;
+        // Screen-space de-crowding so 1x globe zoom shows graceful, well-spaced shining hubs instead of a dot-rash!
+        if (!isOut && minNodeGapSq > 16) {
+          let crowded = false;
+          for (let li = 0; li < litPts.length; li++) {
+            const dxL = litPts[li][0] - x0, dyL = litPts[li][1] - y0;
+            if (dxL * dxL + dyL * dyL < minNodeGapSq) { crowded = true; break; }
+          }
+          if (crowded) continue;
+        }
         let cp1x, cp1y, cp2x, cp2y;
         const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
         if (isOut) {
@@ -7435,7 +7447,9 @@ class AtlasApp {
         if (!isOut && nodeLit > 0.08) litPts.push([x0, y0]);
       }
       if (!curves.length) return;
-      const lwFil = Math.max(1.0, Math.min(2.1, (0.95 + 0.60 * env) * zScale));
+      // Elegant, silky luminous filaments (ZERO heavy dark casings, ZERO hard outlined polka-dots!)
+      const zSlim = z <= 1.8 ? 0.68 : (z <= 3.0 ? 0.84 : 1.0);
+      const lwFil = Math.max(0.55, Math.min(1.45, (0.68 + 0.42 * env) * zScale * zSlim));
       ctx.save();
       ctx.lineCap = "round";
       ctx.beginPath();
@@ -7453,30 +7467,31 @@ class AtlasApp {
           }
         }
       }
-      // 3 batched strokes total for ALL nodes (outer glow + dark casing + bright core!)
-      ctx.lineWidth = lwFil * 2.4;
-      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
-      ctx.stroke();
-      ctx.lineWidth = lwFil + 1.3;
-      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.52 * env * spFade).toFixed(3)})`;
+      // 2 silky light passes: atmospheric bloom + fine luminous silk thread
+      ctx.lineWidth = lwFil * 3.2;
+      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.12 * env * spFade).toFixed(3)})`;
       ctx.stroke();
       ctx.lineWidth = lwFil;
-      ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.76 * env * spFade).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.62 * env * spFade).toFixed(3)})`;
       ctx.stroke();
-      // Batched lit city rings (3 fill calls total instead of 3*N!)
+      // Soft radiant light-bloom on each shining city node (ZERO black outlines, ZERO hard circles!)
       if (litPts.length) {
-        const nodeR = Math.max(2.1, Math.min(4.2, 1.9 + Math.log1p(z) * 0.68));
-        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.24 * env * spFade).toFixed(3)})`;
+        const glowR = Math.max(3.6, Math.min(8.5, (3.4 + Math.log1p(z) * 1.35) * zSlim));
+        const coreR = Math.max(1.2, Math.min(2.6, 1.35 * zSlim));
+        // Outer soft luminous halo (batched)
+        ctx.fillStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.16 * env * spFade).toFixed(3)})`;
         ctx.beginPath();
-        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR * 2.0, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR * 2.0, 0, Math.PI * 2); }
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + glowR, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], glowR, 0, Math.PI * 2); }
         ctx.fill();
-        ctx.fillStyle = `rgba(5, 9, 17, ${(0.80 * env * spFade).toFixed(2)})`;
+        // Mid soft radiance
+        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.34 * env * spFade).toFixed(3)})`;
         ctx.beginPath();
-        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR + 0.9, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR + 0.9, 0, Math.PI * 2); }
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + glowR * 0.52, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], glowR * 0.52, 0, Math.PI * 2); }
         ctx.fill();
-        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.94 * env * spFade).toFixed(2)})`;
+        // Pure white-tinted starlight pinpoint core
+        ctx.fillStyle = `rgba(255, 253, 246, ${(0.88 * env * spFade).toFixed(2)})`;
         ctx.beginPath();
-        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + nodeR * 0.85, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], nodeR * 0.85, 0, Math.PI * 2); }
+        for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + coreR, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], coreR, 0, Math.PI * 2); }
         ctx.fill();
       }
       ctx.restore();
@@ -7765,8 +7780,9 @@ class AtlasApp {
     drawNetworkRicochet( 740,  820, 1140, 1260, 28.0, 70.0, 24.0, 42.0, [96, 228, 168], 33.31, 44.36, "Classical Arabic", [[33.31, 44.36, "House of Wisdom · Al-Jabr", true], [39.77, 64.43, "Ibn Sina · Medicine", false], [30.05, 31.25, "Ibn al-Haytham · Optics", false]]);
     drawNetworkRicochet(1460, 1540, 1740, 1800, -8.0, 24.0, 40.0, 58.0, [142, 198, 255], 52.16, 4.49, "Latin / Print Republic of Letters", [[43.77, 11.25, "Galileo · Humanism", false], [48.86, 2.35, "Descartes · Encyclopedie", false], [52.16, 4.49, "Leiden · Press & Optics", true], [51.51, -0.13, "Royal Society · Newton", false], [50.08, 14.44, "Kepler · Astronomy", false]]);
 
-    // Bilateral & Regional Cultural Convergences (ALL regional nodes firing forwardly-tangent Bezier arms onto the single large focal pulse!)
-    const eGrInd = relayEnv(curYrNet, -330, -220, 140, 260);
+    // Bilateral & Regional Cultural Convergences (trimmed at low zoom during peak Classical Med relay to keep westward chain spotless!)
+    const medRelayBusy = Math.max(eRelay1, eRelay2, eRelay3) > 0.25 && z < 2.6;
+    const eGrInd = medRelayBusy ? 0 : relayEnv(curYrNet, -330, -220, 140, 260);
     if (eGrInd > 0.04) {
       drawForceConduit(eGrInd, [[31.20, 29.92], [33.10, 44.52], [37.17, 69.41], [33.74, 72.78], [23.18, 75.78]], [138, 188, 242], [245, 178, 66], 0.96, { noWaveSlice: true, chokepoints: [[37.17, 69.41, 3.6], [33.74, 72.78, 4.0]] });
     }
@@ -7787,8 +7803,8 @@ class AtlasApp {
       drawForceConduit(wSinoPeer, [[34.26, 108.94], [34.62, 112.45], [36.06, 120.38], [35.85, 129.22], [35.01, 135.76]], [232, 92, 74], [166, 142, 232], 1.18, { taperStart: true, chokepoints: [[35.85, 129.22, 4.2], [35.01, 135.76, 4.6]] });
     }
 
-    // Jewish Diaspora Micro-Strands (-580 -> 1948 CE)
-    drawDiasporaMicroStrands(-580, -450, 420, 520, [[31.77, 35.23, "Mishnah"], [32.54, 44.42, "Talmud"], [31.20, 29.92, "Septuagint"], [36.20, 36.15, "Antioch"], [41.90, 12.50, "Rome"]], [[0,1,0.14],[0,2,-0.14],[0,3,0.12],[2,4,0.14],[3,4,-0.12]], "Hebrew");
+    // Jewish Diaspora Micro-Strands (-580 -> 1948 CE; softly hidden at 1x globe during peak Classical Med relay)
+    if (!medRelayBusy) drawDiasporaMicroStrands(-580, -450, 420, 520, [[31.77, 35.23, "Mishnah"], [32.54, 44.42, "Talmud"], [31.20, 29.92, "Septuagint"], [36.20, 36.15, "Antioch"], [41.90, 12.50, "Rome"]], [[0,1,0.14],[0,2,-0.14],[0,3,0.12],[2,4,0.14],[3,4,-0.12]], "Hebrew");
     drawDiasporaMicroStrands( 640,  740, 1460, 1540, [[33.31, 44.36, "Geonim"], [30.05, 31.25, "Geniza · Maimonides"], [35.67, 10.10, "Kairouan"], [37.88, -4.77, "Sephardic"], [48.29, 4.07, "Rashi"], [45.44, 12.32, "Venice"], [40.64, 22.94, "Salonika"]], [[0,1,0.12],[1,2,0.14],[2,3,0.14],[3,4,0.14],[4,5,0.12],[5,6,0.12],[1,6,-0.12]], "Hebrew");
     drawDiasporaMicroStrands(1500, 1580, 1925, 1948, [[52.37, 4.89, "Spinoza"], [45.44, 12.32, "Venice"], [50.08, 14.44, "Prague"], [54.68, 25.28, "Vilna Gaon"], [52.23, 21.01, "Haskalah"], [41.01, 28.97, "Istanbul"], [51.51, -0.13, "London"], [40.71, -74.01, "NYC"]], [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.12],[1,5,-0.12],[0,6,0.12],[6,7,0.14],[4,7,-0.10]], "Hebrew");
 
@@ -7800,17 +7816,34 @@ class AtlasApp {
       drawMetropolePowerUp(wUmayyad, 33.51, 36.29, [96, 228, 168]);
     }
 
-    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM (750-1180 CE): ALL NODES IN CHINA, INDIA & BYZANTIUM FIRING FORWARDLY-TANGENT BEZIERS ONTO THE SINGLE LARGE FOCAL PULSES! ---
+    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM (740-1180 CE): 3-STAGE SILK ROAD OASIS RELAY + WIDE SWEEPING CONVERGENCE! ---
+    //         Stage 1 (740-960): Chinese nodes sweep over long distance into Dunhuang/Kashgar oasis relay
+    //         Stage 2 (800-1060): Kashgar + sweeping Indian nodes converge into Samarkand/Merv relay
+    //         Stage 3 (850-1180): Samarkand/Merv + Byzantine/Greek nodes pour into Baghdad -> Cairo/Cordoba!
     if (eIslam > 0.03) {
-      drawEnergyFilaments(wIslam, [[34.26, 108.94, 0.25, -0.97, 0.14], [40.14, 94.66, 0.00, -1.00, 0.34], [39.65, 66.96, -0.22, -0.97, 0.62]], [255, 178, 138], [232, 92, 74], [218, 72, 62], 93.0, 123.5, 20.0, 42.5, 16.5, null, "west");
-      drawEnergyFilaments(wIslam, [[25.61, 85.14, 0.22, -0.97, 0.16], [27.49, 77.67, 0.20, -0.98, 0.32], [30.20, 71.47, -0.05, -0.99, 0.48], [29.60, 52.53, 0.34, -0.94, 0.76]], [255, 228, 138], [245, 178, 66], [228, 152, 54], 66.5, 91.5, 7.5, 35.5, 16.5, null, "west");
-      drawEnergyFilaments(wIslam, [[41.01, 28.97, -0.36, 0.93, 0.24], [36.20, 37.15, -0.38, 0.92, 0.62], [33.31, 44.36, -0.35, 0.93, 0.88]], [218, 188, 255], [176, 132, 232], [148, 108, 212], 19.5, 37.5, 30.5, 42.5, 14.0, null, "any");
-      drawEnergyFilaments(wIslam, [[33.31, 44.36, 0.05, -0.99, 0.68], [37.60, 62.18, -0.18, -0.98, 0.45]], [172, 252, 212], [96, 228, 168], [148, 218, 178], 35.0, 66.0, 24.0, 42.0, 12.0, null, "any");
-      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 1.56, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.4]] });
-      drawForceConduit(wIslam, [[25.61, 85.14], [27.49, 77.67], [30.20, 71.47], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 1.48, { taperStart: true });
-      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.24, { taperStart: true });
-      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.96, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
-      drawMetropolePowerUp(wIslam, 33.31, 44.36, [96, 228, 168]);
+      const wSilk1 = waveProg(curYrNet, 740,  970); // China -> Dunhuang / Kashgar relay
+      const wSilk2 = waveProg(curYrNet, 800, 1070); // Kashgar + India -> Samarkand / Merv relay
+      const wSilk3 = waveProg(curYrNet, 850, 1180); // Samarkand/Merv + Byzantium -> Baghdad!
+      // Stage 1: Wide sweeping Chinese filaments converging over distance onto Dunhuang & Kashgar (never pinched early!)
+      if (wSilk1.env > 0.03) {
+        drawEnergyFilaments(wSilk1, [[40.14, 94.66, 0.02, -1.00, 0.45], [39.47, 75.99, -0.05, -0.99, 0.85]], [255, 196, 158], [232, 92, 74], [218, 72, 62], 95.0, 123.5, 20.0, 42.5, 32.0, null, "west");
+        drawForceConduit(wSilk1, [[34.26, 108.94], [40.14, 94.66], [39.47, 75.99]], [232, 92, 74], [244, 152, 86], 1.28, { taperStart: true, chokepoints: [[40.14, 94.66, 3.8], [39.47, 75.99, 4.4]] });
+      }
+      // Stage 2: Tarim/Kashgar + wide sweeping Indian filaments converging onto Samarkand & Merv relay!
+      if (wSilk2.env > 0.03) {
+        drawEnergyFilaments(wSilk2, [[30.20, 71.47, 0.15, -0.99, 0.35], [37.66, 62.18, 0.08, -0.99, 0.78], [39.65, 66.96, -0.10, -0.99, 0.82]], [255, 232, 152], [245, 178, 66], [228, 152, 54], 66.5, 91.5, 7.5, 35.5, 30.0, null, "west");
+        drawForceConduit(wSilk2, [[39.47, 75.99], [39.65, 66.96], [37.66, 62.18]], [244, 152, 86], [192, 214, 138], 1.38, { taperStart: true, chokepoints: [[39.65, 66.96, 4.8], [37.66, 62.18, 4.2]] });
+        drawForceConduit(wSilk2, [[25.61, 85.14], [27.49, 77.67], [30.20, 71.47], [37.66, 62.18]], [245, 178, 66], [186, 216, 138], 1.24, { taperStart: true });
+      }
+      // Stage 3: Samarkand/Merv + sweeping Byzantine/Greek filaments pouring into Baghdad House of Wisdom!
+      if (wSilk3.env > 0.03) {
+        drawEnergyFilaments(wSilk3, [[36.20, 37.15, -0.35, 0.94, 0.45], [33.31, 44.36, -0.35, 0.94, 0.85]], [224, 198, 255], [176, 132, 232], [148, 108, 212], 19.5, 37.5, 30.5, 42.5, 22.0, null, "any");
+        drawEnergyFilaments(wSilk3, [[33.31, 44.36, 0.05, -0.99, 0.65]], [184, 252, 220], [96, 228, 168], [148, 218, 178], 35.0, 62.0, 24.0, 42.0, 18.0, null, "any");
+        drawForceConduit(wSilk3, [[37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [186, 216, 138], [96, 228, 168], 1.56, { taperStart: true, chokepoints: [[33.31, 44.36, 6.2]] });
+        drawForceConduit(wSilk3, [[41.01, 28.97], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.22, { taperStart: true });
+        drawForceConduit(wSilk3, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.92, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
+        drawMetropolePowerUp(wSilk3, 33.31, 44.36, [96, 228, 168]);
+      }
     }
     // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
     if (eCaroling > 0.03) {
@@ -7938,17 +7971,18 @@ class AtlasApp {
       const cp2y = y1 - uty * dist * 0.44;
 
       const eEff = energy * upMul;
-      const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.65 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
-      const alpha = Math.min(1.0, (0.98 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.88));
+      const zSp = z <= 1.8 ? 0.56 : (z <= 3.0 ? 0.78 : 0.90);
+      const lwBase = Math.max(0.75, Math.min(3.6, (0.85 + 1.45 * energy) * wMul * zScale * zSp));
+      const alpha = Math.min(1.0, (0.95 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.84));
 
       const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 12);
       if (eEff > 0.16) {
         ctx.lineWidth = lwBase * 3.8;
-        ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.26 * eEff * spFade).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.24 * eEff * spFade).toFixed(3)})`;
         ctx.stroke();
       }
-      ctx.lineWidth = lwBase + 2.2;
-      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.72 * alpha).toFixed(2)})`;
+      ctx.lineWidth = lwBase + 1.1;
+      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.32 * alpha).toFixed(2)})`;
       ctx.stroke();
       const gSp = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
       gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (locT0 > 0.02 ? 0.35 : 0.85)).toFixed(2)})`);
