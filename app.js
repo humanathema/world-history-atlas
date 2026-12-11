@@ -2334,6 +2334,8 @@ class AtlasApp {
             if (lon >= 29.0 && lon <= 39.5 && lat >= 28.0 && lat <= 37.5) return -750 + tier * 60;
             // Archaic/Classical Greece, Aegean, Ionia & Persian Royal Road (620 BCE -> 330 BCE tiered dendritic growth!)
             if (lon >= 19.0 && lon <= 36.5 && lat >= 34.5 && lat <= 42.2) return -620 + tier * 95;
+            // Odrysian Thrace, Philippopolis & Black Sea Greek Coast (Philip II & Lysimachus: 420 BCE -> 150 BCE)
+            if (lon >= 19.0 && lon <= 31.0 && lat > 42.2 && lat <= 45.0) return -420 + tier * 85;
             // Etruscan, Magna Graecia & Early Roman Italy (520 BCE -> Via Appia 312 BCE -> 200 BCE)
             if (lon >= 8.5 && lon <= 18.5 && lat >= 36.8 && lat <= 45.2) return -520 + dRome * 18 + tier * 75;
             // Hispania & Narbonensis (Southern Gaul: Via Domitia 118 BCE)
@@ -2401,14 +2403,14 @@ class AtlasApp {
           }
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
-          // True 4-tier hierarchical weighting & space-filling dendritic canopy glow!
+          // True 4-tier hierarchical weighting & highlighted dendritic roading (clear lineage color up to 42x!)
           const tierSpecs = [
-            { lw: Math.max(2.4, Math.min(4.8, 2.75 * zScale)), op: 0.94, foliageW: 13.0 * Math.min(2.0, zScale), foliageOp: 0.16, casing: true  },
-            { lw: Math.max(1.2, Math.min(2.6, 1.38 * zScale)), op: 0.80, foliageW:  7.0 * Math.min(1.6, zScale), foliageOp: 0.10, casing: true  },
-            { lw: Math.max(0.7, Math.min(1.6, 0.82 * zScale)), op: 0.62, foliageW:  0.0, foliageOp: 0.0, casing: false },
-            { lw: Math.max(0.45, Math.min(1.0, 0.52 * zScale)), op: 0.46, foliageW: 0.0, foliageOp: 0.0, casing: false },
+            { lw: Math.max(2.6, Math.min(5.0, 2.95 * zScale)), op: 0.96, foliageW: 13.0 * Math.min(2.0, zScale), foliageOp: 0.16, casing: true  },
+            { lw: Math.max(1.5, Math.min(3.0, 1.65 * zScale)), op: 0.88, foliageW:  7.5 * Math.min(1.6, zScale), foliageOp: 0.11, casing: true  },
+            { lw: Math.max(0.95, Math.min(1.9, 1.05 * zScale)), op: 0.76, foliageW: 0.0, foliageOp: 0.0, casing: true  },
+            { lw: Math.max(0.60, Math.min(1.2, 0.68 * zScale)), op: 0.58, foliageW: 0.0, foliageOp: 0.0, casing: false },
           ];
-          const landBlend = z <= 16 ? 0.0 : Math.min(1.0, (z - 16) / 94.0);
+          const landBlend = z <= 42 ? 0.0 : Math.min(1.0, (z - 42) / 90.0);
           const roadScaleZ = z <= 36 ? 1.0 : Math.min(2.65, 1.0 + Math.log2(z / 36.0) * 0.48);
           const isModEra = curYrH >= 1900;
           const stoneR = isModEra ? 222 : 222, stoneG = isModEra ? 218 : 210, stoneB = isModEra ? 208 : 178;
