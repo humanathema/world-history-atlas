@@ -1,0 +1,34 @@
+{
+  "maori_settlement": {
+    "n_simulations": 12000,
+    "settlement_window_ce": [
+      1250,
+      1320
+    ],
+    "waka_count_ci90": [
+      7,
+      11,
+      16
+    ],
+    "two_way_voyaging_prob_early": 0.811,
+    "two_way_voyaging_prob_post_1450": 0.04,
+    "origin_posterior": {
+      "Society & Southern Cooks (Ra'iatea/Tahiti/Rarotonga)": 0.723,
+      "Austral & Marquesas Admixture": 0.236,
+      "Western Polynesia Direct": 0.041
+    },
+    "driver_posterior": {
+      "Chiefly Competition & Warfare Losses": 0.434,
+      "Deliberate Scouting & ENSO Wind Windows": 0.362,
+      "Resource Pull (Moa, Seals, Pounamu)": 0.203
+    },
+    "southward_pump_median_waves": 3,
+    "key_evidence": [
+      "Wairau Bar (1280-1300 CE): Society Islands basalt adzes & moa-hunter burials",
+      "Raoul Island / Rangitahua (Kermadecs) & Norfolk Island: abandoned halfway waypoints with Mayor Island (NZ) obsidian proving northward return voyaging",
+      "Tupuangi Beach, Pitt Island (Rekohu/Chathams) waka: composite multi-piece ocean-going canoe with early East Polynesian lashing/joinery",
+      "Oral histories of multiple named waka (Tainui, Te Arawa, Mataatua, Kurahaupo, Tokomaru, Aotea, Takitimu, Horouta, Uruao) align with genetic requirement of ~8-15+ waka",
+      "Classic Pa phase (1450-1800 CE): moa extinction + kumara intensification drives North Island territorial warfare & Southward Pump (Waitaha -> Kati Mamoe -> Ngai Tahu), while isolated Rekohu/Moriori codify Nunuku's Law (pacifism)"
+    ]
+  }
+}

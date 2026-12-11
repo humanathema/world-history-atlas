@@ -1407,6 +1407,94 @@ class AtlasApp {
           }
         }
       }
+      // Also enrich Japan (Heian/Nara/Tatara/Kamakura/Ryukyu), Korea/Balhae (Gyeongju/Cheonghaejin/Gaeseong),
+      // and pre-colonial Aotearoa/Maori iwi & Rekohu/Moriori settlements!
+      const extraRegions = [
+        { hubs: [
+            ["Heian-kyo (Kyoto)", 35.01, 135.76,  300],
+            ["Nara (Heijo-kyo)",  34.68, 135.80,  200],
+            ["Dazaifu / Hakata",  33.51, 130.52,  200],
+            ["Naniwa (Osaka)",    34.69, 135.50,  250],
+            ["Mt. Koya",          34.21, 135.58,  750],
+            ["Izumo (Tatara)",    35.37, 132.75,  300],
+            ["Kamakura",          35.32, 139.55,  600],
+            ["Taga-jo / Hiraizumi", 38.99, 141.11, 700],
+            ["Kanazawa",          36.56, 136.66,  750],
+            ["Satsuma",           31.60, 130.56,  500],
+            ["Shuri (Ryukyu)",    26.22, 127.72,  800],
+          ], maxDeg: 6.5, seaOk: true },
+        { hubs: [
+            ["Gyeongju (Silla)",     35.85, 129.22, -100],
+            ["Cheonghaejin (Wando)", 34.31, 126.75,  400],
+            ["Gaeseong (Goryeo)",    37.97, 126.55,  400],
+            ["Pyongyang",            39.04, 125.76, -200],
+            ["Gimhae (Iron)",        35.23, 128.88, -100],
+            ["Tamna (Jeju)",         33.50, 126.53,  200],
+            ["Hanseong (Seoul)",     37.57, 126.98,  100],
+            ["Sanggyeong (Balhae)",  44.10, 129.10,  680],
+          ], maxDeg: 6.2, seaOk: true },
+        { hubs: [
+            ["Houhora / Te Tai Tokerau", -34.82, 173.13, 1260],
+            ["Tamaki / Waikato (Tainui)", -37.25, 175.05, 1280],
+            ["Maketu (Te Arawa)",        -37.76, 176.45, 1280],
+            ["Taranaki (Aotea)",         -39.28, 174.08, 1290],
+            ["Turanganui (Ngati Porou)", -38.66, 178.02, 1290],
+            ["Te Whanganui-a-Tara",      -41.29, 174.78, 1300],
+            ["Wairau Bar (Te Tauihu)",   -41.51, 174.05, 1280],
+            ["Kaiapoi (Ngai Tahu)",      -43.38, 172.66, 1320],
+            ["Murihiku (Shag River)",    -45.48, 170.82, 1310],
+            ["Rekohu (Moriori)",         -43.95,-176.55, 1360],
+            ["Rangitahua (Kermadecs)",   -29.27,-177.92, 1260],
+          ], maxDeg: 7.2, seaOk: true },
+      ];
+      for (let ri = 0; ri < extraRegions.length; ri++) {
+        const reg = extraRegions[ri];
+        const added = [];
+        for (let k = 0; k < reg.hubs.length; k++) {
+          const [nm, la, lo, fy] = reg.hubs[k];
+          const id = this.world.nodes.length;
+          const gx = (lo - gI.lon0) / (gI.lon1 - gI.lon0) * (this.cols - 1);
+          const gy = (la - gI.lat0) / (gI.lat1 - gI.lat0) * (this.rows - 1);
+          this.world.nodes.push({ id, name: nm, lat: la, lon: lo, gx, gy, fy });
+          added.push(this.world.nodes[id]);
+        }
+        const ns = new Uint8Array(this.world.nodes.length);
+        ns.set(this.isSynth);
+        this.isSynth = ns;
+        if (this.orgNodePol && this.orgNodePol.length < this.world.nodes.length) {
+          const np = new Int32Array(this.world.nodes.length);
+          np.set(this.orgNodePol);
+          this.orgNodePol = np;
+        }
+        for (let k = 0; k < added.length; k++) {
+          const u = added[k];
+          const candsR = [];
+          for (let m = 0; m < added.length; m++) {
+            if (m === k) continue;
+            const v = added[m];
+            let dLon = v.lon - u.lon;
+            if (dLon > 180) dLon -= 360; else if (dLon < -180) dLon += 360;
+            const dDeg = Math.hypot(dLon * 0.85, v.lat - u.lat);
+            if (dDeg < reg.maxDeg) candsR.push([dDeg, v]);
+          }
+          candsR.sort((a, b) => a[0] - b[0]);
+          for (let c = 0; c < Math.min(3, candsR.length); c++) {
+            const [dDeg, v] = candsR[c];
+            const a = Math.min(u.id, v.id), b = Math.max(u.id, v.id);
+            const pk = a * 65536 + b;
+            if (seenPair.has(pk)) continue;
+            seenPair.add(pk);
+            const days = Math.max(2, Math.round(dDeg * 2.0));
+            const isS = (u.name.includes("Rekohu") || v.name.includes("Rekohu") || u.name.includes("Rangitahua") || v.name.includes("Rangitahua") || u.name.includes("Shuri") || v.name.includes("Shuri") || u.name.includes("Tamna") || v.name.includes("Tamna")) ? 1 : 0;
+            this.world.edges.push([u.id, v.id, days, isS, isS ? 0 : 1]);
+            if (this.adj) {
+              while (this.adj.length <= Math.max(u.id, v.id)) this.adj.push([]);
+              this.adj[u.id].push([v.id, days]);
+              this.adj[v.id].push([u.id, days]);
+            }
+          }
+        }
+      }
     }
     const nodes = this.world.nodes || [];
     const allEdges = this.world.edges || this.trunkEdges || [];
@@ -7579,8 +7667,8 @@ class AtlasApp {
             ctx.stroke();
           }
           traceSmooth();
-          ctx.lineWidth = lwBase + 2.2;
-          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.68 * alpha).toFixed(2)})`;
+          ctx.lineWidth = lwBase + 1.1;
+          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.24 * alpha).toFixed(2)})`;
           ctx.stroke();
           const gC = ctx.createLinearGradient(pA[0], pA[1], pB[0], pB[1]);
           gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart || t0 > 0.02 ? 0.35 : 0.90)).toFixed(2)})`);
@@ -7797,10 +7885,49 @@ class AtlasApp {
       drawForceConduit(wIndSEA, [[12.83, 79.71], [6.50, 94.00], [13.41, 103.87]], [245, 178, 66], [108, 224, 188], 1.05, { taperStart: true, chokepoints: [[13.41, 103.87, 4.4]] });
       drawForceConduit(wIndSEA, [[12.83, 79.71], [4.00, 96.00], [-2.99, 104.76], [-7.55, 110.82]], [245, 178, 66], [108, 224, 188], 0.92, { taperStart: true, noCore: true });
     }
-    const wSinoPeer = waveProg(curYrNet, 540, 1180);
+    // Sinosphere Multi-Node Scholarly, Zen/Shinto & Metallurgy Network (550 -> 1480 CE):
+    // Tang/Song (Chang'an, Hangzhou/Tiantai) <-> Unified Silla/Goryeo (Gyeongju, Cheonghaejin, Gaeseong, Balhae) <-> Heian/Kamakura Japan (Kyoto, Nara, Dazaifu, Izumo Tatara, Mt. Koya, Kamakura, Ryukyu)!
+    const wSinoPeer = waveProg(curYrNet, 550, 1480);
     if (wSinoPeer.env > 0.04) {
-      drawEnergyFilaments(wSinoPeer, [[34.62, 112.45, 0.12, 0.99, 0.25], [32.06, 118.79, 0.22, 0.97, 0.45], [35.85, 129.22, -0.08, 0.99, 0.72]], [255, 178, 148], [232, 92, 74], [218, 78, 68], 103.0, 124.0, 22.0, 41.0, 12.0, null, "any");
-      drawForceConduit(wSinoPeer, [[34.26, 108.94], [34.62, 112.45], [36.06, 120.38], [35.85, 129.22], [35.01, 135.76]], [232, 92, 74], [166, 142, 232], 1.18, { taperStart: true, chokepoints: [[35.85, 129.22, 4.2], [35.01, 135.76, 4.6]] });
+      drawNetworkRicochet(600, 750, 1380, 1520, 124.5, 142.5, 25.5, 44.5, [166, 142, 232], 35.01, 135.76, "Japan & Korea (Zen/Tatara/Jikji)", [[35.01, 135.76, "Heian-kyo · Tendai/Shingon", true], [35.37, 132.75, "Izumo · Tatara Steel", false], [35.32, 139.55, "Kamakura · Zen-Shinto", false], [35.85, 129.22, "Gyeongju · Silla Science", false], [37.97, 126.55, "Gaeseong · Jikji Metal Type", false], [34.31, 126.75, "Cheonghaejin · Jang Bogo", false]]);
+      drawEnergyFilaments(wSinoPeer, [[35.85, 129.22, -0.08, 0.99, 0.55], [35.01, 135.76, 0.05, 0.99, 0.80]], [222, 188, 255], [166, 142, 232], [232, 92, 74], 103.0, 132.0, 22.0, 44.5, 18.0, null, "any");
+      // Chang'an/Hangzhou <-> Cheonghaejin/Gyeongju <-> Dazaifu/Kyoto/Kamakura (Tang/Song Chan -> Japanese Zen & Shinto synthesis!)
+      drawForceConduit(wSinoPeer, [[34.26, 108.94], [34.62, 112.45], [35.85, 129.22], [33.51, 130.52], [35.01, 135.76], [35.32, 139.55]], [232, 92, 74], [166, 142, 232], 1.42, { taperStart: true, chokepoints: [[35.85, 129.22, 4.4], [35.01, 135.76, 5.0]] });
+      drawForceConduit(wSinoPeer, [[30.27, 120.15], [33.51, 130.52], [34.69, 135.50], [35.01, 135.76]], [238, 124, 92], [176, 152, 242], 1.18, { taperStart: true }); // Hangzhou (Tiantai/Tiantong Chan) -> Dazaifu -> Kyoto
+      drawForceConduit(wSinoPeer, [[44.10, 129.10], [38.99, 141.11], [35.01, 135.76]], [116, 198, 218], [166, 142, 232], 0.84, { taperStart: true, noCore: true }); // Balhae -> Sea of Japan embassies
+      drawForceConduit(wSinoPeer, [[26.22, 127.72], [31.60, 130.56], [33.51, 130.52]], [74, 204, 198], [166, 142, 232], 0.82, { taperStart: true, noCore: true }); // Ryukyu -> Satsuma -> Kyushu
+    }
+
+    // --- INDIGENOUS PACIFIC, AOTEAROA/MAORI, ABORIGINAL AUSTRALIAN & AMERICAS NETWORKS ---
+    // A. Polynesian Multiple-Waka Settlement of Aotearoa (1250-1430 CE) via Rangitahua (Raoul Is.) & Rekohu (Chathams)!
+    const wMaori = waveProg(curYrNet, 1240, 1440);
+    if (wMaori.env > 0.04) {
+      // Society/Southern Cooks (-17.5,-149.5 / -21.2,-159.8) -> Rangitahua (Kermadecs -29.27,-177.92) -> Aotearoa multiple waka landfalls!
+      drawForceConduit(wMaori, [[-17.53, -149.56], [-21.23, -159.78], [-29.27, -177.92], [-34.82, 173.13], [-37.76, 176.45], [-41.51, 174.05]], [96, 224, 212], [134, 239, 172], 1.46, { chokepoints: [[-29.27, -177.92, 4.4], [-37.76, 176.45, 4.6], [-41.51, 174.05, 5.0]] });
+      drawForceConduit(wMaori, [[-29.27, -177.92], [-37.25, 175.05], [-39.28, 174.08]], [96, 224, 212], [134, 239, 172], 0.96, { noCore: true }); // Tainui / Aotea western waka
+      drawForceConduit(wMaori, [[-29.27, -177.92], [-38.66, 178.02], [-43.38, 172.66], [-45.48, 170.82]], [96, 224, 212], [134, 239, 172], 1.02, { noCore: true }); // Takitimu / Horouta / Uruao eastern waka
+      drawForceConduit(wMaori, [[-41.51, 174.05], [-43.95, -176.55]], [134, 239, 172], [148, 226, 248], 0.92, { chokepoints: [[-43.95, -176.55, 4.4]] }); // Rekohu (Chathams / Tupuangi waka)
+      drawMetropolePowerUp(wMaori, -41.51, 174.05, [134, 239, 172]);
+    }
+    // B. Aotearoa Classic Pa Era & Southward Pump (1450-1820 CE: Waitaha -> Kati Mamoe -> Ngai Tahu across Cook Strait!)
+    const wSouthPump = waveProg(curYrNet, 1450, 1820);
+    if (wSouthPump.env > 0.04) {
+      drawNetworkRicochet(1450, 1520, 1780, 1830, 166.0, 179.5, -47.0, -34.0, [134, 239, 172], -37.76, 176.45, "Te Ao Maori (Iwi & Pa)", [[-37.25, 175.05, "Tainui · Waikato", false], [-37.76, 176.45, "Te Arawa / Mataatua", true], [-41.51, 174.05, "Cook Strait Southward Pump", false], [-43.38, 172.66, "Ngai Tahu · Kaiapoi", false]]);
+      drawForceConduit(wSouthPump, [[-37.76, 176.45], [-38.66, 178.02], [-41.29, 174.78], [-41.51, 174.05], [-43.38, 172.66], [-45.48, 170.82]], [245, 178, 86], [134, 239, 172], 1.24, { taperStart: true });
+    }
+    // C. Aboriginal Australian Continental Songlines & Trade (Pituri, Kimberley Pearl Shell, Mt William Greenstone, Budj Bim!)
+    const eAusSong = relayEnv(curYrNet, -2200, -1500, 1750, 1810);
+    if (eAusSong > 0.04) {
+      drawForceConduit(eAusSong, [[-17.96, 122.23], [-23.70, 133.88], [-25.00, 139.00], [-37.21, 144.80], [-38.06, 141.92]], [238, 162, 74], [248, 196, 108], 0.88, { noWaveSlice: true, noCore: true, chokepoints: [[-17.96, 122.23, 3.4], [-38.06, 141.92, 4.0]] });
+    }
+    // D. Mississippian & Haudenosaunee Great Law of Peace (950-1770 CE) + Andean Qhapaq Nan (600-1535 CE)
+    const eMiss = relayEnv(curYrNet, 950, 1100, 1680, 1780);
+    if (eMiss > 0.04) {
+      drawForceConduit(eMiss, [[38.65, -90.06], [40.00, -83.00], [42.95, -76.15], [44.20, -76.50]], [238, 174, 88], [134, 212, 168], 0.92, { noWaveSlice: true, noCore: true, chokepoints: [[38.65, -90.06, 4.2], [42.95, -76.15, 4.2]] });
+    }
+    const eAndes = relayEnv(curYrNet, 600, 900, 1525, 1560);
+    if (eAndes > 0.04) {
+      drawForceConduit(eAndes, [[-0.22, -78.51], [-8.11, -79.03], [-13.53, -71.97], [-16.55, -68.67], [-33.45, -70.66]], [245, 186, 78], [236, 146, 74], 1.12, { noWaveSlice: true, chokepoints: [[-13.53, -71.97, 4.8], [-16.55, -68.67, 4.0]] });
     }
 
     // Jewish Diaspora Micro-Strands (-580 -> 1948 CE; softly hidden at 1x globe during peak Classical Med relay)
