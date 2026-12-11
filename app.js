@@ -1665,15 +1665,18 @@ class AtlasApp {
       if (onYr > yr) continue; // Monotonic gate: edge is NOT visible until its activation year (animated into place first!)
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
       if (pu <= 0 && pv <= 0) {
-        // Both endpoints currently stateless (e.g. Greece during the Dark Ages) -> link goes dim/thin, NEVER vanishes!
-        persistentEstablished.push(e);
+        // Both endpoints currently stateless (e.g. Akkad collapse 2100 BCE or Greece Dark Ages) ->
+        // persist with establishing lineage pid so it renders visibly thinner & softer in its OWN lineage color!
+        const initPid = (this.edgeInitPol && this.edgeInitPol[bi]) || 0;
+        persistentEstablished.push([e, initPid]);
         continue;
       }
       if (pu <= 0 || pv <= 0) {
         // Active polity extending along an established coastal/inland articulating link -> draw at FULL polity weight & color!
         const actPid = pu > 0 ? pu : pv;
         if (!byPol.has(actPid)) {
-          persistentEstablished.push(e);
+          const initPid = (this.edgeInitPol && this.edgeInitPol[bi]) || actPid;
+          persistentEstablished.push([e, initPid]);
           continue;
         }
         if (isSea) {
@@ -1690,7 +1693,8 @@ class AtlasApp {
         continue;
       }
       if (pu === pv && !byPol.has(pu)) {
-        persistentEstablished.push(e);
+        const initPid = (this.edgeInitPol && this.edgeInitPol[bi]) || pu;
+        persistentEstablished.push([e, initPid]);
         continue;
       }
       if (pu !== pv) {
@@ -3007,31 +3011,54 @@ class AtlasApp {
         }
       }
 
-      // 0b. Persistent Previously-Established Historical Routes (NEVER disappear once established — fade thinner & softer when a polity collapses!)
+      // 0b. Persistent Previously-Established Historical Routes (NEVER disappear when a polity collapses like Akkad 2100 BCE!)
+      // Rendered with crisp dark casing + softened establishing lineage color (~0.60x active trunk weight) so they remain
+      // unmistakably visible over BOTH desert sand and forest, and re-light at full intensity when a successor polity expands!
       const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && !!this.histRoads);
       if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
-        const estLand = [], estSea = [];
+        const estLandByCol = new Map();
+        const estSeaByCol = new Map();
         for (let i = 0; i < cache.persistentEstablished.length; i++) {
-          const e = cache.persistentEstablished[i];
-          if (e[3]) estSea.push(e);
-          else estLand.push(e);
+          const item = cache.persistentEstablished[i];
+          const e = Array.isArray(item[0]) ? item[0] : item;
+          const initPid = Array.isArray(item[0]) ? item[1] : 0;
+          const nu = this.world.nodes[e[0]];
+          const pNameE = (initPid > 0 && this.world.polities[initPid]) ? this.world.polities[initPid].name : "";
+          const baseRgb = (initPid > 0 && isCenters)
+            ? this.getLineageColor(initPid, pNameE, nu ? nu.lon : 40, nu ? nu.lat : 34)
+            : [212, 184, 128];
+          // Soften slightly (~28% toward muted slate-parchment) so faded links read clearly as dormant/enduring vs active trunks
+          const sr = Math.round(baseRgb[0] * 0.72 + 52);
+          const sg = Math.round(baseRgb[1] * 0.72 + 48);
+          const sb = Math.round(baseRgb[2] * 0.72 + 42);
+          const cKey = `${sr},${sg},${sb}`;
+          const mapT = e[3] ? estSeaByCol : estLandByCol;
+          if (!mapT.has(cKey)) mapT.set(cKey, []);
+          mapT.get(cKey).push(e);
         }
-        const estFade = hasRealPhysNet0 ? Math.max(0.32, 0.72 - Math.max(0, (z - 2.0) / 8.0) * 0.40) : 0.85;
-        if (estLand.length && traceSmoothEdges(estLand)) {
-          const lwE = Math.max(0.55, Math.min(1.15, 0.65 * zScale));
+        const estFade = hasRealPhysNet0 ? Math.max(0.45, 0.85 - Math.max(0, (z - 2.0) / 8.0) * 0.35) : 0.92;
+        const lwE = Math.max(1.15, Math.min(1.85, 1.18 * zScale));
+        for (const [cKey, list] of estLandByCol.entries()) {
+          if (!traceSmoothEdges(list)) continue;
           if (baseCaseA * estFade > 0.08) {
-            ctx.lineWidth = lwE + 1.1;
-            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.34 * baseCaseA * estFade).toFixed(2)})`;
+            ctx.lineWidth = lwE + 2.0;
+            ctx.strokeStyle = `rgba(8, 12, 18, ${(0.68 * baseCaseA * estFade).toFixed(2)})`;
             ctx.stroke();
           }
           ctx.lineWidth = lwE;
-          ctx.strokeStyle = `rgba(218, 206, 178, ${(0.44 * baseAlpha * estFade).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(${cKey}, ${(0.72 * baseAlpha * estFade).toFixed(2)})`;
           ctx.stroke();
         }
-        if (estSea.length && traceSmoothEdges(estSea)) {
-          ctx.setLineDash([3, 3]);
-          ctx.lineWidth = Math.max(0.55, Math.min(0.95, 0.58 * zScale));
-          ctx.strokeStyle = `rgba(148, 196, 224, ${(0.32 * baseAlpha * estFade).toFixed(2)})`;
+        for (const [cKey, list] of estSeaByCol.entries()) {
+          if (!traceSmoothEdges(list)) continue;
+          ctx.setLineDash([6, 4]);
+          if (baseCaseA * estFade > 0.08) {
+            ctx.lineWidth = lwE + 1.8;
+            ctx.strokeStyle = `rgba(8, 12, 18, ${(0.58 * baseCaseA * estFade).toFixed(2)})`;
+            ctx.stroke();
+          }
+          ctx.lineWidth = lwE;
+          ctx.strokeStyle = `rgba(${cKey}, ${(0.62 * baseAlpha * estFade).toFixed(2)})`;
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -3140,28 +3167,26 @@ class AtlasApp {
           ctx.fill();
         }
 
-        // 2. First-Class Polity Maritime Corridors (same crisp visual weight & dark casing as overland polity links, dashed to indicate sea!)
-        // When dual-lineage synthesis applies (e.g., Phoenician Gold + Aegean Blue in Classical Greece/Hellenistic sea colonies),
-        // draw the contributing substrate band right alongside so the color combination is visually explicit!
+        // 2. First-Class Polity Maritime Corridors (same bold visual weight & dark casing as overland polity trunks, dashed [8,4] to indicate sea!)
         if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
-          const lwSea = Math.max(1.20, Math.min(2.25, 1.38 * zScale * wBoost));
-          ctx.setLineDash([5, 4]);
+          const lwSea = Math.max(1.80, Math.min(3.00, 1.95 * zScale * wBoost));
+          ctx.setLineDash([8, 4]);
           if (caseMul > 0.08) {
-            ctx.lineWidth = lwSea + 1.8;
-            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.72 * caseMul).toFixed(2)})`;
+            ctx.lineWidth = lwSea + 2.6;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.84 * caseMul).toFixed(2)})`;
             ctx.stroke();
           }
           ctx.lineWidth = lwSea;
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.88 * alphaMul).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.94 * alphaMul).toFixed(2)})`;
           ctx.stroke();
           if (braidRgb && roadMix < 0.45) {
             const strS = braidRgb[3] ?? 0.65;
-            const secWS = Math.max(0.85, lwSea * (0.30 + 0.32 * strS));
+            const secWS = Math.max(1.05, lwSea * (0.34 + 0.30 * strS));
             const offS = (lwSea + secWS) * 0.44;
             ctx.save();
             ctx.translate(offS, offS);
             ctx.lineWidth = secWS;
-            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.84 * alphaMul).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.88 * alphaMul).toFixed(2)})`;
             ctx.stroke();
             ctx.restore();
           }
@@ -8845,7 +8870,7 @@ class AtlasApp {
     }
 
     let base = [110, 162, 208]; // Default Mediterranean / Western steel-blue
-    if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|carthag|punic|numid|mauretan|egypt|pharaoh|kush|uruk|mitanni|median|israel|judah|canaan|urartu|aramean|sabaean|himyar|hadhramaut)/.test(nm)) {
+    if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|carthag|punic|numid|mauretan|egypt|pharaoh|kush|uruk|mitanni|median|israel|judah|canaan|urartu|aramean|sabaean|himyar|hadhramaut|gutian|amorite|kassite|hurrian|hyksos|philist|moab|edom|ammon|palmyra|nabatae|dilmun|magan)/.test(nm)) {
       base = [224, 174, 86]; // Fertile Crescent / Afro-Asiatic / Phoenician-Punic / Ancient Near East warm gold
     } else if (yr < 330 && /(greek|hellen|macedon|athen|sparta|peloponnes|achaean|minoan|mycenae|etrusc|epirus|syracuse|massalia)/.test(nm)) {
       base = [141, 164, 172]; // 35% Fertile Crescent Gold + 65% Aegean Blue synthesis (+ parallel Gold strand!)
