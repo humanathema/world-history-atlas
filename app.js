@@ -3751,21 +3751,38 @@ class AtlasApp {
           * (curYrNet <= 380 ? 1.0 : Math.max(0.0, 1.0 - (curYrNet - 380) / 220.0))
           * Math.min(1.0, this.netWeight * 1.2);
         if (spFade > 0.04) {
-          // [lat0, lon0, lat1, lon1, bend, yStart, peakYr, spanYr, col0, col1]
+          // 4-Stage Dendritic Civilisational Transduction Network:
+          // [lat0, lon0, lat1, lon1, bend, yStart, peakYr, spanYr, col0, col1, wMul]
           const spineSegs = [
-            [32.54, 44.42, 36.20, 36.15,  0.08, -2600, -1600, 900, [242, 192, 92], [238, 186, 90]], // Mesopotamia -> Levant/Antioch
-            [30.05, 31.25, 36.20, 36.15, -0.10, -2600, -1400, 900, [242, 192, 92], [236, 184, 92]], // Nile/Egypt -> Levant
-            [36.20, 36.15, 37.94, 27.34,  0.10, -1600,  -850, 650, [236, 184, 92], [192, 178, 146]], // Levant -> Ionia (Ephesus)
-            [30.05, 31.25, 37.94, 27.34, -0.08, -1400,  -600, 650, [232, 182, 98], [182, 176, 158]], // Egypt -> Aegean/Ionia
-            [37.94, 27.34, 37.98, 23.72, -0.12, -1200,  -480, 420, [186, 178, 154], [136, 172, 206]], // Ionia (Ephesus) -> Athens/Greece
-            [37.98, 23.72, 40.47, 17.23,  0.14,  -720,  -260, 380, [136, 172, 206], [110, 166, 224]], // Greece -> Tarentum (Magna Graecia)
-            [40.47, 17.23, 41.90, 12.50, -0.06,  -550,   -40, 360, [110, 166, 224], [ 96, 162, 238]], // Tarentum -> Rome (Transduction into Rome!)
+            // Stage 1: Eastern & Southern tributaries converging into the Aegean
+            [32.54, 44.42, 36.20, 36.15,  0.08, -2600, -1600, 900, [242, 192, 92], [238, 186, 90], 1.00], // Mesopotamia -> Levant
+            [30.05, 31.25, 36.20, 36.15, -0.10, -2600, -1400, 900, [242, 192, 92], [236, 184, 92], 0.85], // Nile -> Levant
+            [36.20, 36.15, 37.94, 27.34,  0.10, -1600,  -850, 650, [236, 184, 92], [192, 178, 146], 1.00], // Levant -> Ionia (Ephesus)
+            [30.05, 31.25, 37.94, 27.34, -0.08, -1400,  -600, 650, [232, 182, 98], [182, 176, 158], 0.78], // Egypt -> Aegean/Ionia
+            [37.94, 27.34, 37.98, 23.72, -0.12, -1200,  -480, 420, [186, 178, 154], [136, 172, 206], 1.00], // Ionia -> Athens/Greece
+
+            // Stage 2 & 3: Dendritic trailing arms from the wider Greek/Hellenistic complex (Macedon, Pergamon, Rhodes, Alexandria, Syracuse)
+            // gathering their combined civilisational energy and funneling it through Greece westward into Rome!
+            [40.76, 22.52, 37.98, 23.72,  0.14,  -450,  -240, 360, [152, 176, 208], [136, 172, 206], 0.68], // Macedonia (Pella) -> Aegean hub
+            [39.12, 27.18, 37.98, 23.72, -0.10,  -350,  -200, 340, [176, 174, 158], [136, 172, 206], 0.68], // Pergamon -> Aegean hub
+            [36.44, 28.22, 37.98, 23.72,  0.12,  -450,  -220, 360, [168, 174, 178], [136, 172, 206], 0.62], // Rhodes -> Aegean hub
+            [31.20, 29.92, 37.98, 23.72, -0.06,  -330,  -180, 340, [176, 174, 156], [136, 172, 206], 0.74], // Ptolemaic Alexandria -> Aegean/Rome stream
+            [40.76, 22.52, 40.47, 17.23, -0.12,  -320,  -170, 320, [148, 172, 208], [110, 166, 224], 0.66], // Macedonia (Via Egnatia) -> Tarentum
+            [37.98, 23.72, 40.47, 17.23,  0.14,  -720,  -220, 380, [136, 172, 206], [110, 166, 224], 1.00], // Greece -> Tarentum (Magna Graecia trunk)
+            [37.07, 15.29, 40.47, 17.23, -0.14,  -680,  -210, 360, [144, 172, 204], [110, 166, 224], 0.66], // Syracuse -> Tarentum/Rome stream
+            [40.47, 17.23, 41.90, 12.50, -0.06,  -550,   -60, 380, [110, 166, 224], [ 96, 162, 238], 1.05], // Tarentum -> Rome (Main transduction!)
+
+            // Stage 4: Rome powers up and branches outward across the Western Mediterranean & Europe!
+            [41.90, 12.50, 45.76,  4.83,  0.12,  -150,   120, 360, [ 96, 162, 238], [ 96, 158, 224], 0.74], // Rome -> Gaul (Lugdunum)
+            [41.90, 12.50, 41.12,  1.25, -0.14,  -180,   100, 360, [ 96, 162, 238], [ 96, 158, 224], 0.72], // Rome -> Hispania (Tarraco)
+            [41.90, 12.50, 36.85, 10.32,  0.10,  -146,   110, 360, [ 96, 162, 238], [126, 166, 212], 0.68], // Rome -> Carthage / Africa
+            [41.90, 12.50, 45.00, 19.60, -0.10,   -50,   160, 360, [ 96, 162, 238], [108, 156, 220], 0.66], // Rome -> Danube / Sirmium
           ];
           const pulseT = (performance.now() * 0.00045) % 1.0;
           ctx.save();
           ctx.lineCap = "round";
           for (let i = 0; i < spineSegs.length; i++) {
-            const [la0, lo0, la1, lo1, bend, yStart, peakYr, spanYr, c0, c1] = spineSegs[i];
+            const [la0, lo0, la1, lo1, bend, yStart, peakYr, spanYr, c0, c1, wMul = 1.0] = spineSegs[i];
             if (curYrNet < yStart) continue;
             const growP = Math.min(1.0, (curYrNet - yStart + 80) / 220.0);
             const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
@@ -3777,8 +3794,8 @@ class AtlasApp {
             const my = (y0 + y1) * 0.5 + dx * bend;
             // Transduction energy wave: peaks brilliantly as civilisational energy passes through, then stays a strong enduring causal link!
             const energy = Math.exp(-Math.pow((curYrNet - peakYr) / spanYr, 2));
-            const lwBase = Math.max(1.8, Math.min(3.4, (1.65 + 1.45 * energy) * zScale * (z <= 1.6 ? 0.68 : 0.90)));
-            const alpha = (0.58 + 0.38 * energy) * spFade * growP;
+            const lwBase = Math.max(1.2, Math.min(3.4, (1.55 + 1.45 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
+            const alpha = (0.50 + 0.44 * energy) * spFade * growP * (wMul >= 0.95 ? 1.0 : 0.86);
 
             // Soft luminous transduction aura when energy is peaking on this link
             if (energy > 0.25) {
