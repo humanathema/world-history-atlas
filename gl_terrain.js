@@ -2068,7 +2068,7 @@
         float rDist = length((vec2(uf, vf) - 0.5) * 2.0) + (fbm2 - 0.5) * 0.28 + (fbm3 - 0.5) * 0.14;
         // Keep iconic historic monuments permanently locked, while feathering the outer core organically (0.56..0.98)
         // so city_hf dissolves seamlessly into the surrounding 190m regional street fabric (ZERO hard circular cutoff!)
-        bool isLandmark = (mat == 2) || (hVal >= 4.8 && rDist < 0.85);
+        bool isLandmark = (mat == 2 || mat >= 10) || (hVal >= 4.8 && rDist < 0.85);
         // Detect bridge spans crossing river water (mat==1 on opposite sides within 5 texels)
         bool isBridge = false;
         if (mat == 3 || mat == 4 || mat == 5) {
@@ -2126,6 +2126,20 @@
           else if (mat == 6 || mat == 0) {
             bool isTr = hash2(hx, hy, 719) > 0.64;
             cCol = isTr ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
+          } else if (mat == 9) {
+            cCol = vec3(222.0, 212.0, 186.0);
+          } else if (mat == 10) {
+            // Monumental white travertine / Pentelic marble stone (Colosseum, Parthenon, Forum, bridges!)
+            cCol = (st == 3) ? vec3(224.0, 210.0, 178.0) : vec3(236.0, 232.0, 222.0);
+          } else if (mat == 11) {
+            // Warm ochre arena floor (Colosseum / Circus Maximus)
+            cCol = vec3(212.0, 190.0, 146.0);
+          } else if (mat == 12) {
+            // Iconic dome / spire (white marble/lead in Rome/Med, turquoise glaze in Islamic, gilded in East Asia)
+            cCol = (st == 3) ? vec3(74.0, 168.0, 188.0) : ((st == 2) ? vec3(214.0, 178.0, 84.0) : vec3(238.0, 234.0, 226.0));
+          } else if (mat == 13) {
+            // Weathered pale limestone ancient ruins
+            cCol = vec3(196.0, 190.0, 174.0);
           } else {
             cCol = styleRoofColor(st, mat == 8 ? 1 : 0, false);
           }
