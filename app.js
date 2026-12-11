@@ -1402,7 +1402,7 @@ class AtlasApp {
       const inMedS = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
                   && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
       if (isSea && !(inMedS && days <= 48)) continue;
-      if (!isSea && days > (isRoad ? 24 : 16)) continue;
+      if (!isSea && days > (isRoad ? 44 : 24)) continue;
       const ek = edgeKey(u, v);
       if (inG.has(ek)) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
