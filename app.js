@@ -1444,8 +1444,8 @@ class AtlasApp {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
       if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
-      const isCyprusCrete = isSea && ((u === 929 && v === 926) || (u === 926 && v === 929));
-      if (isSea && !isCyprusCrete) continue;
+      const isBronzeAegean = isSea && (((u === 929 && v === 926) || (u === 926 && v === 929)) || ((u === 928 && v === 927) || (u === 927 && v === 928)));
+      if (isSea && !isBronzeAegean) continue;
       if (!isSea && days > (isRoad ? 44 : 24)) continue;
       const ek = edgeKey(u, v);
       if (inG.has(ek)) continue;
@@ -1740,10 +1740,13 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue;
       const e = globalBackbone[bi][0];
-      // STRICT overland-redundancy demotion: ONLY demote a sea-route to subtle dashes when an established
-      // overland road path ALREADY connects its two endpoints (ufFind(u) === ufFind(v))!
-      // Primary island/strait bridges with no overland path stay crisp & connected so the network NEVER breaks apart!
-      if (e[3] && ufFind(e[0]) === ufFind(e[1])) {
+      const uN = this.world.nodes[e[0]], vN = this.world.nodes[e[1]];
+      const inMedE = uN && vN && uN.lon >= -10 && uN.lon <= 42 && uN.lat >= 30 && uN.lat <= 46 && vN.lon >= -10 && vN.lon <= 42 && vN.lat >= 30 && vN.lat <= 46;
+      const isCyprusCrete = (e[0] === 929 && e[1] === 926) || (e[0] === 926 && e[1] === 929);
+      // Demote sea-routes once overland connects them, OR once the circum-Mediterranean ring is consolidated (yr >= -100),
+      // OR drop Levant/Cyprus->Knossos once the Aegean (Troy->Mycenae) link is established (yr >= -1200)!
+      // Demoted sea-routes are DROPPED when zoomed out (z < 6x) and appear as faint dashed polity links when zoomed in (z >= 6x)!
+      if (e[3] && (ufFind(e[0]) === ufFind(e[1]) || (inMedE && yr >= -100) || (isCyprusCrete && yr >= -1200))) {
         seaOverlandRedundant.add(e._idx);
       }
     }
@@ -3107,7 +3110,9 @@ class AtlasApp {
       // unmistakably visible over BOTH desert sand and forest, and re-light at full intensity when a successor polity expands!
       const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && z >= 6.0 && !!this.histRoads);
       const seaRedSet = this._seaOverlandRedundant;
-      const seaRedFade = z <= 4.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 4.5) / 3.5); // Fades out cleanly by z=8x!
+      // Consolidated/mature sea-routes are DROPPED when zoomed out (z < 6x) for a super-clean circum-Mediterranean ring,
+      // and appear as faint dashed polity connections when zoomed in (z >= 6x)!
+      const seaRedFade = z < 6.0 ? 0.0 : Math.min(1.0, (z - 6.0) / 3.0);
       if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
         const estByCol = new Map();
         const estSeaRedByCol = new Map();
