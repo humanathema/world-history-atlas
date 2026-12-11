@@ -3617,12 +3617,9 @@ class AtlasApp {
         }
       }
 
-      // 4b. Aegean Island Polis & Sweeping Maritime Corridors (800 BCE -> 500 CE):
-      //     - Macro (2x-5.5x): glowing Aegean heartland aura + island polis constellation bridging Greece & Ionia
-      //     - Regional/Zoomed-in (z >= 5.5x): bold, sweeping curved rhythmic dashed maritime arcs ([10, 8]) across
-      //       the Aegean (Demetrias->Lesbos/Troy, Chalcis->Chios, Athens->Delos->Samos/Ephesus, Sparta->Thera->Rhodes)
-      //       AND across the Strait of Otranto (Phoenice->Tarentum) in the exact same lineage family as the overland roads!
-      if (z >= 2.0 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
+      // 4b. Aegean Island Polis & Sweeping Maritime Corridors (800 BCE -> Present — NEVER disappear, smoothly change lineage color
+      //     as Greek -> Roman -> Byzantine -> Venetian/Ottoman -> Modern polities succeed each other!)
+      if (z >= 2.0 && curYrNet >= -800 && this.netWeight > 0.05) {
         const nodeFade = Math.min(1.0, (z - 2.0) / 1.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
         const linkFade = z < 3.5 ? 0.0 : Math.min(1.0, (z - 3.5) / 3.0) * nodeFade;
         if (nodeFade > 0.04) {
@@ -3660,11 +3657,21 @@ class AtlasApp {
             [36.40, 25.43, 36.44, 28.22,  0.10, 1, -750], // Thera -> Rhodes (Southern Cycladic arc)
             [37.07, 22.43, 36.40, 25.43,  0.12, 1, -750], // Sparta -> Thera
           ];
-          // Shift smoothly from Classical Aegean Blue-Gold -> Roman Aegean Blue after 146 BCE
-          const romT = curYrNet <= -146 ? 0.0 : Math.min(1.0, (curYrNet + 146) / 180.0);
-          const ar = Math.round(148 * (1 - romT) + 96 * romT);
-          const ag = Math.round(170 * (1 - romT) + 158 * romT);
-          const ab = Math.round(184 * (1 - romT) + 218 * romT);
+          // Dynamically sample the ruling Aegean polity's lineage color (Classical Greek -> Roman -> Byzantine -> Ottoman -> Modern Greece!)
+          const gAeg = this.world.grid;
+          let ar = 148, ag = 170, ab = 184;
+          if (curYrNet > -146 && this.curPolGrid && gAeg) {
+            const gxA = Math.min(this.cols - 1, Math.max(0, Math.round((23.72 - gAeg.lon0) / (gAeg.lon1 - gAeg.lon0) * (this.cols - 1))));
+            const gyA = Math.min(this.rows - 1, Math.max(0, Math.round((37.98 - gAeg.lat0) / (gAeg.lat1 - gAeg.lat0) * (this.rows - 1))));
+            const pidA = this.samplePolitySnap(this.curPolGrid, gxA, gyA);
+            if (pidA > 0) {
+              const pNameA = this.world.polities[pidA]?.name || "";
+              const linA = isCenters ? this.getLineageColor(pidA, pNameA, 23.72, 37.98) : (this.polRgb.get(pidA) || [96, 158, 218]);
+              ar = linA[0]; ag = linA[1]; ab = linA[2];
+            } else {
+              ar = 96; ag = 158; ab = 218;
+            }
+          }
           const ptsS = aegIsles.map(([la, lo, nm, fy]) => {
             const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
             return [sx, sy, nm, fy];
