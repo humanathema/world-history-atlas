@@ -7219,7 +7219,9 @@ class AtlasApp {
     const eIsrael   = relayEnv(curYrNet,  1945,  1958,  2025,  2060);
     const eHeartlnd = relayEnv(curYrNet,  1946,  1955,  1985,  1993);
 
-    const anyActive = (eRelay1 + eRelay2 + eRelay3 + eIslam + eCaroling + eRenaiss + eCape + eFrench + eBritish + eScramble + eAtlantic + eIsrael + eHeartlnd) > 0.02;
+    const wUmayyad  = waveProg(curYrNet,   670,   770); // Umayyad Damascus early administrative & medical translation wave
+    const eUmayyad  = wUmayyad.env;
+    const anyActive = (curYrNet >= -650 && curYrNet <= 2020) || (eRelay1 + eRelay2 + eRelay3 + eUmayyad + eIslam + eCaroling + eRenaiss + eCape + eFrench + eBritish + eScramble + eAtlantic + eIsrael + eHeartlnd) > 0.02;
     if (!anyActive) return;
 
     const wNodes = this.world.nodes || [];
@@ -7533,15 +7535,259 @@ class AtlasApp {
       "west"
     );
 
-    // --- 4. ISLAMIC GOLDEN AGE & TRANSLATION MOVEMENT (750-1180 CE) ---
+    // --- 3b. REPUBLICS OF LETTERS (Internal Shared-Language Ricochet & Amplification), BILATERAL EXCHANGES & JEWISH DIASPORA MICRO-STRANDS ---
+    const livePhase = (performance.now() * 0.00048) % 1.0;
+    const drawRepublicOfLetters = (r0, p0, p1, f1, nodes, edges, metIdx, col, langTag, isMicro = false) => {
+      const env = relayEnv(curYrNet, r0, p0, p1, f1);
+      if (env <= 0.04) return;
+      const pts = nodes.map(([la, lo, nm, tag]) => {
+        const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
+        return [sx, sy, nm, tag];
+      });
+      ctx.save();
+      ctx.lineCap = "round";
+      // 1. Internal ricochet arcs (shared language/script -> low translation friction -> bouncing amplification!)
+      for (let ei = 0; ei < edges.length; ei++) {
+        const [a, b, bend = 0.14] = edges[ei];
+        const pA = pts[a], pB = pts[b];
+        if (!pA || !pB || !Number.isFinite(pA[0]) || !Number.isFinite(pB[0])) continue;
+        if ((pA[0] < -60 && pB[0] < -60) || (pA[0] > W + 60 && pB[0] > W + 60) || (pA[1] < -60 && pB[1] < -60) || (pA[1] > H + 60 && pB[1] > H + 60)) continue;
+        const dist = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
+        if (dist < 4 || dist > maxJump * 1.35) continue;
+        const mx = (pA[0] + pB[0]) * 0.5 - (pB[1] - pA[1]) * bend;
+        const my = (pA[1] + pB[1]) * 0.5 + (pB[0] - pA[0]) * bend;
+        // Subtle persistent scholarly strand
+        ctx.beginPath();
+        ctx.moveTo(pA[0], pA[1]);
+        ctx.quadraticCurveTo(mx, my, pB[0], pB[1]);
+        ctx.lineWidth = isMicro ? Math.max(0.65, Math.min(1.15, 0.72 * zScale)) : Math.max(0.85, Math.min(1.75, 0.92 * zScale));
+        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${((isMicro ? 0.34 : 0.28) * env * spFade).toFixed(3)})`;
+        ctx.stroke();
+        // Bouncing ricochet light-packet travelling back & forth between producing nodes!
+        const ph = (livePhase * (isMicro ? 1.1 : 1.7) + ei * 0.23) % 1.0;
+        const dir = (Math.floor(performance.now() * 0.00048 * (isMicro ? 1.1 : 1.7) + ei * 0.23) % 2) === 0;
+        const u0 = dir ? Math.max(0, ph - 0.24) : Math.max(0, 1 - ph - 0.24);
+        const u1 = dir ? ph : (1 - ph);
+        if (u1 > u0 + 0.02) {
+          const evalQ = (u) => {
+            const mu = 1 - u;
+            return [mu*mu*pA[0] + 2*mu*u*mx + u*u*pB[0], mu*mu*pA[1] + 2*mu*u*my + u*u*pB[1]];
+          };
+          ctx.beginPath();
+          for (let s = 0; s <= 7; s++) {
+            const [qx, qy] = evalQ(u0 + (u1 - u0) * (s / 7));
+            if (s === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+          }
+          ctx.lineWidth = isMicro ? Math.max(1.0, 1.05 * zScale) : Math.max(1.35, 1.55 * zScale);
+          ctx.strokeStyle = `rgba(${Math.min(255, col[0] + 55)}, ${Math.min(255, col[1] + 55)}, ${Math.min(255, col[2] + 55)}, ${((isMicro ? 0.68 : 0.78) * env * spFade).toFixed(3)})`;
+          ctx.stroke();
+        }
+      }
+      // 2. Lit producing nodes (and culminating metropole ring) + zoom-in micro-labels of ideas/scholars!
+      const nR = isMicro ? Math.max(1.5, Math.min(2.8, 1.6 * zScale)) : Math.max(2.0, Math.min(3.8, 2.0 * zScale));
+      for (let i = 0; i < pts.length; i++) {
+        const [sx, sy, nm, tag] = pts[i];
+        if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
+        const isMet = i === metIdx;
+        const pulse = 0.75 + 0.25 * Math.sin(performance.now() * 0.004 + i * 1.4);
+        ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${((isMet ? 0.36 : 0.22) * env * pulse * spFade).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, nR * (isMet ? 3.2 : 2.0), 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(6, 10, 18, ${(0.75 * env * spFade).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, nR + 0.9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(${Math.min(255, col[0] + 40)}, ${Math.min(255, col[1] + 40)}, ${Math.min(255, col[2] + 40)}, ${(0.92 * env * spFade).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, nR * (isMet ? 1.15 : 0.85), 0, Math.PI * 2); ctx.fill();
+        // Zoom-in micro-tags showing specific ideas, texts, or scholars exchanged!
+        if (z >= 3.6 && this.opts.labels && tag) {
+          ctx.font = isMicro ? "italic 500 9px Inter, system-ui, sans-serif" : "600 9.5px Inter, system-ui, sans-serif";
+          ctx.textAlign = "left";
+          const lbl = isMet && langTag ? `${tag} · ${langTag}` : tag;
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.82 * env * spFade).toFixed(2)})`;
+          ctx.strokeText(lbl, sx + nR + 4, sy - 3);
+          ctx.fillStyle = `rgba(${Math.min(255, col[0] + 75)}, ${Math.min(255, col[1] + 75)}, ${Math.min(255, col[2] + 75)}, ${(0.92 * env * spFade).toFixed(2)})`;
+          ctx.fillText(lbl, sx + nR + 4, sy - 3);
+        }
+      }
+      ctx.restore();
+    };
+
+    // 3b-i. Greek Polis & Hellenistic Republic of Letters (-620 -> -150 CE, Koine Greek -> culminates in Athens & Alexandria before Rome!)
+    drawRepublicOfLetters(
+      -620, -500, -240, -140,
+      [
+        [37.53, 27.28, "Miletus", "Thales / Natural Phil."],
+        [37.94, 27.34, "Ephesus", "Heraclitus / Ionian Sci."],
+        [37.98, 23.72, "Athens", "Academy & Lyceum"],
+        [37.07, 15.29, "Syracuse", "Archimedes / Mechanics"],
+        [36.44, 28.22, "Rhodes", "Hipparchus / Astronomy"],
+        [31.20, 29.92, "Alexandria", "Library · Euclid & Eratosthenes"],
+      ],
+      [[0,1,0.12],[1,2,0.14],[2,3,0.15],[2,4,0.12],[4,5,0.14],[2,5,0.12],[3,5,-0.14]],
+      5, [138, 188, 242], "Koine Greek", false
+    );
+
+    // 3b-ii. Classical & Medieval Indian Subcontinent Republic of Letters (-380 -> 1600 CE: 12 rich internal nodes across NW, Gangetic, Deccan & Tamil South!)
+    drawRepublicOfLetters(
+      -380, -200, 1450, 1620,
+      [
+        [33.74, 72.78, "Takshashila", "Panini · Grammar & Med."],
+        [30.20, 71.47, "Multan", "Indus Astronomy & Trade"],
+        [27.49, 77.67, "Mathura", "Sculpture & Math"],
+        [25.32, 82.97, "Varanasi", "Sushruta · Surgery & Phil."],
+        [25.61, 85.14, "Pataliputra", "Aryabhata · Decimal & Pi"],
+        [25.13, 85.44, "Nalanda", "Mahavihara · Logic & Sutras"],
+        [23.18, 75.78, "Ujjain", "Brahmagupta · Zero & Astr."],
+        [21.70, 72.99, "Bharuch", "Indian Ocean Math & Trade"],
+        [19.88, 75.34, "Pratishthana", "Deccan · Ajanta & Trade"],
+        [12.83, 79.70, "Kanchipuram", "Dignaga · Sanskrit & Logic"],
+        [ 9.92, 78.12, "Madurai", "Tamil Sangam Literature"],
+        [11.25, 75.78, "Kerala/Kozhikode", "Madhava · Infinite Series"],
+      ],
+      [[0,1,0.12],[0,2,0.12],[1,6,-0.12],[2,3,0.10],[3,4,0.10],[4,5,0.12],[2,6,-0.12],[6,7,0.12],[6,8,0.12],[7,8,-0.10],[8,9,0.12],[5,9,-0.14],[9,10,0.12],[10,11,0.12],[9,11,-0.12],[8,11,0.14]],
+      5, [245, 178, 66], "Sanskrit / Prakrit / Tamil", false
+    );
+
+    // 3b-iii. Sinosphere Civilisation-State & Distinct Satellite Contributors (-220 -> 1650 CE):
+    //         China's internal multi-lingual regional hubs (unified by Literary Chinese Wenyan) + Korea, Japan & Vietnam contributing distinct streams!
+    drawRepublicOfLetters(
+      -220, -80, 1480, 1680,
+      [
+        [34.26, 108.94, "Chang'an", "Imperial Academy · Paper & Silk"],
+        [34.62, 112.45, "Luoyang", "Cai Lun · Classics & Astronomy"],
+        [30.67, 104.06, "Chengdu (Shu)", "Woodblock Printing & Tea"],
+        [32.06, 118.79, "Jiankang (Wu)", "Southern Math & Calligraphy"],
+        [30.27, 120.15, "Hangzhou (Yue)", "Movable Type & Compass"],
+        [40.14,  94.66, "Dunhuang", "Silk Road Translation Hub"],
+        [23.13, 113.26, "Guangzhou (Lingnan)", "Maritime Porcelain & Spice"],
+        [35.85, 129.22, "Gyeongju/Kaesong", "Korea · Metal Type (Jikji) & Celadon"],
+        [35.01, 135.76, "Nara/Kyoto", "Japan · Zen, Metallurgy & Print"],
+        [21.03, 105.85, "Thang Long", "Dai Viet · Classics & Ceramics"],
+      ],
+      [[0,1,0.12],[0,2,-0.14],[1,3,0.12],[3,4,0.14],[0,5,0.12],[2,6,-0.12],[4,6,0.14],[1,7,0.14],[4,7,-0.12],[7,8,0.14],[4,8,0.16],[6,9,0.12]],
+      0, [232, 92, 74], "Literary Chinese (Wenyan)", false
+    );
+
+    // 3b-iv. Greece <-> India Bilateral Exchange (-330 -> 260 CE: Gandhara, Yavanajataka, Pyrrhonism & Greco-Buddhism!)
+    const eGrInd = relayEnv(curYrNet, -330, -220, 140, 260);
+    if (eGrInd > 0.04) {
+      drawForceConduit(eGrInd, [[31.20, 29.92], [33.10, 44.52], [37.17, 69.41], [33.74, 72.78], [23.18, 75.78]], [138, 188, 242], [245, 178, 66], 0.96, { noWaveSlice: true, chokepoints: [[37.17, 69.41, 3.6], [33.74, 72.78, 4.0]] });
+    }
+
+    // 3b-v. India <-> China Bilateral Exchange (100 -> 880 CE: Buddhist Sutras, Xuanzang, Faxian, Astronomy <-> Paper & Silk!)
+    const eIndCh = relayEnv(curYrNet, 100, 320, 740, 880);
+    if (eIndCh > 0.04) {
+      drawForceConduit(eIndCh, [[25.13, 85.44], [33.74, 72.78], [39.47, 75.99], [40.14, 94.66], [34.26, 108.94], [34.62, 112.45]], [245, 178, 66], [232, 92, 74], 1.12, { noWaveSlice: true, chokepoints: [[40.14, 94.66, 4.0]] });
+      drawForceConduit(eIndCh, [[12.83, 79.70], [6.00, 95.00], [-2.99, 104.76], [23.13, 113.26]], [245, 178, 66], [232, 92, 74], 0.82, { noWaveSlice: true, noCore: true });
+    }
+
+    // 3b-vi. Islamic Arabic/Persian Republic of Letters (740 -> 1250 CE)
+    drawRepublicOfLetters(
+      740, 820, 1120, 1250,
+      [
+        [33.31, 44.36, "Baghdad", "House of Wisdom · Al-Jabr"],
+        [33.51, 36.29, "Damascus", "Umayyad Medicine & Law"],
+        [39.65, 66.96, "Samarkand", "Paper Mills & Observatory"],
+        [39.77, 64.43, "Bukhara", "Ibn Sina · Canon of Med."],
+        [36.21, 58.79, "Nishapur", "Omar Khayyam · Algebra"],
+        [30.05, 31.25, "Cairo", "Al-Azhar · Ibn al-Haytham"],
+        [37.88, -4.77, "Cordoba", "Ibn Rushd · Al-Andalus"],
+      ],
+      [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.14],[4,0,0.12],[0,5,-0.12],[5,6,0.12]],
+      0, [96, 228, 168], "Classical Arabic", false
+    );
+
+    // 3b-vii. Early Modern European Republic of Letters (1420 -> 1780 CE, Latin & Print)
+    drawRepublicOfLetters(
+      1420, 1500, 1720, 1780,
+      [
+        [43.77, 11.25, "Florence", "Humanism & Perspective"],
+        [45.44, 12.32, "Venice", "Aldine Press & Greek Print"],
+        [48.86,  2.35, "Paris", "Descartes / Encyclopedie"],
+        [52.16,  4.49, "Leiden", "Optics, Press & Anatomy"],
+        [51.51, -0.13, "London", "Royal Society · Newton"],
+        [50.08, 14.44, "Prague", "Kepler & Tycho · Astronomy"],
+      ],
+      [[0,1,0.14],[1,5,0.12],[0,2,0.14],[2,3,0.12],[3,4,0.14],[3,5,-0.12],[2,4,-0.12]],
+      3, [142, 198, 255], "Latin / Print", false
+    );
+
+    // 3b-viii. Jewish Diaspora High-Literacy Micro-Strands (-580 -> 1945 CE, Hebrew Responsa & Cross-Border Scholarship!)
+    drawRepublicOfLetters(
+      -580, -450, 420, 520,
+      [
+        [31.77, 35.23, "Jerusalem", "Second Temple · Mishnah"],
+        [32.54, 44.42, "Babylon", "Sura & Pumbedita · Talmud"],
+        [31.20, 29.92, "Alexandria", "Septuagint · Philo"],
+        [36.20, 36.15, "Antioch", "Diaspora Synagogues"],
+        [41.90, 12.50, "Rome", "Western Med Diaspora"],
+      ],
+      [[0,1,0.14],[0,2,-0.14],[0,3,0.12],[2,4,0.14],[3,4,-0.12]],
+      1, [168, 198, 255], "Hebrew (Responsa)", true
+    );
+    drawRepublicOfLetters(
+      640, 740, 1460, 1540,
+      [
+        [33.31, 44.36, "Baghdad", "Geonim · Responsa"],
+        [30.05, 31.25, "Cairo", "Geniza · Maimonides"],
+        [35.67, 10.10, "Kairouan", "Maghreb Scholarship"],
+        [37.88, -4.77, "Cordoba", "Sephardic Golden Age"],
+        [48.29,  4.07, "Troyes/Mainz", "Rashi · Ashkenazi Academies"],
+        [45.44, 12.32, "Venice", "Hebrew Printing"],
+        [40.64, 22.94, "Salonika", "Ottoman Sephardic Hub"],
+      ],
+      [[0,1,0.12],[1,2,0.14],[2,3,0.14],[3,4,0.14],[4,5,0.12],[5,6,0.12],[1,6,-0.12]],
+      1, [168, 198, 255], "Hebrew / Judeo-Arabic", true
+    );
+    drawRepublicOfLetters(
+      1500, 1580, 1925, 1948,
+      [
+        [52.37,  4.89, "Amsterdam", "Spinoza · Hebrew Press"],
+        [45.44, 12.32, "Venice", "Mediterranean Network"],
+        [50.08, 14.44, "Prague", "Maharal · Central Europe"],
+        [54.68, 25.28, "Vilnius", "Vilna Gaon · Yeshivot"],
+        [52.23, 21.01, "Warsaw", "Haskalah & Science"],
+        [41.01, 28.97, "Istanbul", "Levantine Print & Trade"],
+        [51.51, -0.13, "London", "Atlantic Scholarship"],
+        [40.71, -74.01, "New York", "Modern Diaspora Hub"],
+      ],
+      [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.12],[1,5,-0.12],[0,6,0.12],[6,7,0.14],[4,7,-0.10]],
+      0, [168, 198, 255], "Hebrew / Haskalah", true
+    );
+
+    // --- 4a. UMAYYAD DAMASCUS EARLY CONVERGENCE (670-770 CE: Greek/Byzantine + Persian/Indian -> Damascus) ---
+    if (eUmayyad > 0.03) {
+      drawForceConduit(wUmayyad, [[41.01, 28.97], [37.00, 35.32], [33.51, 36.29]], [176, 132, 232], [96, 228, 168], 0.96, { taperStart: true });
+      drawForceConduit(wUmayyad, [[31.20, 29.92], [33.51, 36.29]], [168, 146, 238], [96, 228, 168], 0.88, { taperStart: true });
+      drawForceConduit(wUmayyad, [[33.31, 44.36], [33.51, 36.29]], [236, 194, 102], [96, 228, 168], 0.92, { taperStart: true });
+      drawMetropolePowerUp(wUmayyad, 33.51, 36.29, [96, 228, 168]);
+    }
+
+    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM: MULTI-NODE POLITY-COLORED CONVERGENCE (750-1180 CE) ---
+    //     Every producing node in China (vermilion), India (saffron-gold), and Byzantium (purple-silver) shoots its own
+    //     polity-colored beam converging into Baghdad!
     if (eIslam > 0.03) {
+      // Regional Islamic network filaments feeding Baghdad
       drawEnergyFilaments(wIslam, [[33.31, 44.36, 0.05, -0.99, 0.55], [37.60, 62.18, -0.18, -0.98, 0.30], [30.05, 31.25, 0.24, 0.97, 0.45]], [172, 252, 212], [92, 220, 162], [228, 198, 106], 29.0, 72.0, 22.0, 43.0, 13.0, null, "any");
-      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [156, 196, 242], [108, 236, 174], 1.15, { taperStart: true });
-      drawForceConduit(wIslam, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [162, 206, 238], [108, 236, 174], 0.92, { taperStart: true });
-      drawForceConduit(wIslam, [[28.61, 77.21], [25.00, 67.00], [29.60, 52.53], [33.31, 44.36]], [248, 186, 84], [108, 236, 174], 1.24, { taperStart: true });
-      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [246, 168, 96], [108, 236, 174], 1.42, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.0]] });
-      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [108, 236, 174], [146, 224, 196], 0.94, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
-      drawMetropolePowerUp(wIslam, 33.31, 44.36, [108, 236, 174]);
+
+      // BYZANTINE / CLASSICAL GREEK NODES -> BAGHDAD (Imperial Purple-Silver -> Islamic Emerald)
+      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.12, { taperStart: true }); // Constantinople
+      drawForceConduit(wIslam, [[37.98, 23.72], [37.94, 27.34], [36.20, 37.15], [33.31, 44.36]], [164, 136, 236], [96, 228, 168], 0.84, { taperStart: true, noCore: true }); // Athens & Ionia
+      drawForceConduit(wIslam, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [168, 146, 238], [96, 228, 168], 0.90, { taperStart: true, noCore: true }); // Alexandria
+
+      // INDIAN NODES -> BAGHDAD (Saffron-Gold -> Islamic Emerald: Zero, Decimal, Astronomy, Medicine!)
+      drawForceConduit(wIslam, [[25.13, 85.44], [28.61, 77.21], [30.20, 71.47], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 1.18, { taperStart: true }); // Nalanda & Pataliputra
+      drawForceConduit(wIslam, [[23.18, 75.78], [21.70, 72.99], [25.00, 62.00], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 0.96, { taperStart: true, noCore: true }); // Ujjain & Bharuch
+      drawForceConduit(wIslam, [[12.83, 79.70], [15.49, 73.82], [25.00, 62.00], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 0.78, { taperStart: true, noCore: true }); // Kanchipuram maritime
+
+      // CHINESE NODES -> BAGHDAD (Vermilion-Amber -> Islamic Emerald: Papermaking, Printing, Alchemy, Silk!)
+      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 1.38, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.2]] }); // Chang'an -> Dunhuang -> Samarkand -> Baghdad
+      drawForceConduit(wIslam, [[34.62, 112.45], [34.26, 108.94], [40.14, 94.66], [39.65, 66.96]], [232, 92, 74], [240, 138, 92], 0.88, { taperStart: true, noCore: true }); // Luoyang
+      drawForceConduit(wIslam, [[30.67, 104.06], [36.06, 103.83], [40.14, 94.66]], [232, 92, 74], [240, 138, 92], 0.78, { taperStart: true, noCore: true }); // Chengdu
+      drawForceConduit(wIslam, [[23.13, 113.26], [1.35, 103.82], [7.00, 80.00], [26.56, 56.25], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 0.86, { taperStart: true, noCore: true }); // Guangzhou Maritime Silk Road
+
+      // Outward radiation from Baghdad -> Cairo -> Cordoba / Sicily
+      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.94, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
+      drawMetropolePowerUp(wIslam, 33.31, 44.36, [96, 228, 168]);
     }
     // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
     if (eCaroling > 0.03) {
@@ -9870,9 +10116,30 @@ class AtlasApp {
     if (yr >= -850 && yr <= 650 && /(carthag|phoenic|roman|numid|mauretan)/.test(nm) && lon >= -10 && lon <= 18 && lat >= 30 && lat <= 37.5) {
       return [214, 168, 96, 0.62]; // Enduring Amazigh/North African ochre braided with Punic/Roman coastal network
     }
-    // 8. Yuan / Qing dynasties over Sinosphere substrate
+    // 8. Multi-Cultural China Civilisation-State & Distinct Sinosphere Peers (NOT a monolith!):
+    //    Even under unified dynasties (Han, Tang, Song, Ming, Qing, PRC), China carries distinct regional cultural/linguistic bands
+    //    (Northern Steppe/Huaxia, Jiangnan Wu-Yue, Chu/Bashu Sichuan, Lingnan Min-Yue, Hexi/Silk Road) while Korea & Japan carry distinct peer bands!
     if ((yr >= 1271 && yr <= 1368 && /yuan/.test(nm)) || (yr >= 1644 && yr <= 1850 && /qing/.test(nm))) {
       return [222, 110, 92, 0.70];
+    }
+    if (lon >= 124.5 && lon <= 130.5 && lat >= 33.5 && lat <= 42.5 && yr >= -300) {
+      return [102, 198, 218, 0.66]; // Korea (Goryeo/Joseon celadon-azure distinct Sinosphere peer band)
+    }
+    if (lon >= 129.5 && lon <= 146.0 && lat >= 30.0 && lat <= 45.5 && yr >= -200) {
+      return [166, 142, 232, 0.66]; // Japan (Yamato/Heian/Edo sakura-indigo distinct Sinosphere peer band)
+    }
+    if (lon >= 98.0 && lon <= 124.5 && lat >= 19.5 && lat <= 43.0 && yr >= -1200) {
+      if (lat < 27.2 && lon >= 105.0) {
+        return [64, 196, 212, 0.62]; // Lingnan / Canton / Fujian (Min-Yue & Kra-Dai maritime band)
+      } else if (lat >= 27.2 && lat < 34.0 && lon >= 114.5) {
+        return [74, 198, 172, 0.56]; // Jiangnan / Lower Yangtze (Wu-Yue scholarly-maritime jade band)
+      } else if (lat >= 26.5 && lat < 34.5 && lon >= 99.0 && lon < 114.5) {
+        return [238, 176, 82, 0.54]; // Middle Yangtze Chu & Bashu / Sichuan Basin warm amber band
+      } else if (lon < 105.0 && lat >= 34.0) {
+        return [218, 152, 192, 0.58]; // Hexi Corridor / Silk Road / Tibetan-Sogdian frontier band
+      } else if (lat >= 34.5 && yr >= 280) {
+        return [226, 178, 96, 0.54]; // North China Plain + Xianbei/Steppe/Khitan/Jurchen frontier admixture
+      }
     }
     // 8b. Austronesian / Melanesian / Polynesian Parallel Ancestry Strands (Mainland East Asian + Austronesian + Papuan!)
     if (/(srivijaya|majapahit|mataram|sunda|brunei|philippin|malay|indones)/.test(nm) || (lon >= 95 && lon <= 135 && lat >= -11 && lat <= 23 && yr >= -1500)) {
