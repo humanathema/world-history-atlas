@@ -1332,6 +1332,74 @@ class AtlasApp {
   //    and coastal edge sequentially (hop 1 -> hop 2 -> hop 3 -> ...). Once activated, an edge PERSISTS FOREVER!
   ensurePersistentEdgeHistory() {
     if (this.canonicalBackbone) return;
+    // Enrich South Asia / India with historically attested classical & medieval hubs + Uttarapatha/Dakshinapatha trunk roads
+    // so India has a dense, non-Eurocentric internal city & highway network on par with Europe and China!
+    if (!this._indiaEnriched && this.world && this.world.nodes && this.world.edges && this.world.grid) {
+      this._indiaEnriched = true;
+      const gI = this.world.grid;
+      const indHubs = [
+        ["Indraprastha (Delhi)", 28.61, 77.21, -1000],
+        ["Kannauj",              27.05, 79.92,  -600],
+        ["Nalanda",              25.13, 85.44,  -500],
+        ["Gaur (Bengal)",        24.87, 88.14,  -400],
+        ["Kalinga (Tosali)",     20.25, 85.84,  -600],
+        ["Pratishthana",         19.48, 75.38,  -500],
+        ["Vatapi (Badami)",      15.92, 75.68,  -200],
+        ["Manyakheta",           17.19, 77.16,   100],
+        ["Vijayanagara",         15.33, 76.46,   200],
+        ["Thanjavur",            10.79, 79.13,  -300],
+        ["Valabhi",              21.88, 72.19,  -300],
+        ["Multan",               30.20, 71.47,  -800],
+        ["Lahore",               31.55, 74.35,  -400],
+        ["Kozhikode",            11.25, 75.78,  -200],
+      ];
+      const baseId = this.world.nodes.length;
+      const newIds = [];
+      for (let k = 0; k < indHubs.length; k++) {
+        const [nm, la, lo, fy] = indHubs[k];
+        const id = baseId + k;
+        const gx = (lo - gI.lon0) / (gI.lon1 - gI.lon0) * (this.cols - 1);
+        const gy = (la - gI.lat0) / (gI.lat1 - gI.lat0) * (this.rows - 1);
+        this.world.nodes.push({ id, name: nm, lat: la, lon: lo, gx, gy, fy });
+        newIds.push(id);
+      }
+      const oldSynth = this.isSynth;
+      const nextSynth = new Uint8Array(this.world.nodes.length);
+      if (oldSynth) nextSynth.set(oldSynth);
+      this.isSynth = nextSynth;
+      if (this.orgNodePol && this.orgNodePol.length < this.world.nodes.length) {
+        const np = new Int32Array(this.world.nodes.length);
+        np.set(this.orgNodePol);
+        this.orgNodePol = np;
+      }
+      const realInd = this.world.nodes.filter((n) => n && !this.isSynth[n.id] && n.lon >= 66.5 && n.lon <= 91.5 && n.lat >= 7.5 && n.lat <= 35.5);
+      const seenPair = new Set();
+      for (let i = 0; i < this.world.edges.length; i++) {
+        const e = this.world.edges[i];
+        const a = Math.min(e[0], e[1]), b = Math.max(e[0], e[1]);
+        seenPair.add(a * 65536 + b);
+      }
+      for (let k = 0; k < newIds.length; k++) {
+        const u = this.world.nodes[newIds[k]];
+        const candsI = [];
+        for (let m = 0; m < realInd.length; m++) {
+          const v = realInd[m];
+          if (v.id === u.id) continue;
+          const dDeg = Math.hypot((v.lon - u.lon) * 0.9, v.lat - u.lat);
+          if (dDeg < 7.8) candsI.push([dDeg, v]);
+        }
+        candsI.sort((a, b) => a[0] - b[0]);
+        for (let c = 0; c < Math.min(3, candsI.length); c++) {
+          const [dDeg, v] = candsI[c];
+          const a = Math.min(u.id, v.id), b = Math.max(u.id, v.id);
+          const pk = a * 65536 + b;
+          if (seenPair.has(pk)) continue;
+          seenPair.add(pk);
+          const days = Math.max(3, Math.round(dDeg * 2.2));
+          this.world.edges.push([u.id, v.id, days, 0, 1]);
+        }
+      }
+    }
     const nodes = this.world.nodes || [];
     const allEdges = this.world.edges || this.trunkEdges || [];
     const N = nodes.length;
@@ -7535,258 +7603,184 @@ class AtlasApp {
       "west"
     );
 
-    // --- 3b. REPUBLICS OF LETTERS (Internal Shared-Language Ricochet & Amplification), BILATERAL EXCHANGES & JEWISH DIASPORA MICRO-STRANDS ---
-    const livePhase = (performance.now() * 0.00048) % 1.0;
-    const drawRepublicOfLetters = (r0, p0, p1, f1, nodes, edges, metIdx, col, langTag, isMicro = false) => {
+    // --- 3b. NETWORK-BOUND INTERNAL RICOCHET ("REPUBLICS OF LETTERS") & JEWISH DIASPORA MICRO-STRANDS ---
+    const livePhase = (performance.now() * 0.00052) % 1.0;
+
+    // Helper C: Internal Ricochet Pulses travelling ALONG the actual established road/polity network edges (canonicalBackbone)!
+    const drawNetworkRicochet = (r0, p0, p1, f1, lon0, lon1, lat0, lat1, col, metLat, metLon, langTag, keyNodes) => {
       const env = relayEnv(curYrNet, r0, p0, p1, f1);
       if (env <= 0.04) return;
-      const pts = nodes.map(([la, lo, nm, tag]) => {
-        const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
-        return [sx, sy, nm, tag];
-      });
+      const bb = this.canonicalBackbone || [];
+      const onY = this.edgeOnYr;
       ctx.save();
       ctx.lineCap = "round";
-      // 1. Internal ricochet arcs (shared language/script -> low translation friction -> bouncing amplification!)
-      for (let ei = 0; ei < edges.length; ei++) {
-        const [a, b, bend = 0.14] = edges[ei];
-        const pA = pts[a], pB = pts[b];
-        if (!pA || !pB || !Number.isFinite(pA[0]) || !Number.isFinite(pB[0])) continue;
-        if ((pA[0] < -60 && pB[0] < -60) || (pA[0] > W + 60 && pB[0] > W + 60) || (pA[1] < -60 && pB[1] < -60) || (pA[1] > H + 60 && pB[1] > H + 60)) continue;
-        const dist = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
-        if (dist < 4 || dist > maxJump * 1.35) continue;
-        const mx = (pA[0] + pB[0]) * 0.5 - (pB[1] - pA[1]) * bend;
-        const my = (pA[1] + pB[1]) * 0.5 + (pB[0] - pA[0]) * bend;
-        // Subtle persistent scholarly strand
-        ctx.beginPath();
-        ctx.moveTo(pA[0], pA[1]);
-        ctx.quadraticCurveTo(mx, my, pB[0], pB[1]);
-        ctx.lineWidth = isMicro ? Math.max(0.65, Math.min(1.15, 0.72 * zScale)) : Math.max(0.85, Math.min(1.75, 0.92 * zScale));
-        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${((isMicro ? 0.34 : 0.28) * env * spFade).toFixed(3)})`;
+      for (let bi = 0; bi < bb.length; bi++) {
+        if (onY && onY[bi] > curYrNet) continue;
+        const e = bb[bi][0];
+        if (!e || e[3]) continue;
+        const nu = wNodes[e[0]], nv = wNodes[e[1]];
+        if (!nu || !nv) continue;
+        const mLon = (nu.lon + nv.lon) * 0.5, mLat = (nu.lat + nv.lat) * 0.5;
+        if (mLon < lon0 || mLon > lon1 || mLat < lat0 || mLat > lat1) continue;
+        const [x0, y0] = this.projToScreen(...this.latLonToProj(nu.lat, nu.lon));
+        const [x1, y1] = this.projToScreen(...this.latLonToProj(nv.lat, nv.lon));
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        if ((x0 < -40 && x1 < -40) || (x0 > W + 40 && x1 > W + 40) || (y0 < -40 && y1 < -40) || (y0 > H + 40 && y1 > H + 40)) continue;
+        const dist = Math.hypot(x1 - x0, y1 - y0);
+        if (dist < 4 || dist > maxJump * 1.1) continue;
+        const seed = (bi * 0.173) % 1.0;
+        const rawP = (livePhase * 1.85 + seed);
+        const ph = rawP % 1.0;
+        const fwd = (Math.floor(rawP) % 2) === 0;
+        const u0 = fwd ? Math.max(0, ph - 0.34) : Math.max(0, 1 - ph - 0.34);
+        const u1 = fwd ? ph : (1 - ph);
+        if (u1 <= u0 + 0.02) continue;
+        const ax = x0 + (x1 - x0) * u0, ay = y0 + (y1 - y0) * u0;
+        const bx = x0 + (x1 - x0) * u1, by = y0 + (y1 - y0) * u1;
+        const lwR = Math.max(1.25, Math.min(2.6, 1.45 * zScale));
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        ctx.lineWidth = lwR * 2.4;
+        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.22 * env * spFade).toFixed(3)})`;
         ctx.stroke();
-        // Bouncing ricochet light-packet travelling back & forth between producing nodes!
-        const ph = (livePhase * (isMicro ? 1.1 : 1.7) + ei * 0.23) % 1.0;
-        const dir = (Math.floor(performance.now() * 0.00048 * (isMicro ? 1.1 : 1.7) + ei * 0.23) % 2) === 0;
-        const u0 = dir ? Math.max(0, ph - 0.24) : Math.max(0, 1 - ph - 0.24);
-        const u1 = dir ? ph : (1 - ph);
-        if (u1 > u0 + 0.02) {
-          const evalQ = (u) => {
-            const mu = 1 - u;
-            return [mu*mu*pA[0] + 2*mu*u*mx + u*u*pB[0], mu*mu*pA[1] + 2*mu*u*my + u*u*pB[1]];
-          };
-          ctx.beginPath();
-          for (let s = 0; s <= 7; s++) {
-            const [qx, qy] = evalQ(u0 + (u1 - u0) * (s / 7));
-            if (s === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
-          }
-          ctx.lineWidth = isMicro ? Math.max(1.0, 1.05 * zScale) : Math.max(1.35, 1.55 * zScale);
-          ctx.strokeStyle = `rgba(${Math.min(255, col[0] + 55)}, ${Math.min(255, col[1] + 55)}, ${Math.min(255, col[2] + 55)}, ${((isMicro ? 0.68 : 0.78) * env * spFade).toFixed(3)})`;
-          ctx.stroke();
-        }
+        const gR = ctx.createLinearGradient(ax, ay, bx, by);
+        gR.addColorStop(0.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.12 * env * spFade).toFixed(3)})`);
+        gR.addColorStop(1.0, `rgba(${Math.min(255, col[0] + 65)}, ${Math.min(255, col[1] + 65)}, ${Math.min(255, col[2] + 65)}, ${(0.88 * env * spFade).toFixed(3)})`);
+        ctx.lineWidth = lwR;
+        ctx.strokeStyle = gR;
+        ctx.stroke();
       }
-      // 2. Lit producing nodes (and culminating metropole ring) + zoom-in micro-labels of ideas/scholars!
-      const nR = isMicro ? Math.max(1.5, Math.min(2.8, 1.6 * zScale)) : Math.max(2.0, Math.min(3.8, 2.0 * zScale));
-      for (let i = 0; i < pts.length; i++) {
-        const [sx, sy, nm, tag] = pts[i];
-        if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
-        const isMet = i === metIdx;
-        const pulse = 0.75 + 0.25 * Math.sin(performance.now() * 0.004 + i * 1.4);
-        ctx.fillStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${((isMet ? 0.36 : 0.22) * env * pulse * spFade).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, nR * (isMet ? 3.2 : 2.0), 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(6, 10, 18, ${(0.75 * env * spFade).toFixed(2)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, nR + 0.9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = `rgba(${Math.min(255, col[0] + 40)}, ${Math.min(255, col[1] + 40)}, ${Math.min(255, col[2] + 40)}, ${(0.92 * env * spFade).toFixed(2)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, nR * (isMet ? 1.15 : 0.85), 0, Math.PI * 2); ctx.fill();
-        // Zoom-in micro-tags showing specific ideas, texts, or scholars exchanged!
-        if (z >= 3.6 && this.opts.labels && tag) {
-          ctx.font = isMicro ? "italic 500 9px Inter, system-ui, sans-serif" : "600 9.5px Inter, system-ui, sans-serif";
-          ctx.textAlign = "left";
+      const [mx, my] = this.projToScreen(...this.latLonToProj(metLat, metLon));
+      if (Number.isFinite(mx) && mx > -40 && mx < W + 40 && my > -40 && my < H + 40) {
+        const mRad = Math.max(8, Math.min(20, 10 * zScale));
+        const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.004);
+        const gM = ctx.createRadialGradient(mx, my, mRad * 0.15, mx, my, mRad);
+        gM.addColorStop(0.0, `rgba(${Math.min(255, col[0] + 55)}, ${Math.min(255, col[1] + 55)}, ${Math.min(255, col[2] + 55)}, ${(0.55 * env * pulse * spFade).toFixed(3)})`);
+        gM.addColorStop(1.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.0)`);
+        ctx.fillStyle = gM;
+        ctx.beginPath(); ctx.arc(mx, my, mRad, 0, Math.PI * 2); ctx.fill();
+      }
+      if (z >= 3.6 && this.opts.labels && keyNodes) {
+        ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+        ctx.textAlign = "left";
+        for (let ki = 0; ki < keyNodes.length; ki++) {
+          const [la, lo, tag, isMet] = keyNodes[ki];
+          const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
+          if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
           const lbl = isMet && langTag ? `${tag} · ${langTag}` : tag;
           ctx.lineWidth = 2.4;
           ctx.strokeStyle = `rgba(5, 9, 17, ${(0.82 * env * spFade).toFixed(2)})`;
-          ctx.strokeText(lbl, sx + nR + 4, sy - 3);
+          ctx.strokeText(lbl, sx + 6, sy - 4);
           ctx.fillStyle = `rgba(${Math.min(255, col[0] + 75)}, ${Math.min(255, col[1] + 75)}, ${Math.min(255, col[2] + 75)}, ${(0.92 * env * spFade).toFixed(2)})`;
-          ctx.fillText(lbl, sx + nR + 4, sy - 3);
+          ctx.fillText(lbl, sx + 6, sy - 4);
         }
       }
       ctx.restore();
     };
 
-    // 3b-i. Greek Polis & Hellenistic Republic of Letters (-620 -> -150 CE, Koine Greek -> culminates in Athens & Alexandria before Rome!)
-    drawRepublicOfLetters(
-      -620, -500, -240, -140,
-      [
-        [37.53, 27.28, "Miletus", "Thales / Natural Phil."],
-        [37.94, 27.34, "Ephesus", "Heraclitus / Ionian Sci."],
-        [37.98, 23.72, "Athens", "Academy & Lyceum"],
-        [37.07, 15.29, "Syracuse", "Archimedes / Mechanics"],
-        [36.44, 28.22, "Rhodes", "Hipparchus / Astronomy"],
-        [31.20, 29.92, "Alexandria", "Library · Euclid & Eratosthenes"],
-      ],
-      [[0,1,0.12],[1,2,0.14],[2,3,0.15],[2,4,0.12],[4,5,0.14],[2,5,0.12],[3,5,-0.14]],
-      5, [138, 188, 242], "Koine Greek", false
-    );
+    // Helper D: Delicate cross-border Jewish Diaspora micro-strands (Hebrew Responsa spanning across empires!)
+    const drawDiasporaMicroStrands = (r0, p0, p1, f1, nodes, edges, langTag) => {
+      const env = relayEnv(curYrNet, r0, p0, p1, f1);
+      if (env <= 0.04) return;
+      const col = [168, 198, 255];
+      const pts = nodes.map(([la, lo, tag]) => [...this.projToScreen(...this.latLonToProj(la, lo)), tag]);
+      ctx.save();
+      ctx.lineCap = "round";
+      for (let ei = 0; ei < edges.length; ei++) {
+        const [a, b, bend = 0.14] = edges[ei];
+        const pA = pts[a], pB = pts[b];
+        if (!pA || !pB || !Number.isFinite(pA[0]) || !Number.isFinite(pB[0])) continue;
+        const dist = Math.hypot(pB[0] - pA[0], pB[1] - pA[1]);
+        if (dist < 4 || dist > maxJump * 1.35) continue;
+        const mx = (pA[0] + pB[0]) * 0.5 - (pB[1] - pA[1]) * bend;
+        const my = (pA[1] + pB[1]) * 0.5 + (pB[0] - pA[0]) * bend;
+        ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.quadraticCurveTo(mx, my, pB[0], pB[1]);
+        ctx.lineWidth = Math.max(0.65, Math.min(1.1, 0.72 * zScale));
+        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.30 * env * spFade).toFixed(3)})`;
+        ctx.stroke();
+        const ph = (livePhase * 1.15 + ei * 0.23) % 1.0;
+        const u0 = Math.max(0, ph - 0.22), u1 = ph;
+        if (u1 > u0 + 0.02) {
+          ctx.beginPath();
+          for (let s = 0; s <= 6; s++) {
+            const u = u0 + (u1 - u0) * (s / 6), mu = 1 - u;
+            const qx = mu*mu*pA[0] + 2*mu*u*mx + u*u*pB[0], qy = mu*mu*pA[1] + 2*mu*u*my + u*u*pB[1];
+            if (s === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+          }
+          ctx.lineWidth = Math.max(1.0, 1.05 * zScale);
+          ctx.strokeStyle = `rgba(218, 234, 255, ${(0.68 * env * spFade).toFixed(3)})`;
+          ctx.stroke();
+        }
+      }
+      for (let i = 0; i < pts.length; i++) {
+        const [sx, sy, tag] = pts[i];
+        if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
+        ctx.fillStyle = `rgba(196, 220, 255, ${(0.88 * env * spFade).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.5, 1.6 * zScale), 0, Math.PI * 2); ctx.fill();
+        if (z >= 4.0 && this.opts.labels && tag) {
+          ctx.font = "italic 500 9px Inter, system-ui, sans-serif";
+          ctx.textAlign = "left";
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.82 * env * spFade).toFixed(2)})`;
+          ctx.strokeText(`${tag} · ${langTag}`, sx + 5, sy + 9);
+          ctx.fillStyle = `rgba(206, 226, 255, ${(0.90 * env * spFade).toFixed(2)})`;
+          ctx.fillText(`${tag} · ${langTag}`, sx + 5, sy + 9);
+        }
+      }
+      ctx.restore();
+    };
 
-    // 3b-ii. Classical & Medieval Indian Subcontinent Republic of Letters (-380 -> 1600 CE: 12 rich internal nodes across NW, Gangetic, Deccan & Tamil South!)
-    drawRepublicOfLetters(
-      -380, -200, 1450, 1620,
-      [
-        [33.74, 72.78, "Takshashila", "Panini · Grammar & Med."],
-        [30.20, 71.47, "Multan", "Indus Astronomy & Trade"],
-        [27.49, 77.67, "Mathura", "Sculpture & Math"],
-        [25.32, 82.97, "Varanasi", "Sushruta · Surgery & Phil."],
-        [25.61, 85.14, "Pataliputra", "Aryabhata · Decimal & Pi"],
-        [25.13, 85.44, "Nalanda", "Mahavihara · Logic & Sutras"],
-        [23.18, 75.78, "Ujjain", "Brahmagupta · Zero & Astr."],
-        [21.70, 72.99, "Bharuch", "Indian Ocean Math & Trade"],
-        [19.88, 75.34, "Pratishthana", "Deccan · Ajanta & Trade"],
-        [12.83, 79.70, "Kanchipuram", "Dignaga · Sanskrit & Logic"],
-        [ 9.92, 78.12, "Madurai", "Tamil Sangam Literature"],
-        [11.25, 75.78, "Kerala/Kozhikode", "Madhava · Infinite Series"],
-      ],
-      [[0,1,0.12],[0,2,0.12],[1,6,-0.12],[2,3,0.10],[3,4,0.10],[4,5,0.12],[2,6,-0.12],[6,7,0.12],[6,8,0.12],[7,8,-0.10],[8,9,0.12],[5,9,-0.14],[9,10,0.12],[10,11,0.12],[9,11,-0.12],[8,11,0.14]],
-      5, [245, 178, 66], "Sanskrit / Prakrit / Tamil", false
-    );
+    // Internal Network-Bound Ricochet inside each shared-language ecumene (along actual canonicalBackbone roads!)
+    drawNetworkRicochet(-620, -500, -240, -140, 14.0, 31.5, 30.5, 42.0, [138, 188, 242], 31.20, 29.92, "Koine Greek", [[37.98, 23.72, "Academy & Lyceum", false], [31.20, 29.92, "Library · Euclid & Eratosthenes", true], [37.07, 15.29, "Archimedes", false]]);
+    drawNetworkRicochet(-380, -200, 1450, 1620, 67.0, 91.0, 8.0, 35.0, [245, 178, 66], 25.13, 85.44, "Sanskrit / Prakrit / Tamil", [[33.75, 72.81, "Panini · Grammar", false], [23.18, 75.78, "Brahmagupta · Zero", false], [25.61, 85.14, "Aryabhata · Decimal", false], [25.13, 85.44, "Nalanda Mahavihara", true], [12.83, 79.71, "Kanchipuram · Logic", false], [11.25, 75.78, "Kerala Calculus", false]]);
+    drawNetworkRicochet(-220,  -80, 1480, 1680, 94.0, 138.0, 20.0, 42.0, [232, 92, 74], 34.26, 108.94, "Literary Chinese (Wenyan)", [[34.26, 108.94, "Chang'an · Paper & Silk", true], [30.67, 104.06, "Woodblock Printing", false], [30.27, 120.15, "Movable Type & Compass", false], [35.85, 129.22, "Korea · Metal Type (Jikji)", false], [35.01, 135.76, "Japan · Zen & Print", false]]);
+    drawNetworkRicochet( 740,  820, 1140, 1260, 28.0, 70.0, 24.0, 42.0, [96, 228, 168], 33.31, 44.36, "Classical Arabic", [[33.31, 44.36, "House of Wisdom · Al-Jabr", true], [39.77, 64.43, "Ibn Sina · Medicine", false], [30.05, 31.25, "Ibn al-Haytham · Optics", false]]);
+    drawNetworkRicochet(1460, 1540, 1740, 1800, -8.0, 24.0, 40.0, 58.0, [142, 198, 255], 52.16, 4.49, "Latin / Print Republic of Letters", [[43.77, 11.25, "Galileo · Humanism", false], [48.86, 2.35, "Descartes · Encyclopedie", false], [52.16, 4.49, "Leiden · Press & Optics", true], [51.51, -0.13, "Royal Society · Newton", false], [50.08, 14.44, "Kepler · Astronomy", false]]);
 
-    // 3b-iii. Sinosphere Civilisation-State & Distinct Satellite Contributors (-220 -> 1650 CE):
-    //         China's internal multi-lingual regional hubs (unified by Literary Chinese Wenyan) + Korea, Japan & Vietnam contributing distinct streams!
-    drawRepublicOfLetters(
-      -220, -80, 1480, 1680,
-      [
-        [34.26, 108.94, "Chang'an", "Imperial Academy · Paper & Silk"],
-        [34.62, 112.45, "Luoyang", "Cai Lun · Classics & Astronomy"],
-        [30.67, 104.06, "Chengdu (Shu)", "Woodblock Printing & Tea"],
-        [32.06, 118.79, "Jiankang (Wu)", "Southern Math & Calligraphy"],
-        [30.27, 120.15, "Hangzhou (Yue)", "Movable Type & Compass"],
-        [40.14,  94.66, "Dunhuang", "Silk Road Translation Hub"],
-        [23.13, 113.26, "Guangzhou (Lingnan)", "Maritime Porcelain & Spice"],
-        [35.85, 129.22, "Gyeongju/Kaesong", "Korea · Metal Type (Jikji) & Celadon"],
-        [35.01, 135.76, "Nara/Kyoto", "Japan · Zen, Metallurgy & Print"],
-        [21.03, 105.85, "Thang Long", "Dai Viet · Classics & Ceramics"],
-      ],
-      [[0,1,0.12],[0,2,-0.14],[1,3,0.12],[3,4,0.14],[0,5,0.12],[2,6,-0.12],[4,6,0.14],[1,7,0.14],[4,7,-0.12],[7,8,0.14],[4,8,0.16],[6,9,0.12]],
-      0, [232, 92, 74], "Literary Chinese (Wenyan)", false
-    );
-
-    // 3b-iv. Greece <-> India Bilateral Exchange (-330 -> 260 CE: Gandhara, Yavanajataka, Pyrrhonism & Greco-Buddhism!)
+    // Bilateral & Regional Cultural Convergences (ALL regional nodes firing forwardly-tangent Bezier arms onto the single large focal pulse!)
     const eGrInd = relayEnv(curYrNet, -330, -220, 140, 260);
     if (eGrInd > 0.04) {
       drawForceConduit(eGrInd, [[31.20, 29.92], [33.10, 44.52], [37.17, 69.41], [33.74, 72.78], [23.18, 75.78]], [138, 188, 242], [245, 178, 66], 0.96, { noWaveSlice: true, chokepoints: [[37.17, 69.41, 3.6], [33.74, 72.78, 4.0]] });
     }
-
-    // 3b-v. India <-> China Bilateral Exchange (100 -> 880 CE: Buddhist Sutras, Xuanzang, Faxian, Astronomy <-> Paper & Silk!)
     const eIndCh = relayEnv(curYrNet, 100, 320, 740, 880);
     if (eIndCh > 0.04) {
       drawForceConduit(eIndCh, [[25.13, 85.44], [33.74, 72.78], [39.47, 75.99], [40.14, 94.66], [34.26, 108.94], [34.62, 112.45]], [245, 178, 66], [232, 92, 74], 1.12, { noWaveSlice: true, chokepoints: [[40.14, 94.66, 4.0]] });
       drawForceConduit(eIndCh, [[12.83, 79.70], [6.00, 95.00], [-2.99, 104.76], [23.13, 113.26]], [245, 178, 66], [232, 92, 74], 0.82, { noWaveSlice: true, noCore: true });
     }
+    const wIndSEA = waveProg(curYrNet, 250, 1120);
+    if (wIndSEA.env > 0.04) {
+      drawEnergyFilaments(wIndSEA, [[12.83, 79.71, -0.25, 0.96, 0.30], [20.25, 85.84, -0.45, 0.89, 0.35]], [255, 224, 132], [245, 178, 66], [228, 152, 58], 72.0, 90.0, 8.0, 26.5, 11.0, null, "any");
+      drawForceConduit(wIndSEA, [[12.83, 79.71], [6.50, 94.00], [13.41, 103.87]], [245, 178, 66], [108, 224, 188], 1.05, { taperStart: true, chokepoints: [[13.41, 103.87, 4.4]] });
+      drawForceConduit(wIndSEA, [[12.83, 79.71], [4.00, 96.00], [-2.99, 104.76], [-7.55, 110.82]], [245, 178, 66], [108, 224, 188], 0.92, { taperStart: true, noCore: true });
+    }
+    const wSinoPeer = waveProg(curYrNet, 540, 1180);
+    if (wSinoPeer.env > 0.04) {
+      drawEnergyFilaments(wSinoPeer, [[34.62, 112.45, 0.12, 0.99, 0.25], [32.06, 118.79, 0.22, 0.97, 0.45], [35.85, 129.22, -0.08, 0.99, 0.72]], [255, 178, 148], [232, 92, 74], [218, 78, 68], 103.0, 124.0, 22.0, 41.0, 12.0, null, "any");
+      drawForceConduit(wSinoPeer, [[34.26, 108.94], [34.62, 112.45], [36.06, 120.38], [35.85, 129.22], [35.01, 135.76]], [232, 92, 74], [166, 142, 232], 1.18, { taperStart: true, chokepoints: [[35.85, 129.22, 4.2], [35.01, 135.76, 4.6]] });
+    }
 
-    // 3b-vi. Islamic Arabic/Persian Republic of Letters (740 -> 1250 CE)
-    drawRepublicOfLetters(
-      740, 820, 1120, 1250,
-      [
-        [33.31, 44.36, "Baghdad", "House of Wisdom · Al-Jabr"],
-        [33.51, 36.29, "Damascus", "Umayyad Medicine & Law"],
-        [39.65, 66.96, "Samarkand", "Paper Mills & Observatory"],
-        [39.77, 64.43, "Bukhara", "Ibn Sina · Canon of Med."],
-        [36.21, 58.79, "Nishapur", "Omar Khayyam · Algebra"],
-        [30.05, 31.25, "Cairo", "Al-Azhar · Ibn al-Haytham"],
-        [37.88, -4.77, "Cordoba", "Ibn Rushd · Al-Andalus"],
-      ],
-      [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.14],[4,0,0.12],[0,5,-0.12],[5,6,0.12]],
-      0, [96, 228, 168], "Classical Arabic", false
-    );
+    // Jewish Diaspora Micro-Strands (-580 -> 1948 CE)
+    drawDiasporaMicroStrands(-580, -450, 420, 520, [[31.77, 35.23, "Mishnah"], [32.54, 44.42, "Talmud"], [31.20, 29.92, "Septuagint"], [36.20, 36.15, "Antioch"], [41.90, 12.50, "Rome"]], [[0,1,0.14],[0,2,-0.14],[0,3,0.12],[2,4,0.14],[3,4,-0.12]], "Hebrew");
+    drawDiasporaMicroStrands( 640,  740, 1460, 1540, [[33.31, 44.36, "Geonim"], [30.05, 31.25, "Geniza · Maimonides"], [35.67, 10.10, "Kairouan"], [37.88, -4.77, "Sephardic"], [48.29, 4.07, "Rashi"], [45.44, 12.32, "Venice"], [40.64, 22.94, "Salonika"]], [[0,1,0.12],[1,2,0.14],[2,3,0.14],[3,4,0.14],[4,5,0.12],[5,6,0.12],[1,6,-0.12]], "Hebrew");
+    drawDiasporaMicroStrands(1500, 1580, 1925, 1948, [[52.37, 4.89, "Spinoza"], [45.44, 12.32, "Venice"], [50.08, 14.44, "Prague"], [54.68, 25.28, "Vilna Gaon"], [52.23, 21.01, "Haskalah"], [41.01, 28.97, "Istanbul"], [51.51, -0.13, "London"], [40.71, -74.01, "NYC"]], [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.12],[1,5,-0.12],[0,6,0.12],[6,7,0.14],[4,7,-0.10]], "Hebrew");
 
-    // 3b-vii. Early Modern European Republic of Letters (1420 -> 1780 CE, Latin & Print)
-    drawRepublicOfLetters(
-      1420, 1500, 1720, 1780,
-      [
-        [43.77, 11.25, "Florence", "Humanism & Perspective"],
-        [45.44, 12.32, "Venice", "Aldine Press & Greek Print"],
-        [48.86,  2.35, "Paris", "Descartes / Encyclopedie"],
-        [52.16,  4.49, "Leiden", "Optics, Press & Anatomy"],
-        [51.51, -0.13, "London", "Royal Society · Newton"],
-        [50.08, 14.44, "Prague", "Kepler & Tycho · Astronomy"],
-      ],
-      [[0,1,0.14],[1,5,0.12],[0,2,0.14],[2,3,0.12],[3,4,0.14],[3,5,-0.12],[2,4,-0.12]],
-      3, [142, 198, 255], "Latin / Print", false
-    );
-
-    // 3b-viii. Jewish Diaspora High-Literacy Micro-Strands (-580 -> 1945 CE, Hebrew Responsa & Cross-Border Scholarship!)
-    drawRepublicOfLetters(
-      -580, -450, 420, 520,
-      [
-        [31.77, 35.23, "Jerusalem", "Second Temple · Mishnah"],
-        [32.54, 44.42, "Babylon", "Sura & Pumbedita · Talmud"],
-        [31.20, 29.92, "Alexandria", "Septuagint · Philo"],
-        [36.20, 36.15, "Antioch", "Diaspora Synagogues"],
-        [41.90, 12.50, "Rome", "Western Med Diaspora"],
-      ],
-      [[0,1,0.14],[0,2,-0.14],[0,3,0.12],[2,4,0.14],[3,4,-0.12]],
-      1, [168, 198, 255], "Hebrew (Responsa)", true
-    );
-    drawRepublicOfLetters(
-      640, 740, 1460, 1540,
-      [
-        [33.31, 44.36, "Baghdad", "Geonim · Responsa"],
-        [30.05, 31.25, "Cairo", "Geniza · Maimonides"],
-        [35.67, 10.10, "Kairouan", "Maghreb Scholarship"],
-        [37.88, -4.77, "Cordoba", "Sephardic Golden Age"],
-        [48.29,  4.07, "Troyes/Mainz", "Rashi · Ashkenazi Academies"],
-        [45.44, 12.32, "Venice", "Hebrew Printing"],
-        [40.64, 22.94, "Salonika", "Ottoman Sephardic Hub"],
-      ],
-      [[0,1,0.12],[1,2,0.14],[2,3,0.14],[3,4,0.14],[4,5,0.12],[5,6,0.12],[1,6,-0.12]],
-      1, [168, 198, 255], "Hebrew / Judeo-Arabic", true
-    );
-    drawRepublicOfLetters(
-      1500, 1580, 1925, 1948,
-      [
-        [52.37,  4.89, "Amsterdam", "Spinoza · Hebrew Press"],
-        [45.44, 12.32, "Venice", "Mediterranean Network"],
-        [50.08, 14.44, "Prague", "Maharal · Central Europe"],
-        [54.68, 25.28, "Vilnius", "Vilna Gaon · Yeshivot"],
-        [52.23, 21.01, "Warsaw", "Haskalah & Science"],
-        [41.01, 28.97, "Istanbul", "Levantine Print & Trade"],
-        [51.51, -0.13, "London", "Atlantic Scholarship"],
-        [40.71, -74.01, "New York", "Modern Diaspora Hub"],
-      ],
-      [[0,1,0.12],[0,2,0.12],[2,3,0.14],[3,4,0.12],[1,5,-0.12],[0,6,0.12],[6,7,0.14],[4,7,-0.10]],
-      0, [168, 198, 255], "Hebrew / Haskalah", true
-    );
-
-    // --- 4a. UMAYYAD DAMASCUS EARLY CONVERGENCE (670-770 CE: Greek/Byzantine + Persian/Indian -> Damascus) ---
+    // --- 4a. UMAYYAD DAMASCUS EARLY CONVERGENCE (670-770 CE) ---
     if (eUmayyad > 0.03) {
-      drawForceConduit(wUmayyad, [[41.01, 28.97], [37.00, 35.32], [33.51, 36.29]], [176, 132, 232], [96, 228, 168], 0.96, { taperStart: true });
-      drawForceConduit(wUmayyad, [[31.20, 29.92], [33.51, 36.29]], [168, 146, 238], [96, 228, 168], 0.88, { taperStart: true });
-      drawForceConduit(wUmayyad, [[33.31, 44.36], [33.51, 36.29]], [236, 194, 102], [96, 228, 168], 0.92, { taperStart: true });
+      drawEnergyFilaments(wUmayyad, [[33.51, 36.29, -0.10, 0.99, 0.72]], [212, 186, 255], [176, 132, 232], [148, 112, 212], 22.0, 36.0, 30.0, 42.0, 13.0, null, "any");
+      drawForceConduit(wUmayyad, [[41.01, 28.97], [37.00, 35.32], [33.51, 36.29]], [176, 132, 232], [96, 228, 168], 1.02, { taperStart: true });
+      drawForceConduit(wUmayyad, [[33.31, 44.36], [33.51, 36.29]], [236, 194, 102], [96, 228, 168], 0.96, { taperStart: true });
       drawMetropolePowerUp(wUmayyad, 33.51, 36.29, [96, 228, 168]);
     }
 
-    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM: MULTI-NODE POLITY-COLORED CONVERGENCE (750-1180 CE) ---
-    //     Every producing node in China (vermilion), India (saffron-gold), and Byzantium (purple-silver) shoots its own
-    //     polity-colored beam converging into Baghdad!
+    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM (750-1180 CE): ALL NODES IN CHINA, INDIA & BYZANTIUM FIRING FORWARDLY-TANGENT BEZIERS ONTO THE SINGLE LARGE FOCAL PULSES! ---
     if (eIslam > 0.03) {
-      // Regional Islamic network filaments feeding Baghdad
-      drawEnergyFilaments(wIslam, [[33.31, 44.36, 0.05, -0.99, 0.55], [37.60, 62.18, -0.18, -0.98, 0.30], [30.05, 31.25, 0.24, 0.97, 0.45]], [172, 252, 212], [92, 220, 162], [228, 198, 106], 29.0, 72.0, 22.0, 43.0, 13.0, null, "any");
-
-      // BYZANTINE / CLASSICAL GREEK NODES -> BAGHDAD (Imperial Purple-Silver -> Islamic Emerald)
-      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.12, { taperStart: true }); // Constantinople
-      drawForceConduit(wIslam, [[37.98, 23.72], [37.94, 27.34], [36.20, 37.15], [33.31, 44.36]], [164, 136, 236], [96, 228, 168], 0.84, { taperStart: true, noCore: true }); // Athens & Ionia
-      drawForceConduit(wIslam, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [168, 146, 238], [96, 228, 168], 0.90, { taperStart: true, noCore: true }); // Alexandria
-
-      // INDIAN NODES -> BAGHDAD (Saffron-Gold -> Islamic Emerald: Zero, Decimal, Astronomy, Medicine!)
-      drawForceConduit(wIslam, [[25.13, 85.44], [28.61, 77.21], [30.20, 71.47], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 1.18, { taperStart: true }); // Nalanda & Pataliputra
-      drawForceConduit(wIslam, [[23.18, 75.78], [21.70, 72.99], [25.00, 62.00], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 0.96, { taperStart: true, noCore: true }); // Ujjain & Bharuch
-      drawForceConduit(wIslam, [[12.83, 79.70], [15.49, 73.82], [25.00, 62.00], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 0.78, { taperStart: true, noCore: true }); // Kanchipuram maritime
-
-      // CHINESE NODES -> BAGHDAD (Vermilion-Amber -> Islamic Emerald: Papermaking, Printing, Alchemy, Silk!)
-      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 1.38, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.2]] }); // Chang'an -> Dunhuang -> Samarkand -> Baghdad
-      drawForceConduit(wIslam, [[34.62, 112.45], [34.26, 108.94], [40.14, 94.66], [39.65, 66.96]], [232, 92, 74], [240, 138, 92], 0.88, { taperStart: true, noCore: true }); // Luoyang
-      drawForceConduit(wIslam, [[30.67, 104.06], [36.06, 103.83], [40.14, 94.66]], [232, 92, 74], [240, 138, 92], 0.78, { taperStart: true, noCore: true }); // Chengdu
-      drawForceConduit(wIslam, [[23.13, 113.26], [1.35, 103.82], [7.00, 80.00], [26.56, 56.25], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 0.86, { taperStart: true, noCore: true }); // Guangzhou Maritime Silk Road
-
-      // Outward radiation from Baghdad -> Cairo -> Cordoba / Sicily
-      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.94, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
+      drawEnergyFilaments(wIslam, [[34.26, 108.94, 0.25, -0.97, 0.14], [40.14, 94.66, 0.00, -1.00, 0.34], [39.65, 66.96, -0.22, -0.97, 0.62]], [255, 178, 138], [232, 92, 74], [218, 72, 62], 93.0, 123.5, 20.0, 42.5, 16.5, null, "west");
+      drawEnergyFilaments(wIslam, [[25.61, 85.14, 0.22, -0.97, 0.16], [27.49, 77.67, 0.20, -0.98, 0.32], [30.20, 71.47, -0.05, -0.99, 0.48], [29.60, 52.53, 0.34, -0.94, 0.76]], [255, 228, 138], [245, 178, 66], [228, 152, 54], 66.5, 91.5, 7.5, 35.5, 16.5, null, "west");
+      drawEnergyFilaments(wIslam, [[41.01, 28.97, -0.36, 0.93, 0.24], [36.20, 37.15, -0.38, 0.92, 0.62], [33.31, 44.36, -0.35, 0.93, 0.88]], [218, 188, 255], [176, 132, 232], [148, 108, 212], 19.5, 37.5, 30.5, 42.5, 14.0, null, "any");
+      drawEnergyFilaments(wIslam, [[33.31, 44.36, 0.05, -0.99, 0.68], [37.60, 62.18, -0.18, -0.98, 0.45]], [172, 252, 212], [96, 228, 168], [148, 218, 178], 35.0, 66.0, 24.0, 42.0, 12.0, null, "any");
+      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [232, 92, 74], [96, 228, 168], 1.56, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.4]] });
+      drawForceConduit(wIslam, [[25.61, 85.14], [27.49, 77.67], [30.20, 71.47], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [96, 228, 168], 1.48, { taperStart: true });
+      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.24, { taperStart: true });
+      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.96, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
       drawMetropolePowerUp(wIslam, 33.31, 44.36, [96, 228, 168]);
     }
     // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
@@ -7794,12 +7788,20 @@ class AtlasApp {
       drawEnergyFilaments(wCaroling, [[50.77, 6.08, 0.30, 0.95, 0.60], [48.86, 2.35, 0.35, 0.93, 0.40]], [188, 214, 255], [116, 162, 238], [224, 196, 118], -2.0, 15.0, 41.5, 53.5, 9.5, null, "any");
       drawForceConduit(wCaroling, [[41.90, 12.50], [45.46, 9.19], [48.86, 2.35], [50.77, 6.08]], [226, 198, 122], [128, 178, 252], 1.12, { taperStart: true, chokepoints: [[50.77, 6.08, 4.6]] });
     }
-    // --- 5b. BYZANTINE & CLASSICAL -> ITALIAN RENAISSANCE (1380-1570 CE) ---
+    // --- 5b. BYZANTINE & AL-ANDALUS -> ITALIAN RENAISSANCE (1380-1570 CE) ---
     if (eRenaiss > 0.03) {
-      drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.32, { taperStart: true, chokepoints: [[43.77, 11.25, 5.2], [45.44, 12.32, 4.2]] });
-      drawForceConduit(wRenaiss, [[41.01, 28.97], [41.50, 19.50], [45.44, 12.32]], [212, 162, 242], [252, 218, 134], 0.95, { taperStart: true });
-      drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.78, { taperStart: true });
+      drawEnergyFilaments(wRenaiss, [[41.01, 28.97, -0.10, -0.99, 0.25], [38.00, 22.00, 0.25, -0.97, 0.55], [43.77, 11.25, 0.30, -0.95, 0.88]], [232, 196, 255], [212, 162, 242], [182, 132, 224], 16.0, 32.0, 35.0, 43.0, 12.0, null, "west");
+      drawEnergyFilaments(wRenaiss, [[39.86, -4.02, 0.25, 0.97, 0.30], [43.77, 11.25, 0.25, 0.97, 0.85]], [184, 244, 212], [136, 216, 182], [108, 194, 164], -9.0, 5.0, 36.0, 43.5, 14.0, null, "any");
+      drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.38, { taperStart: true, chokepoints: [[43.77, 11.25, 5.2], [45.44, 12.32, 4.2]] });
+      drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.92, { taperStart: true });
       drawMetropolePowerUp(wRenaiss, 43.77, 11.25, [252, 218, 134]);
+    }
+    // --- 5c. EUROPEAN REPUBLIC OF LETTERS & SCIENTIFIC REVOLUTION (1520-1780 CE) ---
+    const wEuroRep = waveProg(curYrNet, 1520, 1780);
+    if (wEuroRep.env > 0.04) {
+      drawEnergyFilaments(wEuroRep, [[48.86, 2.35, 0.65, 0.76, 0.45], [52.16, 4.49, 0.10, -0.99, 0.68], [51.51, -0.13, -0.05, -0.99, 0.88]], [214, 238, 255], [142, 198, 255], [112, 168, 232], -8.0, 22.0, 41.0, 58.0, 13.5, null, "any");
+      drawForceConduit(wEuroRep, [[43.77, 11.25], [48.86, 2.35], [52.16, 4.49], [51.51, -0.13]], [252, 218, 134], [142, 210, 255], 1.34, { taperStart: true, chokepoints: [[48.86, 2.35, 4.2], [52.16, 4.49, 4.6], [51.51, -0.13, 5.2]] });
+      drawMetropolePowerUp(wEuroRep, 51.51, -0.13, [142, 210, 255]);
     }
     // --- 6. PORTUGUESE CAPE ROUTE & SILK ROAD / MIDDLE EAST DRAIN (1495-1660 CE) ---
     if (eCape > 0.03) {
