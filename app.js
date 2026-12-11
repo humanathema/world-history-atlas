@@ -2330,16 +2330,16 @@ class AtlasApp {
           const tierLag = tier * 22;
           if (cacheKey === "darmc") {
             const dRome = Math.hypot((lon - 12.5) * 0.75, lat - 41.9);
-            // Core Roman Italy (Via Appia 312 BCE, Flaminia 220 BCE, Aemilia 187 BCE)
-            if (lon >= 8.5 && lon <= 18.5 && lat >= 36.8 && lat <= 45.2) return -280 + dRome * 28 + tierLag;
-            // Hellenistic Greece, Aegean & Western Anatolia (Via Egnatia 146 BCE)
-            if (lon >= 19.0 && lon <= 36.5 && lat >= 34.5 && lat <= 42.2) return -210 + tierLag;
-            // Levant & Nile Delta
-            if (lon >= 29.0 && lon <= 39.5 && lat >= 28.0 && lat <= 37.5) return -120 + tierLag;
+            // Levant & Nile Delta (Via Maris, King's Highway — Bronze/Iron Age trunks)
+            if (lon >= 29.0 && lon <= 39.5 && lat >= 28.0 && lat <= 37.5) return -750 + tier * 60;
+            // Archaic/Classical Greece, Aegean, Ionia & Persian Royal Road (620 BCE -> 330 BCE tiered dendritic growth!)
+            if (lon >= 19.0 && lon <= 36.5 && lat >= 34.5 && lat <= 42.2) return -620 + tier * 95;
+            // Etruscan, Magna Graecia & Early Roman Italy (520 BCE -> Via Appia 312 BCE -> 200 BCE)
+            if (lon >= 8.5 && lon <= 18.5 && lat >= 36.8 && lat <= 45.2) return -520 + dRome * 18 + tier * 75;
             // Hispania & Narbonensis (Southern Gaul: Via Domitia 118 BCE)
             if ((lon < 5.5 && lat < 44.2) || (lon >= -10.0 && lon <= 3.5 && lat < 43.8)) return -145 + tierLag;
             // North Africa (Carthage / Numidia)
-            if (lat < 37.2 && lon >= -8.0 && lon <= 25.0) return -110 + tierLag;
+            if (lat < 37.2 && lon >= -8.0 && lon <= 25.0) return -320 + tier * 65;
             // Interior Gaul & Alpine passes (Caesar / Agrippa 50 BCE - 20 CE)
             if (lon >= -5.5 && lon <= 7.8 && lat >= 44.2 && lat <= 51.0) return -35 + (lat - 44.2) * 8 + tierLag;
             // Britannia (Claudian/Flavian 45 - 85 CE)
@@ -2515,7 +2515,7 @@ class AtlasApp {
             }
           }
         };
-        if (curYrH >= -250) drawDendriticRoads(this.histRoads.darmc, "darmc");
+        if (curYrH >= -750) drawDendriticRoads(this.histRoads.darmc, "darmc");
         if (curYrH >= 600) drawDendriticRoads(this.histRoads.althurayya, "althurayya");
       }
 
@@ -3612,12 +3612,14 @@ class AtlasApp {
         }
       }
 
-      // 4b. Aegean Island Polis Constellation (800 BCE -> 500 CE, visible from macro z >= 2.0x!):
-      //     At macro zoom (2x-7.5x): crisp glowing Greco-Aegean island nodes showing the contiguous archipelago bridging
-      //     Mainland Greece & Ionia (no empty blue gap!); on zoom-in (z >= 7.5x): delicate dashed island-hopping links & labels!
+      // 4b. Aegean Island Polis & Sweeping Maritime Corridors (800 BCE -> 500 CE):
+      //     - Macro (2x-5.5x): glowing Aegean heartland aura + island polis constellation bridging Greece & Ionia
+      //     - Regional/Zoomed-in (z >= 5.5x): bold, sweeping curved rhythmic dashed maritime arcs ([10, 8]) across
+      //       the Aegean (Demetrias->Lesbos/Troy, Chalcis->Chios, Athens->Delos->Samos/Ephesus, Sparta->Thera->Rhodes)
+      //       AND across the Strait of Otranto (Phoenice->Tarentum) in the exact same lineage family as the overland roads!
       if (z >= 2.0 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
         const nodeFade = Math.min(1.0, (z - 2.0) / 1.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
-        const linkFade = z < 7.5 ? 0.0 : Math.min(1.0, (z - 7.5) / 4.5) * nodeFade;
+        const linkFade = z < 5.5 ? 0.0 : Math.min(1.0, (z - 5.5) / 3.5) * nodeFade;
         if (nodeFade > 0.04) {
           const aegIsles = [
             [38.46, 23.60, "Chalcis", -800],   // 0 Euboea
@@ -3632,19 +3634,35 @@ class AtlasApp {
             [36.89, 27.29, "Kos", -700],       // 9 Dodecanese
             [36.44, 28.22, "Rhodes", -750],    // 10 Rhodes
           ];
-          const aegHops = [[0,1],[0,2],[1,2],[2,3],[2,4],[3,5],[2,8],[8,7],[7,6],[8,9],[9,10],[5,10]];
+          // Sweeping curved primary & secondary maritime corridors: [lat0, lon0, lat1, lon1, bend, tier(0=primary,1=sec), fy]
+          const sweepArcs = [
+            [39.90, 20.10, 40.47, 17.23, -0.18, 0, -700], // Phoenice (Epirus) -> Tarentum (Strait of Otranto -> Magna Graecia!)
+            [39.36, 22.95, 39.96, 26.24,  0.14, 0, -750], // Demetrias -> Troy (Northern Aegean)
+            [39.36, 22.95, 39.10, 26.55,  0.12, 1, -750], // Demetrias -> Mytilene (Lesbos)
+            [38.46, 23.60, 38.37, 26.13,  0.10, 0, -750], // Chalcis (Euboea) -> Chios
+            [37.98, 23.72, 37.40, 25.27,  0.08, 0, -750], // Athens -> Delos (Delian League Core)
+            [37.40, 25.27, 37.69, 26.94, -0.06, 0, -750], // Delos -> Samos -> Ephesus
+            [37.69, 26.94, 37.94, 27.34,  0.04, 0, -750], // Samos -> Ephesus
+            [39.10, 26.55, 38.37, 26.13, -0.08, 0, -750], // Lesbos -> Chios (Ionian coastal spine)
+            [38.37, 26.13, 37.69, 26.94, -0.08, 0, -750], // Chios -> Samos
+            [37.69, 26.94, 36.89, 27.29, -0.06, 0, -700], // Samos -> Kos
+            [36.89, 27.29, 36.44, 28.22, -0.06, 0, -700], // Kos -> Rhodes
+            [37.40, 25.27, 37.10, 25.38,  0.05, 1, -750], // Delos -> Naxos
+            [37.10, 25.38, 36.40, 25.43,  0.06, 1, -750], // Naxos -> Thera
+            [36.40, 25.43, 36.44, 28.22,  0.10, 1, -750], // Thera -> Rhodes (Southern Cycladic arc)
+            [37.07, 22.43, 36.40, 25.43,  0.12, 1, -750], // Sparta -> Thera
+          ];
           // Shift smoothly from Classical Aegean Blue-Gold -> Roman Aegean Blue after 146 BCE
           const romT = curYrNet <= -146 ? 0.0 : Math.min(1.0, (curYrNet + 146) / 180.0);
-          const ar = Math.round(141 * (1 - romT) + 96 * romT);
-          const ag = Math.round(164 * (1 - romT) + 158 * romT);
-          const ab = Math.round(172 * (1 - romT) + 218 * romT);
+          const ar = Math.round(148 * (1 - romT) + 96 * romT);
+          const ag = Math.round(170 * (1 - romT) + 158 * romT);
+          const ab = Math.round(184 * (1 - romT) + 218 * romT);
           const ptsS = aegIsles.map(([la, lo, nm, fy]) => {
             const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
             return [sx, sy, nm, fy];
           });
           ctx.save();
-          // Subtle contiguous Aegean Heartland aura during the Classical Greek era (750-330 BCE) so Mainland Greece,
-          // Aegean Islands, and Ionia visually read as ONE unified co-evolving civilisational basin!
+          // Subtle contiguous Aegean Heartland aura during the Classical Greek era (750-330 BCE)
           if (curYrNet >= -750 && curYrNet <= -330 && z <= 9.0) {
             const [ax, ay] = this.projToScreen(...this.latLonToProj(37.9, 25.0));
             const [bx, by] = this.projToScreen(...this.latLonToProj(37.9, 28.2));
@@ -3657,18 +3675,34 @@ class AtlasApp {
             ctx.beginPath(); ctx.arc(ax, ay, aRad, 0, Math.PI * 2); ctx.fill();
           }
           if (linkFade > 0.03) {
-            ctx.setLineDash([4, 4]);
-            ctx.lineWidth = Math.max(0.85, Math.min(1.5, 0.95 * zScale));
-            ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.48 * linkFade).toFixed(2)})`;
-            ctx.beginPath();
-            for (let i = 0; i < aegHops.length; i++) {
-              const a0 = ptsS[aegHops[i][0]], b0 = ptsS[aegHops[i][1]];
-              if (curYrNet < a0[3] || curYrNet < b0[3]) continue;
-              if ((a0[0] < -40 && b0[0] < -40) || (a0[0] > W + 40 && b0[0] > W + 40) || (a0[1] < -40 && b0[1] < -40) || (a0[1] > H + 40 && b0[1] > H + 40)) continue;
-              ctx.moveTo(a0[0], a0[1]);
-              ctx.lineTo(b0[0], b0[1]);
+            ctx.lineCap = "round";
+            for (let pass = 0; pass < 2; pass++) {
+              const isPrim = pass === 0;
+              ctx.beginPath();
+              let anyA = false;
+              for (let i = 0; i < sweepArcs.length; i++) {
+                const [la0, lo0, la1, lo1, bend, tier, fy] = sweepArcs[i];
+                if (curYrNet < fy || (isPrim ? tier !== 0 : tier === 0)) continue;
+                const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
+                const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
+                if ((x0 < -80 && x1 < -80) || (x0 > W + 80 && x1 > W + 80) || (y0 < -80 && y1 < -80) || (y0 > H + 80 && y1 > H + 80)) continue;
+                const dx = x1 - x0, dy = y1 - y0;
+                const mx = (x0 + x1) * 0.5 - dy * bend;
+                const my = (y0 + y1) * 0.5 + dx * bend;
+                ctx.moveTo(x0, y0);
+                ctx.quadraticCurveTo(mx, my, x1, y1);
+                anyA = true;
+              }
+              if (!anyA) continue;
+              const lwA = isPrim ? Math.max(1.8, Math.min(2.8, 1.45 * zScale)) : Math.max(1.1, Math.min(1.8, 0.95 * zScale));
+              ctx.setLineDash(isPrim ? [11, 8] : [7, 7]);
+              ctx.lineWidth = lwA + 1.8;
+              ctx.strokeStyle = `rgba(6, 12, 22, ${(0.52 * linkFade).toFixed(2)})`;
+              ctx.stroke();
+              ctx.lineWidth = lwA;
+              ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${((isPrim ? 0.78 : 0.56) * linkFade).toFixed(2)})`;
+              ctx.stroke();
             }
-            ctx.stroke();
             ctx.setLineDash([]);
           }
           const dotR = Math.max(1.7, Math.min(3.8, 1.45 + Math.log1p(z) * 0.65));
