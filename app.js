@@ -1348,12 +1348,11 @@ class AtlasApp {
       if (isSea && days > 10) continue; // Only short coastal/strait hops
       if (!isSea && days > 40) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      // Historical ORBIS transport calibration: in the Mediterranean, coastal sea-hops were 4-5x faster than
-      // overland mountain crossings, so the coastal maritime string forms first and inland overland branches
-      // radiate outward from each coastal port as a transverse wave!
+      // Historical ORBIS transport calibration: overland corridors stay primary on land (Hittites-Nineveh-Ugarit),
+      // while short Mediterranean coastal sea-hops cleanly bridge islands & peninsulas without overriding land trunks!
       const inMed = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
                  && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
-      const bCost = isSea ? (inMed ? days * 0.85 : days * 1.45) : days * (1.0 - 0.35 * empW);
+      const bCost = isSea ? (inMed ? days * 1.18 : days * 1.50) : days * (1.0 - 0.35 * empW);
       if (!baseAdj.has(u)) baseAdj.set(u, []);
       if (!baseAdj.has(v)) baseAdj.set(v, []);
       baseAdj.get(u).push([v, bCost, e, empW]);
@@ -3142,8 +3141,10 @@ class AtlasApp {
         }
 
         // 2. First-Class Polity Maritime Corridors (same crisp visual weight & dark casing as overland polity links, dashed to indicate sea!)
+        // When dual-lineage synthesis applies (e.g., Phoenician Gold + Aegean Blue in Classical Greece/Hellenistic sea colonies),
+        // draw the contributing substrate band right alongside so the color combination is visually explicit!
         if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
-          const lwSea = Math.max(1.15, Math.min(2.15, 1.32 * zScale * wBoost));
+          const lwSea = Math.max(1.20, Math.min(2.25, 1.38 * zScale * wBoost));
           ctx.setLineDash([5, 4]);
           if (caseMul > 0.08) {
             ctx.lineWidth = lwSea + 1.8;
@@ -3151,8 +3152,19 @@ class AtlasApp {
             ctx.stroke();
           }
           ctx.lineWidth = lwSea;
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.86 * alphaMul).toFixed(2)})`;
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.88 * alphaMul).toFixed(2)})`;
           ctx.stroke();
+          if (braidRgb && roadMix < 0.45) {
+            const strS = braidRgb[3] ?? 0.65;
+            const secWS = Math.max(0.85, lwSea * (0.30 + 0.32 * strS));
+            const offS = (lwSea + secWS) * 0.44;
+            ctx.save();
+            ctx.translate(offS, offS);
+            ctx.lineWidth = secWS;
+            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.84 * alphaMul).toFixed(2)})`;
+            ctx.stroke();
+            ctx.restore();
+          }
           ctx.setLineDash([]);
         }
 
@@ -6800,12 +6812,13 @@ class AtlasApp {
       const h = conqList[i][3] || 1;
       if (h > maxHop) maxHop = h;
     }
-    const phaseLen = 1.0 / maxHop;
+    // Smooth overlapping hop cascade: each hop extends visibly over 38% of the decade tick while cascading hop 1 -> hop 2 -> ...
+    const hopDur = maxHop <= 1 ? 1.0 : 0.38;
+    const hopStride = maxHop <= 1 ? 0.0 : (1.0 - hopDur) / (maxHop - 1);
     for (let i = 0; i < conqList.length; i++) {
       const [e, pid, rev, hop = 1] = conqList[i];
-      // Strict cumulative node-to-node sequencing: hop k starts ONLY once hop k-1 has reached the intermediate node!
-      const hopStart = (hop - 1) * phaseLen;
-      const hopRaw = Math.max(0.0, Math.min(1.0, (rawT - hopStart) / phaseLen));
+      const hopStart = (hop - 1) * hopStride;
+      const hopRaw = Math.max(0.0, Math.min(1.0, (rawT - hopStart) / hopDur));
       const hopGrow = 1 - Math.pow(1 - hopRaw, 2);
       if (hopGrow <= 0.01) continue;
       const isSeaE = Boolean(e[3]);
@@ -7342,8 +7355,9 @@ class AtlasApp {
           seaEdges.push(e);
         }
         else {
-          // NEVER draw coarse 20km grid-stepped straight land lines when real curved modernTransport (1845+)
-          // or real DARMC/al-Thurayya histRoads (-250..1845 in Europe/Med/MENA) exist, or at regional/city zoom (z >= 8)!
+          // In network/centers styles, the monotonic canonicalBackbone + histRoads + modernTransport IS the road network
+          // (suppressing raw trunkEdges trails/roads eliminates un-animated popping & vanishing lines like Hittite-Nineveh-Ugarit!)
+          if (this.opts.polities && (this.visualStyle === "network" || this.visualStyle === "centers")) continue;
           if (curYrRoute >= 1845 && this.modernTransport) continue;
           if (this.zoom >= 8.0) continue;
           if (curYrRoute >= -250 && this.histRoads && nu.lon >= -12 && nu.lon <= 78 && nu.lat >= 12 && nu.lat <= 58) continue;
@@ -8792,10 +8806,10 @@ class AtlasApp {
     const nm = (name || "").toLowerCase();
     const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
     // Continuous zero-jump institutional lineages (no sudden snap on Cliopatria renames!):
-    // 1. Continuous Fertile Crescent -> Hellenistic (Seleucid/Ptolemaic/Greco-Bactrian) -> Classical Mediterranean bridge
-    //    (fixes the arbitrary Cliopatria color jump between Near Eastern gold and Hellenistic/Mediterranean polities!)
+    // 1. Continuous Fertile Crescent Gold [224,174,86] + Aegean Blue [96,158,218] exact RGB synthesis:
+    //    - Hellenistic (Seleucid/Ptolemaic/Pergamon/Lydia): 50% Gold + 50% Blue = [160, 166, 152] (+ parallel Gold strand)
     if (/(seleuc|ptolem|greco-bactr|antigon|pergamon|pontus|lydia|phrygia)/.test(nm)) {
-      return [176, 174, 156]; // Greco-Near-Eastern Gold-Blue synthesis
+      return [160, 166, 152];
     }
     // 1b. Roman Republic / Roman Empire -> Eastern Roman Empire -> Byzantine Empire (gradual Greco-Roman drift 330->650 CE!)
     if (/(^roman |eastern roman|western roman|byzant)/.test(nm)) {
@@ -8834,7 +8848,7 @@ class AtlasApp {
     if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|carthag|punic|numid|mauretan|egypt|pharaoh|kush|uruk|mitanni|median|israel|judah|canaan|urartu|aramean|sabaean|himyar|hadhramaut)/.test(nm)) {
       base = [224, 174, 86]; // Fertile Crescent / Afro-Asiatic / Phoenician-Punic / Ancient Near East warm gold
     } else if (yr < 330 && /(greek|hellen|macedon|athen|sparta|peloponnes|achaean|minoan|mycenae|etrusc|epirus|syracuse|massalia)/.test(nm)) {
-      base = [138, 166, 198]; // Classical Mediterranean Greco-Etruscan blue-gold synthesis (not medieval Slavic violet!)
+      base = [141, 164, 172]; // 35% Fertile Crescent Gold + 65% Aegean Blue synthesis (+ parallel Gold strand!)
     } else if (/(caliph|umayyad|abbasid|fatimid|ayyubid|mamluk|ottoman|cordoba|almohad|almoravid|ghaznav|seljuk|safavid|arab|syria|algeria|morocco|tunisia|libya|saudi|yemen|oman|iraq|jordan|palestin|aghlab|idris|tulun|rustamid)/.test(nm)) {
       base = [62, 182, 148]; // Islamic / MENA emerald-teal
     } else if (/(novgorod|bulgar|serb|ukrain|belarus|greek|hellen|macedon|athen|sparta|achaean|georgia|armenia|romania)/.test(nm)) {
