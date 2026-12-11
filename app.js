@@ -3751,66 +3751,80 @@ class AtlasApp {
           * (curYrNet <= 380 ? 1.0 : Math.max(0.0, 1.0 - (curYrNet - 380) / 220.0))
           * Math.min(1.0, this.netWeight * 1.2);
         if (spFade > 0.04) {
-          // 4-Stage Dendritic Civilisational Transduction Network:
-          // [lat0, lon0, lat1, lon1, bend, yStart, peakYr, spanYr, col0, col1, wMul]
+          // 4-Stage Forwardly-Tangent Dendritic Civilisational Transduction Network:
+          // Every tributary leaves its source radially and curves forward via cubic Bezier to merge TANGENTIALLY into the
+          // main focal trunk in the forward direction of flow, visibly thickening & intensifying the trunk at each confluence!
+          // [lat0, lon0, lat1, lon1, tanLat, tanLon, yStart, peakYr, spanYr, col0, col1, wMul]
+          // (tanLat, tanLon = unit forward tangent of the target trunk at (lat1, lon1) so cp2 aligns tangentially!)
           const spineSegs = [
-            // Stage 1: Eastern & Southern tributaries converging into the Aegean
-            [32.54, 44.42, 36.20, 36.15,  0.08, -2600, -1600, 900, [242, 192, 92], [238, 186, 90], 1.00], // Mesopotamia -> Levant
-            [30.05, 31.25, 36.20, 36.15, -0.10, -2600, -1400, 900, [242, 192, 92], [236, 184, 92], 0.85], // Nile -> Levant
-            [36.20, 36.15, 37.94, 27.34,  0.10, -1600,  -850, 650, [236, 184, 92], [192, 178, 146], 1.00], // Levant -> Ionia (Ephesus)
-            [30.05, 31.25, 37.94, 27.34, -0.08, -1400,  -600, 650, [232, 182, 98], [182, 176, 158], 0.78], // Egypt -> Aegean/Ionia
-            [37.94, 27.34, 37.98, 23.72, -0.12, -1200,  -480, 420, [186, 178, 154], [136, 172, 206], 1.00], // Ionia -> Athens/Greece
+            // Stage 1: Eastern & Southern tributaries merging tangentially into Levant -> Ionia -> Athens
+            [32.54, 44.42, 36.20, 36.15,  0.20, -0.98, -2600, -1600, 900, [242, 192, 92], [238, 186, 90], 0.85], // Mesopotamia -> Levant
+            [30.05, 31.25, 36.20, 36.15,  0.20, -0.98, -2600, -1400, 900, [242, 192, 92], [236, 184, 92], 0.78], // Nile -> Levant
+            [36.20, 36.15, 37.94, 27.34,  0.08, -0.99, -1600,  -850, 650, [236, 184, 92], [192, 178, 146], 1.00], // Levant -> Ionia (Ephesus)
+            [30.05, 31.25, 37.94, 27.34,  0.08, -0.99, -1400,  -600, 650, [232, 182, 98], [182, 176, 158], 0.72], // Egypt -> Ionia
+            [37.94, 27.34, 37.98, 23.72,  0.34, -0.94, -1200,  -480, 420, [186, 178, 154], [136, 172, 206], 1.08], // Ionia -> Athens/Aegean
 
-            // Stage 2 & 3: Dendritic trailing arms from the wider Greek/Hellenistic complex (Macedon, Pergamon, Rhodes, Alexandria, Syracuse)
-            // gathering their combined civilisational energy and funneling it through Greece westward into Rome!
-            [40.76, 22.52, 37.98, 23.72,  0.14,  -450,  -240, 360, [152, 176, 208], [136, 172, 206], 0.68], // Macedonia (Pella) -> Aegean hub
-            [39.12, 27.18, 37.98, 23.72, -0.10,  -350,  -200, 340, [176, 174, 158], [136, 172, 206], 0.68], // Pergamon -> Aegean hub
-            [36.44, 28.22, 37.98, 23.72,  0.12,  -450,  -220, 360, [168, 174, 178], [136, 172, 206], 0.62], // Rhodes -> Aegean hub
-            [31.20, 29.92, 37.98, 23.72, -0.06,  -330,  -180, 340, [176, 174, 156], [136, 172, 206], 0.74], // Ptolemaic Alexandria -> Aegean/Rome stream
-            [40.76, 22.52, 40.47, 17.23, -0.12,  -320,  -170, 320, [148, 172, 208], [110, 166, 224], 0.66], // Macedonia (Via Egnatia) -> Tarentum
-            [37.98, 23.72, 40.47, 17.23,  0.14,  -720,  -220, 380, [136, 172, 206], [110, 166, 224], 1.00], // Greece -> Tarentum (Magna Graecia trunk)
-            [37.07, 15.29, 40.47, 17.23, -0.14,  -680,  -210, 360, [144, 172, 204], [110, 166, 224], 0.66], // Syracuse -> Tarentum/Rome stream
-            [40.47, 17.23, 41.90, 12.50, -0.06,  -550,   -60, 380, [110, 166, 224], [ 96, 162, 238], 1.05], // Tarentum -> Rome (Main transduction!)
+            // Stage 2 & 3: Distal Hellenistic trailing arms merging forwardly-tangent into the Aegean -> Tarentum trunk
+            [40.76, 22.52, 39.20, 20.50,  0.38, -0.92,  -450,  -240, 360, [152, 176, 208], [122, 169, 215], 0.62], // Macedonia (Pella) -> Ionian trunk
+            [39.12, 27.18, 37.98, 23.72,  0.34, -0.94,  -350,  -200, 340, [176, 174, 158], [136, 172, 206], 0.62], // Pergamon -> Athens/Aegean
+            [36.44, 28.22, 37.98, 23.72,  0.34, -0.94,  -450,  -220, 360, [168, 174, 178], [136, 172, 206], 0.56], // Rhodes -> Athens/Aegean
+            [31.20, 29.92, 37.98, 23.72,  0.34, -0.94,  -330,  -180, 340, [176, 174, 156], [136, 172, 206], 0.66], // Alexandria -> Aegean trunk
+            [37.98, 23.72, 40.47, 17.23,  0.36, -0.93,  -720,  -230, 380, [136, 172, 206], [112, 166, 224], 1.20], // Thickened Main Trunk: Athens -> Tarentum
 
-            // Stage 4: Rome powers up and branches outward across the Western Mediterranean & Europe!
-            [41.90, 12.50, 45.76,  4.83,  0.12,  -150,   120, 360, [ 96, 162, 238], [ 96, 158, 224], 0.74], // Rome -> Gaul (Lugdunum)
-            [41.90, 12.50, 41.12,  1.25, -0.14,  -180,   100, 360, [ 96, 162, 238], [ 96, 158, 224], 0.72], // Rome -> Hispania (Tarraco)
-            [41.90, 12.50, 36.85, 10.32,  0.10,  -146,   110, 360, [ 96, 162, 238], [126, 166, 212], 0.68], // Rome -> Carthage / Africa
-            [41.90, 12.50, 45.00, 19.60, -0.10,   -50,   160, 360, [ 96, 162, 238], [108, 156, 220], 0.66], // Rome -> Danube / Sirmium
+            // Stage 3b: Proximal Italian Magna Graecia & Etruscan arms curving forwardly-tangent into Tarentum -> Cumae -> Rome!
+            [37.07, 15.29, 40.47, 17.23,  0.36, -0.93,  -680,  -220, 360, [144, 172, 204], [112, 166, 224], 0.60], // Syracuse -> Tarentum confluence
+            [38.20, 16.25, 40.47, 17.23,  0.36, -0.93,  -700,  -240, 360, [140, 170, 208], [112, 166, 224], 0.56], // Locri/Croton -> Tarentum confluence
+            [40.47, 17.23, 40.85, 14.05,  0.54, -0.84,  -650,  -160, 360, [112, 166, 224], [102, 164, 234], 1.36], // Thickened Trunk: Tarentum -> Cumae/Neapolis
+            [42.25, 11.75, 41.90, 12.50,  0.54, -0.84,  -650,  -180, 340, [136, 166, 204], [ 96, 162, 238], 0.58], // Etruria (Tarquinii) -> Rome confluence
+            [40.85, 14.05, 41.90, 12.50,  0.54, -0.84,  -550,   -50, 380, [102, 164, 234], [ 96, 162, 242], 1.52], // Peak Thickened Trunk: Cumae -> Rome!
+
+            // Stage 4: Rome powers up and radiates forwardly-tangent outward into Western Europe & North Africa!
+            [41.90, 12.50, 45.76,  4.83,  0.46, -0.89,  -150,   120, 360, [ 96, 162, 242], [ 96, 158, 224], 0.82], // Rome -> Gaul (Lugdunum)
+            [41.90, 12.50, 41.12,  1.25, -0.10, -0.99,  -180,   100, 360, [ 96, 162, 242], [ 96, 158, 224], 0.78], // Rome -> Hispania (Tarraco)
+            [41.90, 12.50, 36.85, 10.32, -0.88, -0.46,  -146,   110, 360, [ 96, 162, 242], [126, 166, 212], 0.74], // Rome -> Carthage / Africa
+            [41.90, 12.50, 45.00, 19.60,  0.40,  0.91,   -50,   160, 360, [ 96, 162, 242], [108, 156, 220], 0.72], // Rome -> Danube / Sirmium
           ];
           const pulseT = (performance.now() * 0.00045) % 1.0;
           ctx.save();
           ctx.lineCap = "round";
           for (let i = 0; i < spineSegs.length; i++) {
-            const [la0, lo0, la1, lo1, bend, yStart, peakYr, spanYr, c0, c1, wMul = 1.0] = spineSegs[i];
+            const [la0, lo0, la1, lo1, tLa, tLo, yStart, peakYr, spanYr, c0, c1, wMul = 1.0] = spineSegs[i];
             if (curYrNet < yStart) continue;
             const growP = Math.min(1.0, (curYrNet - yStart + 80) / 220.0);
             const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
             const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
             if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
             if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
-            const dx = x1 - x0, dy = y1 - y0;
-            const mx = (x0 + x1) * 0.5 - dy * bend;
-            const my = (y0 + y1) * 0.5 + dx * bend;
+            // Compute screen-space forward tangent at destination (la1, lo1) so cp2 arrives TANGENTIALLY in the forward direction!
+            const [xt, yt] = this.projToScreen(...this.latLonToProj(la1 + tLa * 0.8, lo1 + tLo * 0.8));
+            const tdx = xt - x1, tdy = yt - y1;
+            const tLen = Math.hypot(tdx, tdy) || 1;
+            const utx = tdx / tLen, uty = tdy / tLen;
+            const dist = Math.hypot(x1 - x0, y1 - y0);
+            const cp1x = x0 + (x1 - x0) * 0.36;
+            const cp1y = y0 + (y1 - y0) * 0.36;
+            const cp2x = x1 - utx * dist * 0.42;
+            const cp2y = y1 - uty * dist * 0.42;
+
             // Transduction energy wave: peaks brilliantly as civilisational energy passes through, then stays a strong enduring causal link!
             const energy = Math.exp(-Math.pow((curYrNet - peakYr) / spanYr, 2));
-            const lwBase = Math.max(1.2, Math.min(3.4, (1.55 + 1.45 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
-            const alpha = (0.50 + 0.44 * energy) * spFade * growP * (wMul >= 0.95 ? 1.0 : 0.86);
+            const lwBase = Math.max(1.1, Math.min(3.8, (1.40 + 1.35 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
+            const alpha = (0.50 + 0.46 * energy) * spFade * growP * (wMul >= 0.95 ? 1.0 : 0.86);
 
             // Soft luminous transduction aura when energy is peaking on this link
             if (energy > 0.25) {
               ctx.beginPath();
               ctx.moveTo(x0, y0);
-              ctx.quadraticCurveTo(mx, my, x1, y1);
-              ctx.lineWidth = lwBase * 3.4;
+              ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x1, y1);
+              ctx.lineWidth = lwBase * 3.2;
               ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.16 * energy * spFade).toFixed(3)})`;
               ctx.stroke();
             }
             // Dark casing so the causal chain is unmistakable across sea, desert, and forest
             ctx.beginPath();
             ctx.moveTo(x0, y0);
-            ctx.quadraticCurveTo(mx, my, x1, y1);
-            ctx.lineWidth = lwBase + 2.6;
+            ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x1, y1);
+            ctx.lineWidth = lwBase + 2.4;
             ctx.strokeStyle = `rgba(6, 10, 18, ${(0.76 * alpha).toFixed(2)})`;
             ctx.stroke();
             // Smooth gradient from source lineage color -> target lineage color
@@ -3823,16 +3837,16 @@ class AtlasApp {
             // Bright inner core filament during peak transduction
             if (energy > 0.35) {
               ctx.lineWidth = Math.max(0.8, lwBase * 0.34);
-              ctx.strokeStyle = `rgba(255, 250, 232, ${(0.62 * energy * spFade).toFixed(2)})`;
+              ctx.strokeStyle = `rgba(255, 250, 232, ${(0.64 * energy * spFade).toFixed(2)})`;
               ctx.stroke();
             }
-            // Subtle directional westward energy pulse bead travelling from (x0,y0) -> (x1,y1)
+            // Subtle directional westward energy pulse bead gliding along the exact cubic Bezier
             if (energy > 0.20) {
-              const t = (pulseT + i * 0.17) % 1.0;
+              const t = (pulseT + i * 0.13) % 1.0;
               const it = 1 - t;
-              const px = it * it * x0 + 2 * it * t * mx + t * t * x1;
-              const py = it * it * y0 + 2 * it * t * my + t * t * y1;
-              const pr = Math.max(2.2, lwBase * 1.05);
+              const px = it*it*it*x0 + 3*it*it*t*cp1x + 3*it*t*t*cp2x + t*t*t*x1;
+              const py = it*it*it*y0 + 3*it*it*t*cp1y + 3*it*t*t*cp2y + t*t*t*y1;
+              const pr = Math.max(2.0, lwBase * 0.95);
               ctx.fillStyle = `rgba(255, 252, 236, ${(0.88 * energy * spFade).toFixed(2)})`;
               ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
             }
