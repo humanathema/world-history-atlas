@@ -1,0 +1,179 @@
+// World History Atlas — Modular Historical Chronicle & Active Forces Engine
+// Loaded before app.js; attaches window.WHA_CHRONICLE for clean modularity.
+
+window.WHA_CHRONICLE = (() => {
+  // [y0, y1, category, title, normalDesc, detailedDesc, focusLat, focusLon, focusZoom]
+  const EVENTS = [
+    [-70000, -45000, "Migration",  "Out of Africa Dispersals",
+      "Coastal rafts & inland corridors seed Eurasia & Sahul.",
+      "Anatomically modern humans expand along the Red Sea, southern Arabian/Indian intertidal zones, and Levantine corridor, branching into early East Asian, Papuan/Sahul, and West Eurasian founder populations.",
+      20.0, 56.0, 1.8],
+    [-12000,  -5000, "Climate",    "Green Sahara & Neolithic Farming",
+      "Anatolian farmers & Saharan pastoralists seed permanent villages.",
+      "Holocene wet-phase networks span the Green Sahara while Anatolian Neolithic farmers expand dendritically across Europe and the Fertile Crescent, leaving persistent green-tinted settlement substrates.",
+      31.0, 22.0, 2.2],
+    [ -4500,  -2200, "Migration",  "Yamnaya Steppe & Indo-European Expansion",
+      "Horse-riding pastoralists intermix with Neolithic Europe & Iran.",
+      "Steppe pressure catalyzes early walled towns and large-scale state formation across the Fertile Crescent, while Yamnaya admixture blends with Neolithic farmers across Europe and Central Asia.",
+      47.0, 42.0, 2.4],
+    [ -3000,  -1400, "Statehood",  "Bronze Age Cradles (Sumer, Egypt, Indus, Erlitou)",
+      "First literate urban networks emerge along great river valleys.",
+      "Cuneiform, hieroglyphs, bronze metallurgy, and long-distance tin/lapis trade establish the earliest persistent polity networks in Mesopotamia, the Nile, the Indus, and the Yellow River.",
+      31.0, 52.0, 2.0],
+    [ -1350,   -920, "Pulse",      "Twin-Wing Fertile Crescent → Tyre",
+      "Northern Mesopotamia & Southern Nile wings power up Tyre.",
+      "Golden convergent beams show Late Bronze Age capital, literacy, and maritime demand from Assyria, Babylon, Anatolia, and New Kingdom Egypt pouring into Tyre right before the 10th c. BCE Phoenician expansion.",
+      32.5, 36.5, 3.0],
+    [ -1000,   -600, "Expansion",  "Phoenician Mediterranean Network",
+      "Alphabet & purple-dye maritime colonies link Levant to Iberia.",
+      "Tyre and Sidon project coastal nodes across Cyprus, Crete, North Africa (Carthage), Sicily, and Iberia, carrying the consonantal alphabet westward.",
+      35.5, 16.0, 2.5],
+    [  -920,   -520, "Pulse",      "Eastern Mediterranean → Greece",
+      "Egypt, Tyre, Anatolia & coastal N. Africa converge into Greece.",
+      "Carthage's southern-Med input flows clockwise to Egypt, joining Levantine and Anatolian streams pouring through Ionia into Athens and powering Classical Greece.",
+      36.0, 25.0, 3.0],
+    [  -620,   -140, "Letters",    "Greek Polis & Hellenistic Republic of Letters",
+      "Koine Greek ricochet across Miletus, Athens, Syracuse & Alexandria.",
+      "Shared literary Greek creates low-friction intellectual ricochet (Thales, Plato, Aristotle, Archimedes, Euclid), culminating in the Library of Alexandria.",
+      36.5, 24.5, 3.4],
+    [  -380,   1500, "Letters",    "Indian Sanskrit / Prakrit / Tamil Ecumene",
+      "Internal network ricochet across Uttarapatha & Dakshinapatha.",
+      "Major hubs from Takshashila and Nalanda to Ujjain, Kanchipuram, and Kerala exchange grammar (Panini), zero & decimal positional math (Aryabhata, Brahmagupta), surgery, and calculus.",
+      22.0, 78.5, 3.0],
+    [  -330,    260, "Exchange",   "Greece ↔ India Bilateral Exchange",
+      "Gandhara, Bactria & Alexandria bridge Mediterranean and South Asia.",
+      "Hellenistic and Indian scholars exchange astronomy (Yavanajataka), Greco-Buddhist sculpture, and philosophical skepticism across Ai-Khanoum and Takshashila.",
+      31.5, 56.0, 2.2],
+    [  -320,     10, "Pulse",      "Greek World → Rome Transduction",
+      "Greek, Hellenistic & Magna Graecia nodes surge directly into Rome.",
+      "Rear Greek nodes light up first and shoot through Athens, triggering forward Sicilian/Magna Graecia nodes at closest approach before fading back-first as Rome powers up into an omnidirectional empire.",
+      39.0, 19.0, 3.4],
+    [  -220,   1600, "Letters",    "Sinosphere Civilisation-State (Wenyan)",
+      "Multi-lingual China unified by script + Korea & Japan peers.",
+      "Regional bands show China's internal diversity (North/Steppe, Jiangnan Wu-Yue, Chu/Shu, Lingnan) unified by Literary Chinese, exchanging paper, printing, and compass tech with Korea (Jikji metal type) and Japan.",
+      32.5, 114.5, 2.8],
+    [  -580,   1948, "Diaspora",   "Jewish Diaspora High-Literacy Micro-Strands",
+      "Delicate indigo-silver threads trace cross-border Hebrew Responsa.",
+      "Near-universal male literacy and long-distance scholarly/kinship networks link Jerusalem, Babylon (Talmud), Cairo (Geniza/Maimonides), Cordoba, Troyes (Rashi), Amsterdam, Vilnius, and New York across empires.",
+      36.0, 24.0, 2.3],
+    [   100,    880, "Exchange",   "India ↔ China Buddhist & Scientific Exchange",
+      "Overland Silk Road & maritime links carry sutras, math & paper.",
+      "Monk-scholars like Faxian, Kumarajiva, and Xuanzang translate thousands of Sanskrit texts at Dunhuang and Chang'an while exchanging Indian astronomy/medicine with Chinese papermaking and silk.",
+      29.0, 89.0, 1.9],
+    [   250,   1120, "Pulse",      "Indianization of Southeast Asia",
+      "South & East Indian nodes project script, law & architecture east.",
+      "Maritime saffron-gold beams carry Sanskrit/Pallava script, Hindu-Buddhist statecraft, and temple architecture into Srivijaya, Angkor, and Java.",
+      12.0, 93.0, 2.4],
+    [   670,   1180, "Pulse",      "Islamic Golden Age & House of Wisdom",
+      "China (red), India (gold) & Byzantium (purple) converge on Baghdad.",
+      "Starting in Umayyad Damascus and peaking in Abbasid Baghdad, every producing hub across China, India, and Byzantium fires polity-colored beams into the Translation Movement (Al-Jabr, Optics, Ibn Sina).",
+      32.0, 56.0, 1.9],
+    [  1345,   1355, "Pandemic",   "Black Death (Yersinia pestis)",
+      "Plague sweeps Silk Road & Mediterranean trade arteries.",
+      "Spreading from Central Asia through Caffa and Genoese maritime lanes, the Black Death reshapes Eurasian labor markets, wages, and institutional resilience.",
+      41.0, 20.0, 2.4],
+    [  1380,   1570, "Pulse",      "Byzantine & Al-Andalus → Renaissance",
+      "Greek scholars & Toledo translations pour into Florence & Venice.",
+      "Fleeing Byzantine scholars and Iberian Latin translations converge onto Florence and Venice, igniting Renaissance humanism, perspective, and classical revival.",
+      42.0, 16.0, 3.2],
+    [  1495,   1660, "Chokepoint", "Portuguese Cape Route Drains Silk Road",
+      "Oceanic bypass around Africa siphons trade out of Middle East.",
+      "A bright cyan-gold oceanic wavefront sweeps from Malacca and Goa around the Cape of Good Hope to Lisbon while the overland Silk Road dims and drains southward.",
+      8.0, 38.0, 1.6],
+    [  1520,   1780, "Letters",    "European Republic of Letters",
+      "Print & Latin correspondence converge onto Paris, Leiden & London.",
+      "Internal network ricochet across Europe culminates in Galileo, Descartes, Kepler, Huygens, and Newton converging onto the Paris–Leiden–London scientific axis.",
+      49.0, 6.0, 3.2],
+    [  1835,   1952, "Hegemony",   "British Empire Zenith & Suez Chokepoint",
+      "Colonial tentacles siphon through Aden, Suez & Gibraltar → London.",
+      "Imperial sea-lanes channel Indian, Asian, and African resources through the Suez chokepoint into London, while London projects capital westward across the Atlantic to New York.",
+      28.0, 20.0, 1.6],
+    [  1935,   2025, "Balance",    "North Atlantic Metapolity & Rimland Flanks",
+      "Blazing London ↔ NYC spine projects to Israel & Japan.",
+      "As British colonial tentacles weaken, a bright transatlantic core radiates into the Americas and Eurasia while projecting maritime force into Israel and Japan, balanced by Moscow during the Cold War (1946–1991).",
+      38.0, -24.0, 1.6],
+  ];
+
+  const BADGE_COLORS = {
+    Migration: "#86efac", Climate: "#6ee7b7", Statehood: "#fde68a",
+    Pulse: "#93c5fd", Expansion: "#fcd34d", Letters: "#c4b5fd",
+    Exchange: "#fdba74", Diaspora: "#bfdbfe", Chokepoint: "#67e8f9",
+    Hegemony: "#fca5a5", Balance: "#93c5fd", Pandemic: "#f87171",
+  };
+
+  const fmtY = (y) => (y < 0 ? `${Math.abs(y)} BCE` : `${y} CE`);
+
+  function renderInto(app, el, titleEl, modeOverride = null) {
+    if (!el) return;
+    const mode = modeOverride || app.mode || "polities";
+    const yr = mode === "sim" && app.sim ? app.sim.year : (mode === "plague" && app.world?.plague ? app.world.plague.years[app.timeIdx] || 1348 : app.getCurrentYear());
+    const verb = app.chronicleVerbosity || "normal";
+    if (titleEl) {
+      titleEl.textContent = mode === "plague" ? "PLAGUE CHRONICLE" : (mode === "sim" ? "BRANCH CHRONICLE" : "CHRONICLE & FORCES");
+    }
+
+    const active = EVENTS.filter((e) => yr >= e[0] && yr <= e[1]);
+    let html = "";
+    if (mode === "plague") {
+      html += `<div style="margin-bottom:6px;padding:6px 7px;border-radius:6px;background:rgba(48,14,18,0.65);border-left:2.5px solid #f87171;">
+        <div style="font-size:9px;font-weight:700;color:#fca5a5;text-transform:uppercase;">Active Simulation · ${fmtY(yr)}</div>
+        <div style="font-size:11px;font-weight:650;color:#fef2f2;margin-top:1px;">Black Death Diffusion Along Trade Arteries</div>
+        <div style="font-size:10px;color:#fecaca;margin-top:2px;line-height:1.35;">Transmission propagates strictly along historical maritime &amp; overland corridors. Click any city to inspect mortality &amp; lineage.</div>
+      </div>`;
+    } else if (mode === "sim" && app.sim) {
+      html += `<div style="margin-bottom:6px;padding:6px 7px;border-radius:6px;background:rgba(12,38,34,0.65);border-left:2.5px solid #34d399;">
+        <div style="font-size:9px;font-weight:700;color:#6ee7b7;text-transform:uppercase;">Counterfactual Branch · ${fmtY(yr)}*</div>
+        <div style="font-size:11px;font-weight:650;color:#ecfdf5;margin-top:1px;">Divergent History Sandbox</div>
+        <div style="font-size:10px;color:#a7f3d0;margin-top:2px;line-height:1.35;">Polities compete along the canonical trade network using lineage dynamics. Click any polity to perturb or inspect.</div>
+      </div>`;
+    }
+
+    if (!active.length) {
+      html += `<div style="opacity:0.75;font-size:11px;">Scrub or press Play to watch civilisational networks, migrations, and knowledge pulses unfold. Hover any city to inspect it.</div>`;
+    } else {
+      for (let i = 0; i < active.length; i++) {
+        const [y0, y1, cat, title, normTxt, detTxt, fLat, fLon, fZoom] = active[i];
+        const bc = BADGE_COLORS[cat] || "#cbd5e1";
+        html += `<div class="chronicle-card" data-lat="${fLat}" data-lon="${fLon}" data-zoom="${fZoom}" title="Click to fly camera to this theater" style="margin-bottom:6px;padding:5px 7px;border-radius:6px;background:rgba(15,23,36,0.65);border-left:2.5px solid ${bc};cursor:pointer;transition:background 0.15s;">`;
+        html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">`;
+        html += `<span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:${bc};">${cat}</span>`;
+        html += `<span style="font-size:9px;color:#94a3b8;">${fmtY(y0)} – ${fmtY(y1)} ⌖</span>`;
+        html += `</div>`;
+        html += `<div style="font-size:11px;font-weight:650;color:#f1f5f9;margin-top:1px;">${title}</div>`;
+        if (verb === "normal") {
+          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:2px;line-height:1.35;">${normTxt}</div>`;
+        } else if (verb === "detailed") {
+          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:3px;line-height:1.4;">${detTxt}</div>`;
+        }
+        html += `</div>`;
+      }
+    }
+    el.innerHTML = html;
+
+    // Bind interactive click-to-fly-to camera on every Chronicle card!
+    el.querySelectorAll(".chronicle-card").forEach((card) => {
+      card.addEventListener("mouseenter", () => { card.style.background = "rgba(30,44,68,0.82)"; });
+      card.addEventListener("mouseleave", () => { card.style.background = "rgba(15,23,36,0.65)"; });
+      card.addEventListener("click", () => {
+        const lat = parseFloat(card.dataset.lat);
+        const lon = parseFloat(card.dataset.lon);
+        const zoom = parseFloat(card.dataset.zoom);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          app.globeLat = lat;
+          app.globeLon = lon;
+          if (app.world?.grid) {
+            const g = app.world.grid;
+            app.camX = (lon - g.lon0) / (g.lon1 - g.lon0);
+            app.camY = 1.0 - (lat - g.lat0) / (g.lat1 - g.lat0);
+          }
+          if (Number.isFinite(zoom)) app.zoom = zoom;
+          app.staticFrameKey = null;
+          app.dirty = true;
+          app.render();
+        }
+      });
+    });
+  }
+
+  return { EVENTS, renderInto };
+})();

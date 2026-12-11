@@ -767,7 +767,7 @@ class AtlasApp {
       // 1. Conquest along edges (real PF power-decay-with-distance & terrain roughness)
       for (let i = 0; i < nNodes; i++) {
         const nbs = this.adj[i];
-        if (!nbs.length) continue;
+        if (!nbs || !nbs.length) continue;
         const [attNode, edgeCost] = nbs[(Math.random() * nbs.length) | 0];
         const A = own[attNode];
         const D = own[i];
@@ -870,6 +870,8 @@ class AtlasApp {
     s.year += 10;
     document.getElementById("yearDisplay").textContent = `${formatYear(s.year)}*`;
     this.overlayDirty = true;
+    this.staticFrameKey = null;
+    this.updateChronicle();
     this.render();
   }
 
@@ -1398,6 +1400,11 @@ class AtlasApp {
           seenPair.add(pk);
           const days = Math.max(3, Math.round(dDeg * 2.2));
           this.world.edges.push([u.id, v.id, days, 0, 1]);
+          if (this.adj) {
+            while (this.adj.length <= Math.max(u.id, v.id)) this.adj.push([]);
+            this.adj[u.id].push([v.id, days]);
+            this.adj[v.id].push([u.id, days]);
+          }
         }
       }
     }
@@ -12535,16 +12542,44 @@ class AtlasApp {
           html += `<div class="insp-row"><span class="insp-k">Active Concepts</span><span class="insp-v">${em.active_concepts.slice(0, 2).join(", ").replace(/_/g, " ")}</span></div>`;
           html += `<div class="insp-row"><span class="insp-k">Life-Log Sample</span><span class="insp-v">${artStem} household (guild) filed a ${docType.toLowerCase()}; ${rurStem} kin worked autumn strips.</span></div>`;
         }
-      } else {
-        // Universal fallback for non-European cities worldwide!
-        const estPop = Math.max(1200, Math.round((nd.pop || 5) * 1000));
-        const estFam = Math.round(estPop / 5.2);
-        const layout = yrInsp >= 1920 ? "Modern Arterial Grid & Suburban Fabric" : (yrInsp < 500 ? "Classical Walled Avenue & Precinct" : (biome === 2 ? "Timber-Framed Compound & Market" : (elev > 500 ? "Terraced Hilltop Citadel" : "Walled Citadel, Bazaar & Burgage Lanes")));
-        const mat = yrInsp >= 1920 ? "Steel, Concrete, Brick & Glass" : (biome === 2 ? "Timber Framing, Wattle & Thatch" : (elev > 450 ? "Cut Stone Masonry & Slate/Tile" : "Sun-Dried / Fired Brick & Plaster"));
+      } else if (!this.isSynth[nd.id] && (nd.fy == null || yrInsp >= nd.fy)) {
+        // Regionally & era-grounded Urban Character using actual decade urban population (never hardcoded ~962 families!)
+        const actualPopK = Math.max(0.5, (typeof urb === "number" && urb > 0) ? urb : (nd.pop || 2));
+        const estPop = Math.round(actualPopK * 1000);
+        const famSize = yrInsp >= 1950 ? 3.4 : 5.0;
+        const estFam = Math.max(80, Math.round(estPop / famSize));
+        const inChina = nd.lon >= 98 && nd.lon <= 125 && nd.lat >= 20 && nd.lat <= 43;
+        const inIndia = nd.lon >= 67 && nd.lon <= 92 && nd.lat >= 7 && nd.lat <= 35;
+        const inMENA  = nd.lon >= -10 && nd.lon <= 60 && nd.lat >= 15 && nd.lat <= 38;
+        const inAfrica = nd.lon >= -18 && nd.lon <= 52 && nd.lat < 15;
+        let layout, mat;
+        if (yrInsp >= 1920) {
+          layout = "Modern Arterial Grid & Metropolitan Core";
+          mat = "Reinforced Concrete, Steel, Brick & Glass";
+        } else if (yrInsp < -1200) {
+          layout = "Bronze Age Citadel, Temple Precinct & Mudbrick Quarter";
+          mat = "Sun-Dried Mudbrick, Timber Beams & Reed/Plaster";
+        } else if (inChina) {
+          layout = "Imperial Walled Ward Grid (Lifang) & Drum-Tower Axis";
+          mat = "Rammed Earth, Timber Post-and-Beam & Glazed Roof Tile";
+        } else if (inIndia) {
+          layout = "Vastu-Mandala Temple Axis, Tanks & Artisan Quarters";
+          mat = "Fired Brick, Carved Sandstone/Granite & Lime Plaster";
+        } else if (inMENA) {
+          layout = yrInsp >= 650 ? "Medina Courtyard Fabric, Souq & Friday Mosque" : "Classical Colonaded Cardo, Agora & Fortified Acropolis";
+          mat = "Cut Limestone, Baked Brick, Courtyard Plaster & Cedar";
+        } else if (inAfrica) {
+          layout = "Walled Royal Compound, Market Plaza & Craft Guilds";
+          mat = "Adobe / Laterite Masonry, Timber & Woven Thatch";
+        } else {
+          layout = yrInsp < 500 ? "Classical Walled Avenue, Forum & Precinct" : (elev > 450 ? "Terraced Hilltop Citadel & Market Lanes" : "Walled Burgage Grid, Market Square & Guild Lanes");
+          mat = biome === 2 ? "Timber Framing, Wattle-and-Daub & Tile/Thatch" : (elev > 450 ? "Cut Stone Masonry & Slate/Tile" : "Fired Brick, Limestone & Terracotta Tile");
+        }
+        const strata = yrInsp >= 1880 ? "Urban/Industrial ~62% · Services ~28% · Agri ~10%" : (actualPopK >= 40 ? "Elites ~3% · Merchants/Artisans ~22% · Labor/Rural ~75%" : "Elites ~2% · Artisans/Trade ~10% · Rural ~88%");
         html += `<div class="insp-badge">🏘 Urban Character (${formatYear(yrInsp)})</div>`;
         html += `<div class="insp-row"><span class="insp-k">Street Plan</span><span class="insp-v">${layout}</span></div>`;
         html += `<div class="insp-row"><span class="insp-k">Materials</span><span class="insp-v">${mat}</span></div>`;
-        html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${estFam.toLocaleString()} families (Elites ~2% · War ~3% · Artisans ~8% · Rural ~87%)</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Households</span><span class="insp-v">~${estFam.toLocaleString()} families (${strata})</span></div>`;
       }
       // Real Documented Historical Figures active near this settlement in this era (from 795 pre-1000 CE Wikidata figures!)
       if (this.prosopography && this.prosopography.people) {
@@ -12586,12 +12621,16 @@ class AtlasApp {
       }
     }
     if (this.globalInpaint) {
-      // Attested city ethnolinguistic composition & Central Asia migration-coupled posterior
+      // Attested city ethnolinguistic composition (with geographic sanity guard against mismatched legacy IDs!)
       if (nd && this.globalInpaint.attested_node_ethno_1000ce) {
         const eth = this.globalInpaint.attested_node_ethno_1000ce[String(nd.id)];
         if (eth && eth.mix && eth.mix.length) {
           const mStr = eth.mix.map(m => `${m.family} ${m.pct}%`).join(" · ");
-          html += `<div class="insp-row"><span class="insp-k">Ethnolinguistic</span><span class="insp-v">${mStr}</span></div>`;
+          const badEuropeAfro = nd.lat > 36.5 && nd.lon > -10 && nd.lon < 32 && /Afroasiatic \(Berber\)|Afroasiatic \(Semitic\)/i.test(mStr);
+          const badSaharaAust = nd.lon < 55 && nd.lat > 0 && /Austronesian/i.test(mStr);
+          if (!badEuropeAfro && !badSaharaAust) {
+            html += `<div class="insp-row"><span class="insp-k">Ethnolinguistic</span><span class="insp-v">${mStr}</span></div>`;
+          }
         }
       }
       if (nd && this.caInpaintById && this.caInpaintById.has(nd.id)) {
@@ -12704,7 +12743,8 @@ class AtlasApp {
     }
 
     const _tEl = document.getElementById("inspPanelTitle"); if (_tEl) _tEl.textContent = "LOCATION INSPECTOR";
-    document.getElementById("inspContent").innerHTML = html;
+    const backBar = `<button id="btnBackChronicle" style="width:100%;margin:0 0 6px;padding:3px 7px;border-radius:5px;border:1px solid #334155;background:rgba(15,23,42,0.8);color:#93c5fd;font-size:10px;font-weight:600;cursor:pointer;text-align:left;">← Back to Chronicle &amp; Forces</button>`;
+    document.getElementById("inspContent").innerHTML = backBar + html;
     const unpinBtn = document.getElementById("btnUnpinInsp");
     if (unpinBtn) {
       unpinBtn.addEventListener("click", (ev) => {
@@ -12713,194 +12753,14 @@ class AtlasApp {
         this.updateInspector(gx, gy);
       });
     }
-    const openPlateBtn = document.getElementById("btnOpenCityPlate");
-    if (openPlateBtn && nd) {
-      openPlateBtn.addEventListener("click", (ev) => {
+    const backChronBtn = document.getElementById("btnBackChronicle");
+    if (backChronBtn) {
+      backChronBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        this.openCityPlate(nd, yrInsp);
+        this.pinnedInsp = null;
+        this.updateChronicle(true);
       });
     }
-  }
-
-  openCityPlate(nd, yr) {
-    const modal = document.getElementById("cityPlateModal");
-    const canvas = document.getElementById("cityPlateCanvas");
-    const closeBtn = document.getElementById("btnCloseCityPlate");
-    if (!modal || !canvas) return;
-    modal.style.display = "flex";
-    closeBtn.onclick = () => { modal.style.display = "none"; };
-    modal.onclick = (e) => { if (e.target === modal) modal.style.display = "none"; };
-
-    const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(640, Math.round(rect.width));
-    const H = Math.max(440, Math.round(rect.height));
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const key = nd.name.toLowerCase();
-    const osm = this.osmOldTowns ? this.osmOldTowns[key] : null;
-    const cGraph = this.cityGraphs ? this.cityGraphs.get(key) : null;
-    const { prof } = this.findNearestMeso(nd.lat, nd.lon, nd.name);
-    const isMed = nd.lat < 45.5;
-    const isRoman = yr < 480;
-
-    document.getElementById("cityPlateTitle").textContent = `${this.getNodeName(nd, yr)} (${formatYear(yr)})`;
-    document.getElementById("cityPlateSub").textContent = osm && osm.streets && osm.streets.length
-      ? `1:10,000 True Scale · ${osm.streets.length} Connected OSM Historic Streets · ${osm.buildings.length} Real Building Footprints`
-      : `1:10,000 Era-Reconstructed Town Plan · ${prof ? prof.craftsman_school : "Historical Urban Grammar"}`;
-
-    // 1. Warm illustrated parchment-olive countryside base
-    const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.7);
-    grad.addColorStop(0, "#a9ab72");
-    grad.addColorStop(0.6, "#8c965c");
-    grad.addColorStop(1, "#6c7a49");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    const cx = W * 0.5, cy = H * 0.5;
-    const S = Math.min(W, H) * 0.44;
-
-    // 2. Surrounding vineyards, plowed farmland strip-plots & cypress/oak groves
-    for (let i = 0; i < 42; i++) {
-      const ang = (i / 42) * Math.PI * 2 + (hash2(nd.id, i, 11) - 0.5) * 0.2;
-      const rr = S * (0.88 + hash2(nd.id, i, 13) * 0.62);
-      const fx = cx + Math.cos(ang) * rr * 1.25;
-      const fy = cy + Math.sin(ang) * rr * 0.95;
-      const fw = 34 + hash2(nd.id, i, 17) * 44;
-      const fh = 18 + hash2(nd.id, i, 19) * 26;
-      ctx.save();
-      ctx.translate(fx, fy);
-      ctx.rotate(isRoman ? 0 : (ang + (hash2(nd.id, i, 23) - 0.5) * 0.5));
-      const c = hash2(nd.id, i, 29);
-      ctx.fillStyle = c > 0.66 ? "rgba(182, 160, 88, 0.45)" : (c > 0.33 ? "rgba(116, 146, 72, 0.45)" : "rgba(148, 128, 82, 0.42)");
-      ctx.fillRect(-fw / 2, -fh / 2, fw, fh);
-      ctx.strokeStyle = "rgba(74, 86, 48, 0.45)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(-fw / 2, -fh / 2, fw, fh);
-      for (let ly = -fh / 2 + 4; ly < fh / 2; ly += 4) {
-        ctx.beginPath(); ctx.moveTo(-fw / 2 + 2, ly); ctx.lineTo(fw / 2 - 2, ly); ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 3. Real OSM rivers (or historical blueprint river) in rich cartographic blue with banks
-    const drawRiv = (pts, lw) => {
-      if (!pts || pts.length < 2) return;
-      ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.strokeStyle = "#5f7052"; ctx.lineWidth = lw + 5;
-      ctx.beginPath(); ctx.moveTo(cx + pts[0][0] * S * 1.15, cy + pts[0][1] * S);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(cx + pts[i][0] * S * 1.15, cy + pts[i][1] * S);
-      ctx.stroke();
-      ctx.strokeStyle = "#4882a6"; ctx.lineWidth = lw;
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(165, 216, 240, 0.45)"; ctx.lineWidth = Math.max(2, lw * 0.3);
-      ctx.stroke();
-    };
-    if (osm && osm.rivers && osm.rivers.length) {
-      for (const rv of osm.rivers) drawRiv(rv, 11);
-    } else if (cGraph && cGraph.river && cGraph.river.length) {
-      drawRiv(cGraph.river, 18);
-    }
-
-    // 4. Connected Historic Streets (warm limestone / ochre avenues)
-    ctx.lineCap = "round"; ctx.lineJoin = "round";
-    if (osm && osm.streets && osm.streets.length) {
-      for (const pass of [0, 1]) {
-        for (const st of osm.streets) {
-          const pts = st.p;
-          if (!pts || pts.length < 2) continue;
-          const lw = st.t >= 3 ? 6.5 : (st.t === 2 ? 4.2 : 2.5);
-          ctx.strokeStyle = pass === 0 ? "rgba(62, 52, 38, 0.55)" : (st.t >= 3 ? "#e8dec2" : (st.t === 2 ? "#d8cca8" : "#c8ba94"));
-          ctx.lineWidth = pass === 0 ? lw + 1.8 : lw;
-          ctx.beginPath();
-          ctx.moveTo(cx + pts[0][0] * S * 1.15, cy + pts[0][1] * S);
-          for (let i = 1; i < pts.length; i++) ctx.lineTo(cx + pts[i][0] * S * 1.15, cy + pts[i][1] * S);
-          ctx.stroke();
-        }
-      }
-    } else {
-      // Cohesive historical grid fallback when OSM data isn't pre-fetched for this town
-      for (let g = -4; g <= 4; g++) {
-        ctx.strokeStyle = "#dcd0ae"; ctx.lineWidth = g === 0 ? 6 : 3;
-        ctx.beginPath();
-        ctx.moveTo(cx - S * 0.9, cy + g * S * 0.18); ctx.lineTo(cx + S * 0.9, cy + g * S * 0.18);
-        ctx.moveTo(cx + g * S * 0.2, cy - S * 0.8); ctx.lineTo(cx + g * S * 0.2, cy + S * 0.8);
-        ctx.stroke();
-      }
-    }
-
-    // 5. Dense Illustrated Terracotta / Slate / Timber Pitched-Roof Building Blocks (Real OSM footprints!)
-    const drawRoof = (bx, by, bw, bh, seed) => {
-      const sun = isMed
-        ? (seed > 0.5 ? "#c96a44" : "#b85936")
-        : (seed > 0.5 ? "#9c6248" : "#736b60");
-      const shad = isMed ? "#7d3a20" : "#4a3e35";
-      ctx.fillStyle = "rgba(25, 20, 12, 0.35)";
-      ctx.fillRect(bx + 2, by + 2.5, bw, bh);
-      ctx.fillStyle = sun;
-      ctx.fillRect(bx, by, bw, bh * 0.54);
-      ctx.fillStyle = shad;
-      ctx.fillRect(bx, by + bh * 0.54, bw, bh * 0.46);
-      ctx.strokeStyle = "rgba(48, 32, 20, 0.65)";
-      ctx.lineWidth = 0.7;
-      ctx.strokeRect(bx, by, bw, bh);
-    };
-    if (osm && osm.buildings && osm.buildings.length) {
-      for (let i = 0; i < osm.buildings.length; i++) {
-        const [bxn, byn, bwn, bhn] = osm.buildings[i];
-        const bx = cx + bxn * S * 1.15;
-        const by = cy + byn * S;
-        const bw = Math.max(6, bwn * S * 1.15);
-        const bh = Math.max(5, bhn * S);
-        drawRoof(bx - bw / 2, by - bh / 2, bw, bh, hash2(nd.id, i, 97));
-      }
-    } else {
-      for (let r = -3; r <= 3; r++) {
-        for (let c = -3; c <= 3; c++) {
-          if (Math.hypot(r, c) > 3.6) continue;
-          const bx = cx + c * S * 0.20 + 6, by = cy + r * S * 0.18 + 6;
-          drawRoof(bx, by, S * 0.14, S * 0.11, hash2(nd.id, r * 11 + c, 41));
-        }
-      }
-    }
-
-    // 6. Fortified Historic City Wall Circuit with Bastion Towers!
-    ctx.strokeStyle = "#4d4638"; ctx.lineWidth = 6.5;
-    ctx.beginPath(); ctx.ellipse(cx, cy, S * 0.96, S * 0.82, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = "#d9cfa8"; ctx.lineWidth = 3.2;
-    ctx.stroke();
-    for (let tw = 0; tw < 16; tw++) {
-      const a = (tw / 16) * Math.PI * 2;
-      const tx = cx + Math.cos(a) * S * 0.96, ty = cy + Math.sin(a) * S * 0.82;
-      ctx.fillStyle = "#dfd5b4"; ctx.strokeStyle = "#3f382c"; ctx.lineWidth = 1.2;
-      ctx.fillRect(tx - 4, ty - 4, 8, 8); ctx.strokeRect(tx - 4, ty - 4, 8, 8);
-    }
-
-    // 7. Clean Historical Landmark Labels (if city_graphs blueprint exists)
-    if (cGraph && cGraph.nodes) {
-      ctx.font = "700 11.5px Inter, system-ui, sans-serif";
-      for (const ln of cGraph.nodes) {
-        if (ln.kind === "home" || ln.kind === "field") continue;
-        const lx = cx + ln.x * S * 0.92, ly = cy + ln.y * S * 0.78;
-        ctx.fillStyle = "#fef3c7"; ctx.strokeStyle = "#1c1917"; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "rgba(18, 16, 12, 0.82)";
-        ctx.fillText(ln.label, lx + 8, ly + 4);
-        ctx.fillStyle = "#fef3c7";
-        ctx.fillText(ln.label, lx + 7, ly + 3);
-      }
-    }
-
-    // 8. Cartographic Scale Bar (~1 km)
-    ctx.fillStyle = "rgba(20, 24, 18, 0.85)";
-    ctx.fillRect(16, H - 38, 130, 24);
-    ctx.strokeStyle = "#d9cfa8"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(26, H - 22); ctx.lineTo(106, H - 22); ctx.stroke();
-    ctx.fillStyle = "#f3ebd3"; ctx.font = "600 10px Inter, system-ui, sans-serif";
-    ctx.fillText("~1 km · True Scale", 26, H - 26);
   }
 
   updateLegend() {
@@ -12995,60 +12855,9 @@ class AtlasApp {
 
   updateChronicle(force = false) {
     if (!force && this.pinnedInsp) return;
-    const el = document.getElementById("inspContent");
-    const titleEl = document.getElementById("inspPanelTitle");
-    if (!el) return;
-    if (titleEl) titleEl.textContent = "CHRONICLE & FORCES";
-    const yr = this.getCurrentYear();
-    const verb = this.chronicleVerbosity || "normal";
-    const events = [
-      [-70000, -45000, "Migration", "Out of Africa Dispersals", "Coastal rafts & inland corridors seed Eurasia & Sahul.", "Anatomically modern humans expand along the Red Sea, southern Arabian/Indian intertidal zones, and Levantine corridor, branching into early East Asian, Papuan/Sahul, and West Eurasian founder populations."],
-      [-12000,  -5000, "Climate",   "Green Sahara & Neolithic Farming", "Anatolian farmers & Saharan pastoralists seed permanent villages.", "Holocene wet-phase networks span the Green Sahara while Anatolian Neolithic farmers expand dendritically across Europe and the Fertile Crescent, leaving persistent green-tinted settlement substrates."],
-      [ -4500,  -2200, "Migration", "Yamnaya Steppe & Indo-European Expansion", "Horse-riding pastoralists intermix with Neolithic Europe & Iran.", "Steppe pressure catalyzes early walled towns and large-scale state formation across the Fertile Crescent, while Yamnaya admixture blends with Neolithic farmers across Europe and Central Asia."],
-      [ -3000,  -1400, "Statehood", "Bronze Age Cradles (Sumer, Egypt, Indus, Erlitou)", "First literate urban networks emerge along great river valleys.", "Cuneiform, hieroglyphs, bronze metallurgy, and long-distance tin/lapis trade establish the earliest persistent polity networks in Mesopotamia, the Nile, the Indus, and the Yellow River."],
-      [ -1350,   -920, "Pulse",     "Twin-Wing Fertile Crescent -> Tyre", "Northern Mesopotamia & Southern Nile wings power up Tyre.", "Golden convergent beams show Late Bronze Age capital, literacy, and maritime demand from Assyria, Babylon, Anatolia, and New Kingdom Egypt pouring into Tyre right before the 10th c. BCE Phoenician expansion."],
-      [ -1000,   -600, "Expansion", "Phoenician Mediterranean Network", "Alphabet & purple-dye maritime colonies link Levant to Iberia.", "Tyre and Sidon project coastal nodes across Cyprus, Crete, North Africa (Carthage), Sicily, and Iberia, carrying the consonantal alphabet westward."],
-      [  -920,   -520, "Pulse",     "Eastern Mediterranean -> Greece", "Egypt, Tyre, Anatolia & coastal N. Africa converge into Greece.", "Carthage's southern-Med input flows clockwise to Egypt, joining Levantine and Anatolian streams pouring through Ionia into Athens and powering Classical Greece."],
-      [  -620,   -140, "Letters",   "Greek Polis & Hellenistic Republic of Letters", "Koine Greek ricochet across Miletus, Athens, Syracuse & Alexandria.", "Shared literary Greek creates low-friction intellectual ricochet (Thales, Plato, Aristotle, Archimedes, Euclid), culminating in the Library of Alexandria."],
-      [  -380,   1500, "Letters",   "Indian Sanskrit / Prakrit / Tamil Ecumene", "Internal network ricochet across Uttarapatha & Dakshinapatha.", "Major hubs from Takshashila and Nalanda to Ujjain, Kanchipuram, and Kerala exchange grammar (Panini), zero & decimal positional math (Aryabhata, Brahmagupta), surgery, and calculus."],
-      [  -330,    260, "Exchange",  "Greece <-> India Bilateral Exchange", "Gandhara, Bactria & Alexandria bridge Mediterranean and South Asia.", "Hellenistic and Indian scholars exchange astronomy (Yavanajataka), Greco-Buddhist sculpture, and philosophical skepticism across Ai-Khanoum and Takshashila."],
-      [  -320,     10, "Pulse",     "Greek World -> Rome Transduction", "Greek, Hellenistic & Magna Graecia nodes surge directly into Rome.", "Rear Greek nodes light up first and shoot through Athens, triggering forward Sicilian/Magna Graecia nodes at closest approach before fading back-first as Rome powers up into an omnidirectional empire."],
-      [  -220,   1600, "Letters",   "Sinosphere Civilisation-State (Wenyan)", "Multi-lingual China unified by script + Korea & Japan peers.", "Regional bands show China's internal diversity (North/Steppe, Jiangnan Wu-Yue, Chu/Shu, Lingnan) unified by Literary Chinese, exchanging paper, printing, and compass tech with Korea (Jikji metal type) and Japan."],
-      [  -580,   1948, "Diaspora",  "Jewish Diaspora High-Literacy Micro-Strands", "Delicate indigo-silver threads trace cross-border Hebrew Responsa.", "Near-universal male literacy and long-distance scholarly/kinship networks link Jerusalem, Babylon (Talmud), Cairo (Geniza/Maimonides), Cordoba, Troyes (Rashi), Amsterdam, Vilnius, and New York across empires."],
-      [   100,    880, "Exchange",  "India <-> China Buddhist & Scientific Exchange", "Overland Silk Road & maritime links carry sutras, math & paper.", "Monk-scholars like Faxian, Kumarajiva, and Xuanzang translate thousands of Sanskrit texts at Dunhuang and Chang'an while exchanging Indian astronomy/medicine with Chinese papermaking and silk."],
-      [   250,   1120, "Pulse",     "Indianization of Southeast Asia", "South & East Indian nodes project script, law & architecture east.", "Maritime saffron-gold beams carry Sanskrit/Pallava script, Hindu-Buddhist statecraft, and temple architecture into Srivijaya, Angkor, and Java."],
-      [   670,   1180, "Pulse",     "Islamic Golden Age & House of Wisdom", "China (red), India (gold) & Byzantium (purple) converge on Baghdad.", "Starting in Umayyad Damascus and peaking in Abbasid Baghdad, every producing hub across China, India, and Byzantium fires polity-colored beams into the Translation Movement (Al-Jabr, Optics, Ibn Sina)."],
-      [  1380,   1570, "Pulse",     "Byzantine & Al-Andalus -> Renaissance", "Greek scholars & Toledo translations pour into Florence & Venice.", "Fleeing Byzantine scholars and Iberian Latin translations converge onto Florence and Venice, igniting Renaissance humanism, perspective, and classical revival."],
-      [  1495,   1660, "Chokepoint","Portuguese Cape Route Drains Silk Road", "Oceanic bypass around Africa siphons trade out of Middle East.", "A bright cyan-gold oceanic wavefront sweeps from Malacca and Goa around the Cape of Good Hope to Lisbon while the overland Silk Road dims and drains southward."],
-      [  1520,   1780, "Letters",   "European Republic of Letters", "Print & Latin correspondence converge onto Paris, Leiden & London.", "Internal network ricochet across Europe culminates in Galileo, Descartes, Kepler, Huygens, and Newton converging onto the Paris–Leiden–London scientific axis."],
-      [  1835,   1952, "Hegemony",  "British Empire Zenith & Suez Chokepoint", "Colonial tentacles siphon through Aden, Suez & Gibraltar -> London.", "Imperial sea-lanes channel Indian, Asian, and African resources through the Suez chokepoint into London, while London projects capital westward across the Atlantic to New York."],
-      [  1935,   2025, "Balance",   "North Atlantic Metapolity & Rimland Flanks", "Blazing London <-> NYC spine projects to Israel & Japan.", "As British colonial tentacles weaken, a bright transatlantic core radiates into the Americas and Eurasia while projecting maritime force into Israel and Japan, balanced by Moscow during the Cold War (1946–1991)."],
-    ];
-    const active = events.filter((e) => yr >= e[0] && yr <= e[1]);
-    const fmtY = (y) => y < 0 ? `${Math.abs(y)} BCE` : `${y} CE`;
-    const badgeCol = { Migration: "#86efac", Climate: "#6ee7b7", Statehood: "#fde68a", Pulse: "#93c5fd", Expansion: "#fcd34d", Letters: "#c4b5fd", Exchange: "#fdba74", Diaspora: "#bfdbfe", Chokepoint: "#67e8f9", Hegemony: "#fca5a5", Balance: "#93c5fd" };
-    let html = "";
-    if (!active.length) {
-      html = `<div style="opacity:0.75;font-size:11px;">Scrub or press Play to watch civilisational networks, migrations, and knowledge pulses unfold. Hover any city to inspect it.</div>`;
-    } else {
-      for (let i = 0; i < active.length; i++) {
-        const [y0, y1, cat, title, normTxt, detTxt] = active[i];
-        const bc = badgeCol[cat] || "#cbd5e1";
-        html += `<div style="margin-bottom:6px;padding:5px 7px;border-radius:6px;background:rgba(15,23,36,0.62);border-left:2.5px solid ${bc};">`;
-        html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">`;
-        html += `<span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:${bc};">${cat}</span>`;
-        html += `<span style="font-size:9px;color:#94a3b8;">${fmtY(y0)} – ${fmtY(y1)}</span>`;
-        html += `</div>`;
-        html += `<div style="font-size:11px;font-weight:650;color:#f1f5f9;margin-top:1px;">${title}</div>`;
-        if (verb === "normal") {
-          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:2px;line-height:1.35;">${normTxt}</div>`;
-        } else if (verb === "detailed") {
-          html += `<div style="font-size:10px;color:#cbd5e1;margin-top:3px;line-height:1.4;">${detTxt}</div>`;
-        }
-        html += `</div>`;
-      }
+    if (window.WHA_CHRONICLE) {
+      window.WHA_CHRONICLE.renderInto(this, document.getElementById("inspContent"), document.getElementById("inspPanelTitle"));
     }
-    el.innerHTML = html;
   }
 
   setTime(idx) {
@@ -13300,9 +13109,11 @@ class AtlasApp {
         }
         document.getElementById("simControls").style.display = "none";
         this.mode = nextMode;
-        this.setTime(this.mode === "prehistory" ? 8 : (this.mode === "polities" ? 0 : 0));
+        this.pinnedInsp = null;
+        this.setTime(this.mode === "prehistory" ? 8 : (this.mode === "polities" ? this.timeIdx : 0));
         this.updateLegend();
-        this.jumpTo(this.mode === "prehistory" ? "world" : (this.mode === "plague" ? "europe" : "ca"));
+        this.updateChronicle(true);
+        if (this.mode === "plague") this.jumpTo("europe");
       });
     });
 
