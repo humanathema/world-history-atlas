@@ -8343,7 +8343,6 @@ class AtlasApp {
       this.drawHinterlandAndNomadClusters(this.ctx, W, H);
       this.drawKnowledgeAndResourceFlows(this.ctx, W, H);
       this.drawLiveForcePulses(this.ctx, W, H);
-    if (window.MorphoPixelEngine) window.MorphoPixelEngine.drawMicroSettlements(this, this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
@@ -9474,7 +9473,6 @@ class AtlasApp {
     this.staticFrameKey = staticKey;
     this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
     this.drawLiveForcePulses(this.ctx, W, H);
-    if (window.MorphoPixelEngine) window.MorphoPixelEngine.drawMicroSettlements(this, this.ctx, W, H);
     this.drawConquestTendrils(this.ctx, W, H);
 
     // Update scale badge
