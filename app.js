@@ -1670,6 +1670,36 @@ class AtlasApp {
 
     const globalBackbone = this.canonicalBackbone || [];
     const edgeOnYr = this.edgeOnYr;
+    // Fast Union-Find over currently established OVERLAND edges (<0.2ms):
+    // Any sea-route whose endpoints are now connected overland demotes from a solid primary link
+    // to a subtle dashed maritime route that fades out as you zoom in (zero clutter once roads close the ring!)
+    const Nuf = this.world.nodes.length;
+    const ufPar = new Int32Array(Nuf);
+    for (let i = 0; i < Nuf; i++) ufPar[i] = i;
+    const ufFind = (x) => {
+      let r = x;
+      while (ufPar[r] !== r) r = ufPar[r];
+      while (ufPar[x] !== r) { const nx = ufPar[x]; ufPar[x] = r; x = nx; }
+      return r;
+    };
+    for (let bi = 0; bi < globalBackbone.length; bi++) {
+      const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
+      if (onYr > yr) continue;
+      const e = globalBackbone[bi][0];
+      if (!e[3]) {
+        const ru = ufFind(e[0]), rv = ufFind(e[1]);
+        if (ru !== rv) ufPar[ru] = rv;
+      }
+    }
+    const seaOverlandRedundant = new Set();
+    for (let bi = 0; bi < globalBackbone.length; bi++) {
+      const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
+      if (onYr > yr) continue;
+      const e = globalBackbone[bi][0];
+      if (e[3] && ufFind(e[0]) === ufFind(e[1])) seaOverlandRedundant.add(e._idx);
+    }
+    this._seaOverlandRedundant = seaOverlandRedundant;
+
     for (let bi = 0; bi < globalBackbone.length; bi++) {
       const [e, , empW] = globalBackbone[bi];
       const u = e[0], v = e[1], days = e[2], isSea = e[3];
@@ -3027,24 +3057,30 @@ class AtlasApp {
       // Rendered with crisp dark casing + softened establishing lineage color (~0.60x active trunk weight) so they remain
       // unmistakably visible over BOTH desert sand and forest, and re-light at full intensity when a successor polity expands!
       const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && z >= 6.0 && !!this.histRoads);
+      const seaRedSet = this._seaOverlandRedundant;
+      const seaRedFade = z <= 4.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 4.5) / 3.5); // Fades out cleanly by z=8x!
       if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
         const estByCol = new Map();
+        const estSeaRedByCol = new Map();
         for (let i = 0; i < cache.persistentEstablished.length; i++) {
           const item = cache.persistentEstablished[i];
           const e = Array.isArray(item[0]) ? item[0] : item;
           const initPid = Array.isArray(item[0]) ? item[1] : 0;
+          const isRedSea = Boolean(e[3] && seaRedSet && seaRedSet.has(e._idx));
+          if (isRedSea && seaRedFade <= 0.02) continue;
           const nu = this.world.nodes[e[0]];
           const pNameE = (initPid > 0 && this.world.polities[initPid]) ? this.world.polities[initPid].name : "";
           const baseRgb = (initPid > 0 && isCenters)
             ? this.getLineageColor(initPid, pNameE, nu ? nu.lon : 40, nu ? nu.lat : 34)
             : [212, 184, 128];
-          // Soften gently (~20% toward warm slate) while keeping bold solid continuity across land & sea!
+          // Soften gently (~20% toward warm slate) while keeping bold solid continuity across land & primary bridges!
           const sr = Math.round(baseRgb[0] * 0.80 + 38);
           const sg = Math.round(baseRgb[1] * 0.80 + 36);
           const sb = Math.round(baseRgb[2] * 0.80 + 34);
           const cKey = `${sr},${sg},${sb}`;
-          if (!estByCol.has(cKey)) estByCol.set(cKey, []);
-          estByCol.get(cKey).push(e);
+          const targetMap = isRedSea ? estSeaRedByCol : estByCol;
+          if (!targetMap.has(cKey)) targetMap.set(cKey, []);
+          targetMap.get(cKey).push(e);
         }
         const estFade = hasRealPhysNet0 ? Math.max(0.48, 0.88 - Math.max(0, (z - 6.0) / 8.0) * 0.35) : 0.94;
         const lwE = Math.max(1.60, Math.min(2.40, 1.65 * zScale));
@@ -3058,6 +3094,17 @@ class AtlasApp {
           ctx.lineWidth = lwE;
           ctx.strokeStyle = `rgba(${cKey}, ${(0.82 * baseAlpha * estFade).toFixed(2)})`;
           ctx.stroke();
+        }
+        if (seaRedFade > 0.02) {
+          ctx.setLineDash([4, 5]);
+          const lwRS = Math.max(0.75, Math.min(1.25, 0.85 * zScale));
+          for (const [cKey, list] of estSeaRedByCol.entries()) {
+            if (!traceSmoothEdges(list)) continue;
+            ctx.lineWidth = lwRS;
+            ctx.strokeStyle = `rgba(${cKey}, ${(0.34 * baseAlpha * estFade * seaRedFade).toFixed(2)})`;
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
         }
       }
       if (!hasRealPhysNet0 && z <= 6.0 && cache.persistentBase && cache.persistentBase.length && this.netWeight > 0.05 && traceSmoothEdges(cache.persistentBase)) {
@@ -3164,27 +3211,44 @@ class AtlasApp {
           ctx.fill();
         }
 
-        // 2. Established Maritime Polity Links — SOLID, STRONG, CONTINUOUS polity trunks (dashed ONLY during growth!)
-        if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
-          const lwSea = Math.max(2.15, Math.min(3.50, 2.25 * zScale * wBoost));
-          if (caseMul > 0.08) {
-            ctx.lineWidth = lwSea + 2.8;
-            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * caseMul).toFixed(2)})`;
-            ctx.stroke();
+        // 2. Established Maritime Polity Links:
+        //    - Primary island/overseas bridges (no overland path): SOLID, STRONG polity trunks!
+        //    - Redundant sea-routes (once overland roads connect the same endpoints): subtle dashed lines that fade out by z=8x!
+        if (net.seaEdges.length) {
+          const seaPrimary = [], seaRedundant = [];
+          for (let i = 0; i < net.seaEdges.length; i++) {
+            const se = net.seaEdges[i];
+            if (seaRedSet && seaRedSet.has(se._idx)) seaRedundant.push(se);
+            else seaPrimary.push(se);
           }
-          ctx.lineWidth = lwSea;
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.95 * alphaMul).toFixed(2)})`;
-          ctx.stroke();
-          if (braidRgb && roadMix < 0.45) {
-            const strS = braidRgb[3] ?? 0.65;
-            const secWS = Math.max(1.15, lwSea * (0.34 + 0.30 * strS));
-            const offS = (lwSea + secWS) * 0.44;
-            ctx.save();
-            ctx.translate(offS, offS);
-            ctx.lineWidth = secWS;
-            ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.90 * alphaMul).toFixed(2)})`;
+          if (seaPrimary.length && traceSmoothEdges(seaPrimary)) {
+            const lwSea = Math.max(2.15, Math.min(3.50, 2.25 * zScale * wBoost));
+            if (caseMul > 0.08) {
+              ctx.lineWidth = lwSea + 2.8;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * caseMul).toFixed(2)})`;
+              ctx.stroke();
+            }
+            ctx.lineWidth = lwSea;
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.95 * alphaMul).toFixed(2)})`;
             ctx.stroke();
-            ctx.restore();
+            if (braidRgb && roadMix < 0.45) {
+              const strS = braidRgb[3] ?? 0.65;
+              const secWS = Math.max(1.15, lwSea * (0.34 + 0.30 * strS));
+              const offS = (lwSea + secWS) * 0.44;
+              ctx.save();
+              ctx.translate(offS, offS);
+              ctx.lineWidth = secWS;
+              ctx.strokeStyle = `rgba(${braidRgb[0]}, ${braidRgb[1]}, ${braidRgb[2]}, ${(0.90 * alphaMul).toFixed(2)})`;
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          if (seaRedundant.length && seaRedFade > 0.02 && traceSmoothEdges(seaRedundant)) {
+            ctx.setLineDash([4, 5]);
+            ctx.lineWidth = Math.max(0.85, Math.min(1.35, 0.92 * zScale * wBoost));
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.40 * alphaMul * seaRedFade).toFixed(2)})`;
+            ctx.stroke();
+            ctx.setLineDash([]);
           }
         }
 
@@ -3435,19 +3499,34 @@ class AtlasApp {
           const rawB = cache.rgbByPid.get(pv) || [220, 180, 120];
           const rgbA = getStyleRgb(pu, rawA, nu.lon, nu.lat) || rawA;
           const rgbB = getStyleRgb(pv, rawB, nv.lon, nv.lat) || rawB;
-          const lwC = Math.max(1.85, Math.min(3.4, (1.75 + Math.min(1.5, Math.pow(Math.max(1, grav), 0.30) * 0.48)) * zScale));
+          const isRedCb = Boolean(e[3] && seaRedSet && seaRedSet.has(e._idx));
+          if (isRedCb && seaRedFade <= 0.02) continue;
+          const lwC = isRedCb
+            ? Math.max(0.85, Math.min(1.35, 0.92 * zScale))
+            : Math.max(1.85, Math.min(3.4, (1.75 + Math.min(1.5, Math.pow(Math.max(1, grav), 0.30) * 0.48)) * zScale));
           if (traceSmoothEdges([e])) {
-            if (baseCaseA > 0.08) {
-              ctx.lineWidth = lwC + 2.4;
-              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.80 * baseCaseA).toFixed(2)})`;
+            if (isRedCb) {
+              ctx.setLineDash([4, 5]);
+              const grad = ctx.createLinearGradient(ux, uy, vx, vy);
+              grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.40 * aMul * seaRedFade).toFixed(2)})`);
+              grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.40 * aMul * seaRedFade).toFixed(2)})`);
+              ctx.lineWidth = lwC;
+              ctx.strokeStyle = grad;
+              ctx.stroke();
+              ctx.setLineDash([]);
+            } else {
+              if (baseCaseA > 0.08) {
+                ctx.lineWidth = lwC + 2.4;
+                ctx.strokeStyle = `rgba(6, 10, 16, ${(0.80 * baseCaseA).toFixed(2)})`;
+                ctx.stroke();
+              }
+              const grad = ctx.createLinearGradient(ux, uy, vx, vy);
+              grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.94 * aMul).toFixed(2)})`);
+              grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.94 * aMul).toFixed(2)})`);
+              ctx.lineWidth = lwC;
+              ctx.strokeStyle = grad;
               ctx.stroke();
             }
-            const grad = ctx.createLinearGradient(ux, uy, vx, vy);
-            grad.addColorStop(0.0, `rgba(${rgbA[0]}, ${rgbA[1]}, ${rgbA[2]}, ${(0.94 * aMul).toFixed(2)})`);
-            grad.addColorStop(1.0, `rgba(${rgbB[0]}, ${rgbB[1]}, ${rgbB[2]}, ${(0.94 * aMul).toFixed(2)})`);
-            ctx.lineWidth = lwC;
-            ctx.strokeStyle = grad;
-            ctx.stroke();
           }
         }
       }
