@@ -3739,6 +3739,7 @@ class AtlasApp {
           if (!nu || !nv) continue;
           const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
           const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
+          if (!Number.isFinite(ux) || !Number.isFinite(uy) || !Number.isFinite(vx) || !Number.isFinite(vy)) continue;
           if ((ux < -90 && vx < -90) || (ux > W + 90 && vx > W + 90) || (uy < -90 && vy < -90) || (uy > H + 90 && vy > H + 90)) continue;
           if (Math.hypot(vx - ux, vy - uy) > maxJump || Math.hypot(vx - ux, vy - uy) < 1.0) continue;
           const isHovEdge = this.hoverPolity > 0 && (pu === this.hoverPolity || pv === this.hoverPolity);
@@ -3844,13 +3845,15 @@ class AtlasApp {
           if (curYrNet >= -750 && curYrNet <= -330 && z <= 9.0) {
             const [ax, ay] = this.projToScreen(...this.latLonToProj(37.9, 25.0));
             const [bx, by] = this.projToScreen(...this.latLonToProj(37.9, 28.2));
-            const aRad = Math.max(24, Math.min(180, Math.hypot(bx - ax, by - ay) * 1.15));
-            const aGrad = ctx.createRadialGradient(ax, ay, aRad * 0.1, ax, ay, aRad);
-            aGrad.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, ${(0.20 * nodeFade).toFixed(3)})`);
-            aGrad.addColorStop(0.6, `rgba(${ar}, ${ag}, ${ab}, ${(0.09 * nodeFade).toFixed(3)})`);
-            aGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.0)`);
-            ctx.fillStyle = aGrad;
-            ctx.beginPath(); ctx.arc(ax, ay, aRad, 0, Math.PI * 2); ctx.fill();
+            if (Number.isFinite(ax) && Number.isFinite(ay) && Number.isFinite(bx) && Number.isFinite(by)) {
+              const aRad = Math.max(24, Math.min(180, Math.hypot(bx - ax, by - ay) * 1.15));
+              const aGrad = ctx.createRadialGradient(ax, ay, aRad * 0.1, ax, ay, aRad);
+              aGrad.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, ${(0.20 * nodeFade).toFixed(3)})`);
+              aGrad.addColorStop(0.6, `rgba(${ar}, ${ag}, ${ab}, ${(0.09 * nodeFade).toFixed(3)})`);
+              aGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.0)`);
+              ctx.fillStyle = aGrad;
+              ctx.beginPath(); ctx.arc(ax, ay, aRad, 0, Math.PI * 2); ctx.fill();
+            }
           }
           // Briefly eclipse extraneous dashed sea-arcs at macro/regional zoom during peak transduction pulses (non-overlapping!)
           let _rEcl = 0.0;
@@ -4907,6 +4910,7 @@ class AtlasApp {
   }
 
   projToScreen(px, py) {
+    if (!Number.isFinite(px) || !Number.isFinite(py) || px < -50000 || py < -50000) return [NaN, NaN];
     const cx = this.canvas.width * 0.5, cy = this.canvas.height * 0.5;
     let sx = cx + (px - this.camX) * this.zoom;
     let sy = cy + (py - this.camY) * this.zoom;
@@ -7388,6 +7392,20 @@ class AtlasApp {
     const anyActive = (curYrNet >= -650 && curYrNet <= 2020) || (eRelay1 + eRelay2 + eRelay3 + eUmayyad + eIslam + eCaroling + eRenaiss + eCape + eFrench + eBritish + eScramble + eAtlantic + eIsrael + eHeartlnd) > 0.02;
     if (!anyActive) return;
 
+    // Clip all 3D Globe force-field curves & halos strictly to the globe disk so no Bezier bulge or halo ever spills into space!
+    let globeClipped = false;
+    if (this.projection === "globe") {
+      const [gCx, gCy] = this.projToScreen(this.cols * 0.5, this.rows * 0.5);
+      const [gRx] = this.projToScreen(this.cols * 0.5 + this.rows * 0.46, this.rows * 0.5);
+      if (Number.isFinite(gCx) && Number.isFinite(gRx)) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(gCx, gCy, Math.abs(gRx - gCx) + 1.5, 0, Math.PI * 2);
+        ctx.clip();
+        globeClipped = true;
+      }
+    }
+
     const wNodes = this.world.nodes || [];
     const evalBez = (x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t) => {
       const mt = 1 - t;
@@ -7442,11 +7460,11 @@ class AtlasApp {
       if (glow <= 0.04) return;
       const [mx, my] = this.projToScreen(...this.latLonToProj(lat, lon));
       if (!Number.isFinite(mx) || mx < -60 || mx > W + 60 || my < -60 || my > H + 60) return;
-      const rad = Math.max(12, Math.min(34, (13 + 12 * glow) * zScale));
+      const rad = Math.max(9, Math.min(24, (9 + 8.5 * glow) * zScale));
       ctx.save();
       const gM = ctx.createRadialGradient(mx, my, rad * 0.12, mx, my, rad);
-      gM.addColorStop(0.0, `rgba(255, 252, 240, ${(0.82 * glow * spFade).toFixed(3)})`);
-      gM.addColorStop(0.42, `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.44 * glow * spFade).toFixed(3)})`);
+      gM.addColorStop(0.0, `rgba(255, 252, 240, ${(0.44 * glow * spFade).toFixed(3)})`);
+      gM.addColorStop(0.45, `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.24 * glow * spFade).toFixed(3)})`);
       gM.addColorStop(1.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.0)`);
       ctx.fillStyle = gM;
       ctx.beginPath(); ctx.arc(mx, my, rad, 0, Math.PI * 2); ctx.fill();
@@ -7462,7 +7480,7 @@ class AtlasApp {
 
     // Helper A: Batched 60fps Sequential Closest-Approach City-Node Ignition + Growing Bezier Arms!
     // ZERO per-node CanvasGradient allocations -> 30x faster, butter-smooth 60fps!
-    const drawEnergyFilaments = (waveObj, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn, dirMode = "west") => {
+    const drawEnergyFilaments = (waveObj, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn, dirMode = "west", intensity = 1.0) => {
       const isNum = typeof waveObj === "number";
       const env = isNum ? waveObj : waveObj.env;
       const wHead = isNum ? 1.0 : waveObj.head;
@@ -7522,6 +7540,7 @@ class AtlasApp {
         }
         let cp1x, cp1y, cp2x, cp2y;
         const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
+        if (!Number.isFinite(xt) || !Number.isFinite(yt)) continue;
         if (isOut) {
           const tdx = xt - x0, tdy = yt - y0, tLen = Math.hypot(tdx, tdy) || 1;
           cp1x = x0 + (tdx / tLen) * dist * 0.42; cp1y = y0 + (tdy / tLen) * dist * 0.42;
@@ -7555,32 +7574,33 @@ class AtlasApp {
           }
         }
       }
-      // 2 silky light passes: shared blue-green/indigo energy sheen + civilisational inner silk flare!
-      ctx.lineWidth = lwFil * 3.4;
-      ctx.strokeStyle = `rgba(116, 206, 224, ${(0.11 * env * spFade).toFixed(3)})`;
+      // 2 silky light passes: restrained translucent energy sheen + civilisational inner silk (keeps polities legible!)
+      const intM = Math.max(0.2, Math.min(1.15, intensity));
+      ctx.lineWidth = lwFil * 3.0;
+      ctx.strokeStyle = `rgba(116, 206, 224, ${(0.055 * env * spFade * intM).toFixed(3)})`;
       ctx.stroke();
-      ctx.lineWidth = lwFil * 1.7;
-      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.22 * env * spFade).toFixed(3)})`;
+      ctx.lineWidth = lwFil * 1.5;
+      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.13 * env * spFade * intM).toFixed(3)})`;
       ctx.stroke();
       ctx.lineWidth = lwFil;
-      ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.62 * env * spFade).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.38 * env * spFade * intM).toFixed(3)})`;
       ctx.stroke();
       // Soft radiant light-bloom on each shining city node (ZERO black outlines, ZERO hard circles!)
       if (litPts.length) {
-        const glowR = Math.max(3.6, Math.min(8.5, (3.4 + Math.log1p(z) * 1.35) * zSlim));
-        const coreR = Math.max(1.2, Math.min(2.6, 1.35 * zSlim));
+        const glowR = Math.max(3.0, Math.min(7.0, (2.8 + Math.log1p(z) * 1.1) * zSlim));
+        const coreR = Math.max(1.0, Math.min(2.1, 1.15 * zSlim));
         // Outer soft luminous halo (batched)
-        ctx.fillStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.16 * env * spFade).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.09 * env * spFade * intM).toFixed(3)})`;
         ctx.beginPath();
         for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + glowR, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], glowR, 0, Math.PI * 2); }
         ctx.fill();
         // Mid soft radiance
-        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.34 * env * spFade).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.20 * env * spFade * intM).toFixed(3)})`;
         ctx.beginPath();
         for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + glowR * 0.52, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], glowR * 0.52, 0, Math.PI * 2); }
         ctx.fill();
         // Pure white-tinted starlight pinpoint core
-        ctx.fillStyle = `rgba(255, 253, 246, ${(0.88 * env * spFade).toFixed(2)})`;
+        ctx.fillStyle = `rgba(255, 253, 246, ${(0.56 * env * spFade * intM).toFixed(2)})`;
         ctx.beginPath();
         for (let i = 0; i < litPts.length; i++) { ctx.moveTo(litPts[i][0] + coreR, litPts[i][1]); ctx.arc(litPts[i][0], litPts[i][1], coreR, 0, Math.PI * 2); }
         ctx.fill();
@@ -7614,10 +7634,14 @@ class AtlasApp {
       for (let k = 0; k < slicedLL.length; k++) {
         const [sx, sy] = this.projToScreen(...this.latLonToProj(slicedLL[k][0], slicedLL[k][1]));
         if (Number.isFinite(sx) && Number.isFinite(sy)) pts.push([sx, sy]);
+        else pts.push(null); // Break run cleanly when crossing to the far hemisphere of 3D Globe!
       }
-      if (pts.length < 2) return;
       const runs = [[]];
       for (let k = 0; k < pts.length; k++) {
+        if (!pts[k]) {
+          if (runs[runs.length - 1].length > 0) runs.push([]);
+          continue;
+        }
         const curR = runs[runs.length - 1];
         if (curR.length > 0) {
           const prev = curR[curR.length - 1];
@@ -7629,8 +7653,8 @@ class AtlasApp {
         curR.push(pts[k]);
       }
       const isDrain = !!opts.drain;
-      const lwBase = Math.max(0.85, Math.min(3.1, (0.85 + 1.15 * env) * wMul * zScale * (z <= 1.8 ? 0.62 : 0.80)));
-      const alpha = Math.min(0.84, (isDrain ? 0.48 : 0.72) * env * spFade);
+      const lwBase = Math.max(0.80, Math.min(2.8, (0.80 + 1.05 * env) * wMul * zScale * (z <= 1.8 ? 0.60 : 0.76)));
+      const alpha = Math.min(0.68, (isDrain ? 0.38 : 0.52) * env * spFade);
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -7667,26 +7691,26 @@ class AtlasApp {
           // 1. Wide outward blue-green / teal energy sheen uniting all streams into one shared medium
           if (env > 0.12) {
             traceSmooth();
-            ctx.lineWidth = lwBase * 4.4;
-            ctx.strokeStyle = `rgba(104, 210, 224, ${(0.12 * env * spFade).toFixed(3)})`;
+            ctx.lineWidth = lwBase * 3.8;
+            ctx.strokeStyle = `rgba(104, 210, 224, ${(0.055 * env * spFade).toFixed(3)})`;
             ctx.stroke();
-            ctx.lineWidth = lwBase * 2.4;
-            ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
+            ctx.lineWidth = lwBase * 2.1;
+            ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.10 * env * spFade).toFixed(3)})`;
             ctx.stroke();
           }
           // 2. Smooth translucent civilisational-color body gradient (blending seamlessly with tributaries!)
           traceSmooth();
           const gC = ctx.createLinearGradient(pA[0], pA[1], pB[0], pB[1]);
-          gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart ? 0.36 : 0.74)).toFixed(2)})`);
-          gC.addColorStop(0.55, `rgba(${Math.round((c0[0]+c1[0])*0.5)}, ${Math.round((c0[1]+c1[1])*0.5)}, ${Math.round((c0[2]+c1[2])*0.5)}, ${(alpha * 0.88).toFixed(2)})`);
-          gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.42 : 0.92)).toFixed(2)})`);
+          gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart ? 0.34 : 0.70)).toFixed(2)})`);
+          gC.addColorStop(0.55, `rgba(${Math.round((c0[0]+c1[0])*0.5)}, ${Math.round((c0[1]+c1[1])*0.5)}, ${Math.round((c0[2]+c1[2])*0.5)}, ${(alpha * 0.84).toFixed(2)})`);
+          gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.40 : 0.88)).toFixed(2)})`);
           ctx.lineWidth = lwBase;
           ctx.strokeStyle = gC;
           ctx.stroke();
           // 3. Soft warm civilisational central flare (NOT a harsh white lightsaber core!)
           if (env > 0.24 && !opts.noCore) {
-            ctx.lineWidth = Math.max(0.65, lwBase * 0.34);
-            ctx.strokeStyle = `rgba(${Math.min(255, c0[0] + 60)}, ${Math.min(255, c0[1] + 55)}, ${Math.min(255, c0[2] + 65)}, ${(0.48 * env * spFade).toFixed(2)})`;
+            ctx.lineWidth = Math.max(0.60, lwBase * 0.30);
+            ctx.strokeStyle = `rgba(${Math.min(255, c0[0] + 55)}, ${Math.min(255, c0[1] + 50)}, ${Math.min(255, c0[2] + 60)}, ${(0.30 * env * spFade).toFixed(2)})`;
             ctx.stroke();
           }
         }
@@ -7696,16 +7720,16 @@ class AtlasApp {
           const [cLa, cLo, cR = 4.2] = opts.chokepoints[ci];
           const [cx, cy] = this.projToScreen(...this.latLonToProj(cLa, cLo));
           if (!Number.isFinite(cx) || cx < -30 || cx > W + 30 || cy < -30 || cy > H + 30) continue;
-          const rad = Math.max(3.0, Math.min(8.5, cR * zScale));
-          const gCh = ctx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 2.4);
-          gCh.addColorStop(0.0, `rgba(255, 252, 238, ${(0.72 * env * spFade).toFixed(3)})`);
-          gCh.addColorStop(0.45, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.38 * env * spFade).toFixed(3)})`);
+          const rad = Math.max(2.6, Math.min(6.8, cR * 0.82 * zScale));
+          const gCh = ctx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 2.1);
+          gCh.addColorStop(0.0, `rgba(255, 252, 238, ${(0.42 * env * spFade).toFixed(3)})`);
+          gCh.addColorStop(0.45, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.22 * env * spFade).toFixed(3)})`);
           gCh.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.0)`);
           ctx.fillStyle = gCh;
-          ctx.beginPath(); ctx.arc(cx, cy, rad * 2.4, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = `rgba(255, 252, 240, ${(0.88 * env * spFade).toFixed(2)})`;
-          ctx.lineWidth = 1.25;
-          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.72, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 2.1, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = `rgba(255, 252, 240, ${(0.55 * env * spFade).toFixed(2)})`;
+          ctx.lineWidth = 1.05;
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.68, 0, Math.PI * 2); ctx.stroke();
         }
       }
       ctx.restore();
@@ -7781,20 +7805,20 @@ class AtlasApp {
         anyR = true;
       }
       if (anyR) {
-        const lwR = Math.max(1.25, Math.min(2.4, 1.40 * zScale));
-        ctx.lineWidth = lwR * 2.4;
-        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.22 * env * spFade).toFixed(3)})`;
+        const lwR = Math.max(1.05, Math.min(2.0, 1.15 * zScale));
+        ctx.lineWidth = lwR * 2.1;
+        ctx.strokeStyle = `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.14 * env * spFade).toFixed(3)})`;
         ctx.stroke();
         ctx.lineWidth = lwR;
-        ctx.strokeStyle = `rgba(${Math.min(255, col[0] + 60)}, ${Math.min(255, col[1] + 60)}, ${Math.min(255, col[2] + 60)}, ${(0.82 * env * spFade).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${Math.min(255, col[0] + 55)}, ${Math.min(255, col[1] + 55)}, ${Math.min(255, col[2] + 55)}, ${(0.58 * env * spFade).toFixed(3)})`;
         ctx.stroke();
       }
       const [mx, my] = this.projToScreen(...this.latLonToProj(metLat, metLon));
       if (Number.isFinite(mx) && mx > -40 && mx < W + 40 && my > -40 && my < H + 40) {
-        const mRad = Math.max(8, Math.min(20, 10 * zScale));
+        const mRad = Math.max(6.5, Math.min(15, 7.8 * zScale));
         const pulse = 0.78 + 0.22 * Math.sin(performance.now() * 0.004);
         const gM = ctx.createRadialGradient(mx, my, mRad * 0.15, mx, my, mRad);
-        gM.addColorStop(0.0, `rgba(${Math.min(255, col[0] + 55)}, ${Math.min(255, col[1] + 55)}, ${Math.min(255, col[2] + 55)}, ${(0.55 * env * pulse * spFade).toFixed(3)})`);
+        gM.addColorStop(0.0, `rgba(${Math.min(255, col[0] + 50)}, ${Math.min(255, col[1] + 50)}, ${Math.min(255, col[2] + 50)}, ${(0.32 * env * pulse * spFade).toFixed(3)})`);
         gM.addColorStop(1.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.0)`);
         ctx.fillStyle = gM;
         ctx.beginPath(); ctx.arc(mx, my, mRad, 0, Math.PI * 2); ctx.fill();
@@ -8003,66 +8027,70 @@ class AtlasApp {
         drawMetropolePowerUp(wSilk3, 33.31, 44.36, [96, 228, 168]);
       }
     }
-    // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
+    // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) — partially network-bound along Frankish roads ---
     if (eCaroling > 0.03) {
-      drawEnergyFilaments(wCaroling, [[50.77, 6.08, 0.30, 0.95, 0.60], [48.86, 2.35, 0.35, 0.93, 0.40]], [188, 214, 255], [116, 162, 238], [224, 196, 118], -2.0, 15.0, 41.5, 53.5, 9.5, null, "any");
-      drawForceConduit(wCaroling, [[41.90, 12.50], [45.46, 9.19], [48.86, 2.35], [50.77, 6.08]], [226, 198, 122], [128, 178, 252], 1.12, { taperStart: true, chokepoints: [[50.77, 6.08, 4.6]] });
+      drawNetworkRicochet(770, 800, 865, 900, -2.0, 15.0, 42.0, 53.5, [128, 178, 252], 50.77, 6.08, "Carolingian Minuscule", null);
+      drawEnergyFilaments(wCaroling, [[50.77, 6.08, 0.30, 0.95, 0.60], [48.86, 2.35, 0.35, 0.93, 0.40]], [188, 214, 255], [116, 162, 238], [224, 196, 118], -2.0, 15.0, 41.5, 53.5, 9.5, null, "any", 0.42);
+      drawForceConduit(wCaroling, [[41.90, 12.50], [45.46, 9.19], [48.86, 2.35], [50.77, 6.08]], [226, 198, 122], [128, 178, 252], 0.80, { taperStart: true, noCore: true, chokepoints: [[50.77, 6.08, 3.6]] });
     }
     // --- 5b. BYZANTINE & AL-ANDALUS -> ITALIAN RENAISSANCE (1380-1570 CE) ---
     if (eRenaiss > 0.03) {
-      drawEnergyFilaments(wRenaiss, [[41.01, 28.97, -0.10, -0.99, 0.25], [38.00, 22.00, 0.25, -0.97, 0.55], [43.77, 11.25, 0.30, -0.95, 0.88]], [232, 196, 255], [212, 162, 242], [182, 132, 224], 16.0, 32.0, 35.0, 43.0, 12.0, null, "west");
-      drawEnergyFilaments(wRenaiss, [[39.86, -4.02, 0.25, 0.97, 0.30], [43.77, 11.25, 0.25, 0.97, 0.85]], [184, 244, 212], [136, 216, 182], [108, 194, 164], -9.0, 5.0, 36.0, 43.5, 14.0, null, "any");
-      drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.38, { taperStart: true, chokepoints: [[43.77, 11.25, 5.2], [45.44, 12.32, 4.2]] });
-      drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.92, { taperStart: true });
+      drawEnergyFilaments(wRenaiss, [[41.01, 28.97, -0.10, -0.99, 0.25], [38.00, 22.00, 0.25, -0.97, 0.55], [43.77, 11.25, 0.30, -0.95, 0.88]], [232, 196, 255], [212, 162, 242], [182, 132, 224], 16.0, 32.0, 35.0, 43.0, 12.0, null, "west", 0.72);
+      drawEnergyFilaments(wRenaiss, [[39.86, -4.02, 0.25, 0.97, 0.30], [43.77, 11.25, 0.25, 0.97, 0.85]], [184, 244, 212], [136, 216, 182], [108, 194, 164], -9.0, 5.0, 36.0, 43.5, 14.0, null, "any", 0.65);
+      drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.12, { taperStart: true, chokepoints: [[43.77, 11.25, 4.2], [45.44, 12.32, 3.4]] });
+      drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.82, { taperStart: true, noCore: true });
       drawMetropolePowerUp(wRenaiss, 43.77, 11.25, [252, 218, 134]);
     }
-    // --- 5c. EUROPEAN REPUBLIC OF LETTERS & SCIENTIFIC REVOLUTION (1520-1780 CE) ---
+    // --- 5c. EUROPEAN REPUBLIC OF LETTERS & SCIENTIFIC REVOLUTION (1520-1780 CE) — road-network anchored ---
     const wEuroRep = waveProg(curYrNet, 1520, 1780);
     if (wEuroRep.env > 0.04) {
-      drawEnergyFilaments(wEuroRep, [[48.86, 2.35, 0.65, 0.76, 0.45], [52.16, 4.49, 0.10, -0.99, 0.68], [51.51, -0.13, -0.05, -0.99, 0.88]], [214, 238, 255], [142, 198, 255], [112, 168, 232], -8.0, 22.0, 41.0, 58.0, 13.5, null, "any");
-      drawForceConduit(wEuroRep, [[43.77, 11.25], [48.86, 2.35], [52.16, 4.49], [51.51, -0.13]], [252, 218, 134], [142, 210, 255], 1.34, { taperStart: true, chokepoints: [[48.86, 2.35, 4.2], [52.16, 4.49, 4.6], [51.51, -0.13, 5.2]] });
+      drawEnergyFilaments(wEuroRep, [[48.86, 2.35, 0.65, 0.76, 0.45], [52.16, 4.49, 0.10, -0.99, 0.68], [51.51, -0.13, -0.05, -0.99, 0.88]], [214, 238, 255], [142, 198, 255], [112, 168, 232], -8.0, 22.0, 41.0, 58.0, 13.5, null, "any", 0.38);
+      drawForceConduit(wEuroRep, [[43.77, 11.25], [48.86, 2.35], [52.16, 4.49], [51.51, -0.13]], [252, 218, 134], [142, 210, 255], 0.86, { taperStart: true, noCore: true, chokepoints: [[48.86, 2.35, 3.2], [52.16, 4.49, 3.4], [51.51, -0.13, 3.8]] });
       drawMetropolePowerUp(wEuroRep, 51.51, -0.13, [142, 210, 255]);
     }
     // --- 6. PORTUGUESE CAPE ROUTE & SILK ROAD / MIDDLE EAST DRAIN (1495-1660 CE) ---
     if (eCape > 0.03) {
-      drawForceConduit(wCape, [[34.26, 108.94], [39.65, 66.96], [35.69, 51.39], [33.31, 44.36], [36.20, 37.15], [31.20, 29.92]], [176, 148, 108], [130, 114, 96], 0.90, { drain: true, noWaveSlice: true });
-      drawForceConduit(wCape, [[33.31, 44.36], [26.56, 56.25], [15.49, 73.82]], [196, 162, 104], [108, 216, 242], 0.85, { drain: true, noWaveSlice: true });
-      drawForceConduit(wCape, [[2.19, 102.25], [7.00, 80.00], [15.49, 73.82], [2.00, 56.00], [-15.00, 41.00], [-34.36, 18.47], [-18.00, 6.00], [-2.00, -4.00], [14.92, -23.51], [28.00, -17.00], [38.72, -9.14]], [248, 206, 108], [102, 218, 248], 1.48, { chokepoints: [[2.19, 102.25, 4.0], [15.49, 73.82, 4.4], [-34.36, 18.47, 5.2], [38.72, -9.14, 5.2]] });
+      drawForceConduit(wCape, [[34.26, 108.94], [39.65, 66.96], [35.69, 51.39], [33.31, 44.36], [36.20, 37.15], [31.20, 29.92]], [176, 148, 108], [130, 114, 96], 0.84, { drain: true, noWaveSlice: true });
+      drawForceConduit(wCape, [[33.31, 44.36], [26.56, 56.25], [15.49, 73.82]], [196, 162, 104], [108, 216, 242], 0.80, { drain: true, noWaveSlice: true });
+      drawForceConduit(wCape, [[2.19, 102.25], [7.00, 80.00], [15.49, 73.82], [2.00, 56.00], [-15.00, 41.00], [-34.36, 18.47], [-18.00, 6.00], [-2.00, -4.00], [14.92, -23.51], [28.00, -17.00], [38.72, -9.14]], [248, 206, 108], [102, 218, 248], 1.24, { chokepoints: [[2.19, 102.25, 3.4], [15.49, 73.82, 3.8], [-34.36, 18.47, 4.4], [38.72, -9.14, 4.2]] });
       drawMetropolePowerUp(wCape, 38.72, -9.14, [102, 218, 248]);
     }
-    // --- 7. NAPOLEONIC / FRENCH CONTINENTAL HEGEMONY (1795-1825 CE) ---
+    // --- 7. NAPOLEONIC / FRENCH CONTINENTAL HEGEMONY (1795-1825 CE) — road-bound + restrained ---
     if (eFrench > 0.03) {
+      drawNetworkRicochet(1795, 1802, 1814, 1825, -5.0, 21.0, 40.0, 54.0, [136, 188, 255], 48.86, 2.35, "Napoleonic Corridor", null);
       const fTargets = [[45.46, 9.19], [48.21, 16.37], [52.52, 13.40], [40.42, -3.70], [52.23, 21.01]];
       for (let fi = 0; fi < fTargets.length; fi++) {
-        drawForceConduit(wFrench, [[48.86, 2.35], fTargets[fi]], [136, 188, 255], [198, 216, 248], 0.92, { taperEnd: true, chokepoints: fi === 0 ? [[48.86, 2.35, 5.0]] : null });
+        drawForceConduit(wFrench, [[48.86, 2.35], fTargets[fi]], [136, 188, 255], [198, 216, 248], 0.62, { taperEnd: true, noCore: true, chokepoints: fi === 0 ? [[48.86, 2.35, 3.6]] : null });
       }
     }
     // --- 8. BRITISH EMPIRE ZENITH, SUEZ CHOKEPOINT & SCRAMBLE FOR AFRICA (1835-1952 CE) ---
     if (eBritish > 0.03) {
-      drawEnergyFilaments(wBritish, [[19.08, 72.88, -0.10, -0.99, 0.25], [30.58, 32.27, 0.25, -0.97, 0.55], [51.51, -0.13, 0.15, -0.99, 0.85]], [255, 220, 178], [242, 132, 128], [218, 104, 114], 68.0, 92.0, 8.0, 32.0, 16.0, null, "any");
-      drawForceConduit(wBritish, [[22.57, 88.36], [19.08, 72.88], [12.78, 45.02], [29.97, 32.55], [31.26, 32.30], [36.14, -5.35], [44.00, -9.50], [51.51, -0.13]], [236, 116, 118], [255, 198, 148], 1.56, { taperStart: true, chokepoints: [[12.78, 45.02, 3.8], [30.58, 32.27, 5.6], [36.14, -5.35, 4.4], [51.51, -0.13, 6.2]] });
-      drawForceConduit(wBritish, [[22.32, 114.17], [1.35, 103.82], [6.93, 79.86], [12.78, 45.02]], [224, 108, 116], [242, 148, 128], 1.02, { taperStart: true, chokepoints: [[1.35, 103.82, 4.2]] });
-      drawForceConduit(wBritish, [[-33.87, 151.21], [-22.00, 110.00], [6.93, 79.86]], [216, 104, 116], [236, 138, 126], 0.78, { taperStart: true });
-      drawForceConduit(wBritish, [[-33.92, 18.42], [-18.00, 8.00], [-4.00, 4.00], [6.45, 3.39], [14.70, -17.45], [36.14, -5.35]], [220, 112, 118], [244, 156, 132], 0.92, { taperStart: true });
-      drawForceConduit(wBritish, [[45.42, -75.70], [49.00, -40.00], [51.51, -0.13]], [222, 118, 122], [250, 178, 142], 0.88, { taperStart: true });
-      drawForceConduit(wBritish, [[51.51, -0.13], [48.50, -34.00], [40.71, -74.01]], [255, 198, 148], [126, 206, 255], 1.38, { chokepoints: [[40.71, -74.01, 5.0]] });
+      drawNetworkRicochet(1835, 1860, 1925, 1952, -8.5, 4.5, 48.5, 58.5, [244, 178, 142], 51.51, -0.13, "Industrial Britain", null);
+      drawEnergyFilaments(wBritish, [[19.08, 72.88, -0.10, -0.99, 0.25], [30.58, 32.27, 0.25, -0.97, 0.55], [51.51, -0.13, 0.15, -0.99, 0.85]], [255, 220, 178], [242, 132, 128], [218, 104, 114], 68.0, 92.0, 8.0, 32.0, 16.0, null, "any", 0.52);
+      drawForceConduit(wBritish, [[22.57, 88.36], [19.08, 72.88], [12.78, 45.02], [29.97, 32.55], [31.26, 32.30], [36.14, -5.35], [44.00, -9.50], [51.51, -0.13]], [236, 116, 118], [255, 198, 148], 1.12, { taperStart: true, chokepoints: [[12.78, 45.02, 3.2], [30.58, 32.27, 4.4], [36.14, -5.35, 3.6], [51.51, -0.13, 4.2]] });
+      drawForceConduit(wBritish, [[22.32, 114.17], [1.35, 103.82], [6.93, 79.86], [12.78, 45.02]], [224, 108, 116], [242, 148, 128], 0.84, { taperStart: true, noCore: true, chokepoints: [[1.35, 103.82, 3.4]] });
+      drawForceConduit(wBritish, [[-33.87, 151.21], [-22.00, 110.00], [6.93, 79.86]], [216, 104, 116], [236, 138, 126], 0.68, { taperStart: true, noCore: true });
+      drawForceConduit(wBritish, [[-33.92, 18.42], [-18.00, 8.00], [-4.00, 4.00], [6.45, 3.39], [14.70, -17.45], [36.14, -5.35]], [220, 112, 118], [244, 156, 132], 0.78, { taperStart: true, noCore: true });
+      drawForceConduit(wBritish, [[45.42, -75.70], [49.00, -40.00], [51.51, -0.13]], [222, 118, 122], [250, 178, 142], 0.74, { taperStart: true, noCore: true });
+      drawForceConduit(wBritish, [[51.51, -0.13], [48.50, -34.00], [40.71, -74.01]], [255, 198, 148], [126, 206, 255], 0.98, { noCore: true, chokepoints: [[40.71, -74.01, 4.0]] });
       drawMetropolePowerUp(wBritish, 51.51, -0.13, [255, 198, 148]);
     }
     if (eScramble > 0.03) {
-      drawForceConduit(wScramble, [[48.86, 2.35], [36.75, 3.04], [14.70, -17.45], [12.64, -8.00]], [116, 168, 242], [164, 196, 244], 0.76, { taperEnd: true, noCore: true });
-      drawForceConduit(wScramble, [[50.85, 4.35], [36.00, 6.00], [-4.32, 15.31]], [228, 186, 102], [238, 204, 136], 0.68, { taperEnd: true, noCore: true });
-      drawForceConduit(wScramble, [[51.51, -0.13], [30.05, 31.25], [15.50, 32.56], [-1.29, 36.82], [-26.20, 28.05]], [238, 126, 126], [248, 178, 146], 0.82, { taperEnd: true, noCore: true });
+      drawForceConduit(wScramble, [[48.86, 2.35], [36.75, 3.04], [14.70, -17.45], [12.64, -8.00]], [116, 168, 242], [164, 196, 244], 0.68, { taperEnd: true, noCore: true });
+      drawForceConduit(wScramble, [[50.85, 4.35], [36.00, 6.00], [-4.32, 15.31]], [228, 186, 102], [238, 204, 136], 0.60, { taperEnd: true, noCore: true });
+      drawForceConduit(wScramble, [[51.51, -0.13], [30.05, 31.25], [15.50, 32.56], [-1.29, 36.82], [-26.20, 28.05]], [238, 126, 126], [248, 178, 146], 0.72, { taperEnd: true, noCore: true });
     }
     // --- 9. ANGLO-AMERICAN / NORTH ATLANTIC METAPOLITY & WORLD-ISLAND ENCIRCLEMENT (1935-2020 CE) ---
     if (eAtlantic > 0.03) {
-      drawForceConduit(eAtlantic, [[51.51, -0.13], [49.20, -35.00], [40.71, -74.01]], [142, 214, 255], [142, 214, 255], 2.05, { chokepoints: [[51.51, -0.13, 6.0], [40.71, -74.01, 6.6]] });
-      drawEnergyFilaments(eAtlantic, [[40.71, -74.01, -0.10, -0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -126.0, -45.0, -36.0, 56.0, 36.0, null, "out");
-      drawEnergyFilaments(eAtlantic, [[51.51, -0.13, -0.10, 0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -10.0, 32.0, 36.0, 62.0, 22.0, null, "out");
-      drawForceConduit(eAtlantic, [[40.71, -74.01], [37.50, -38.00], [36.14, -5.35], [36.00, 14.50], [32.08, 34.78]], [126, 204, 255], [196, 236, 255], 1.38, { chokepoints: [[36.14, -5.35, 3.8], [32.08, 34.78, 6.2]] });
-      drawForceConduit(eAtlantic, [[32.08, 34.78], [30.58, 32.27], [12.78, 45.02], [26.56, 56.25]], [162, 222, 255], [126, 198, 248], 0.90, { taperEnd: true, noCore: true, chokepoints: [[26.56, 56.25, 4.0]] });
-      drawForceConduit(eAtlantic, [[40.71, -74.01], [39.50, -98.00], [37.77, -122.42], [21.31, -157.86]], [126, 204, 255], [164, 224, 255], 1.24, { chokepoints: [[37.77, -122.42, 4.4], [21.31, -157.86, 4.2]] });
-      drawForceConduit(eAtlantic, [[21.31, -157.86], [19.00, -176.00], [16.00, 165.00], [13.44, 144.79], [35.68, 139.69]], [142, 212, 255], [198, 238, 255], 1.36, { chokepoints: [[13.44, 144.79, 3.8], [35.68, 139.69, 6.4]] });
-      drawForceConduit(eAtlantic, [[35.68, 139.69], [26.21, 127.68], [14.60, 120.98], [1.35, 103.82]], [168, 226, 255], [122, 194, 246], 0.88, { taperEnd: true, noCore: true, chokepoints: [[1.35, 103.82, 4.0]] });
+      drawNetworkRicochet(1945, 1958, 2025, 2060, -9.0, 20.0, 38.0, 58.0, [136, 206, 255], 51.51, -0.13, "Western Alliance Network", null);
+      drawForceConduit(eAtlantic, [[51.51, -0.13], [49.20, -35.00], [40.71, -74.01]], [142, 214, 255], [142, 214, 255], 1.48, { chokepoints: [[51.51, -0.13, 4.4], [40.71, -74.01, 5.0]] });
+      drawEnergyFilaments(eAtlantic, [[40.71, -74.01, -0.10, -0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -126.0, -45.0, -36.0, 56.0, 36.0, null, "out", 0.42);
+      drawEnergyFilaments(eAtlantic, [[51.51, -0.13, -0.10, 0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -10.0, 32.0, 36.0, 62.0, 22.0, null, "out", 0.36);
+      drawForceConduit(eAtlantic, [[40.71, -74.01], [37.50, -38.00], [36.14, -5.35], [36.00, 14.50], [32.08, 34.78]], [126, 204, 255], [196, 236, 255], 1.12, { chokepoints: [[36.14, -5.35, 3.2], [32.08, 34.78, 4.8]] });
+      drawForceConduit(eAtlantic, [[32.08, 34.78], [30.58, 32.27], [12.78, 45.02], [26.56, 56.25]], [162, 222, 255], [126, 198, 248], 0.78, { taperEnd: true, noCore: true, chokepoints: [[26.56, 56.25, 3.4]] });
+      drawForceConduit(eAtlantic, [[40.71, -74.01], [39.50, -98.00], [37.77, -122.42], [21.31, -157.86]], [126, 204, 255], [164, 224, 255], 1.04, { chokepoints: [[37.77, -122.42, 3.6], [21.31, -157.86, 3.6]] });
+      drawForceConduit(eAtlantic, [[21.31, -157.86], [19.00, -176.00], [16.00, 165.00], [13.44, 144.79], [35.68, 139.69]], [142, 212, 255], [198, 238, 255], 1.12, { chokepoints: [[13.44, 144.79, 3.2], [35.68, 139.69, 4.8]] });
+      drawForceConduit(eAtlantic, [[35.68, 139.69], [26.21, 127.68], [14.60, 120.98], [1.35, 103.82]], [168, 226, 255], [122, 194, 246], 0.78, { taperEnd: true, noCore: true, chokepoints: [[1.35, 103.82, 3.4]] });
     }
     if (eIsrael > 0.03) {
       drawEnergyFilaments(eIsrael, [[32.08, 34.78, -0.20, 0.98, 0.5]], [224, 244, 255], [156, 216, 255], [116, 180, 236], 8.0, 44.0, 28.0, 55.0, 24.0, (nd) => nd.lon < 34.2 && (nd.lat > 44.0 || (nd.lat < 36.0 && nd.lon > 28.0)), "any");
@@ -8119,6 +8147,7 @@ class AtlasApp {
       if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
       if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
       const [xt, yt] = this.projToScreen(...this.latLonToProj(la1 + tLa * 0.8, lo1 + tLo * 0.8));
+      if (!Number.isFinite(xt) || !Number.isFinite(yt)) continue;
       const tdx = xt - x1, tdy = yt - y1;
       const tLen = Math.hypot(tdx, tdy) || 1;
       const utx = tdx / tLen, uty = tdy / tLen;
@@ -8129,28 +8158,28 @@ class AtlasApp {
       const cp2y = y1 - uty * dist * 0.44;
 
       const eEff = energy * upMul;
-      const zSp = z <= 1.8 ? 0.56 : (z <= 3.0 ? 0.78 : 0.90);
-      const lwBase = Math.max(0.75, Math.min(3.6, (0.85 + 1.45 * energy) * wMul * zScale * zSp));
-      const alpha = Math.min(1.0, (0.95 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.84));
+      const zSp = z <= 1.8 ? 0.54 : (z <= 3.0 ? 0.74 : 0.86);
+      const lwBase = Math.max(0.75, Math.min(3.2, (0.80 + 1.30 * energy) * wMul * zScale * zSp));
+      const alpha = Math.min(0.82, (0.74 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.84));
 
       const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 12);
       if (eEff > 0.16) {
-        ctx.lineWidth = lwBase * 3.8;
-        ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.24 * eEff * spFade).toFixed(3)})`;
+        ctx.lineWidth = lwBase * 3.2;
+        ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.13 * eEff * spFade).toFixed(3)})`;
         ctx.stroke();
       }
-      ctx.lineWidth = lwBase + 1.1;
-      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.32 * alpha).toFixed(2)})`;
+      ctx.lineWidth = lwBase + 0.9;
+      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.24 * alpha).toFixed(2)})`;
       ctx.stroke();
       const gSp = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
-      gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (locT0 > 0.02 ? 0.35 : 0.85)).toFixed(2)})`);
+      gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (locT0 > 0.02 ? 0.35 : 0.82)).toFixed(2)})`);
       gSp.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha.toFixed(2)})`);
       ctx.lineWidth = lwBase;
       ctx.strokeStyle = gSp;
       ctx.stroke();
       if (eEff > 0.24) {
-        ctx.lineWidth = Math.max(0.85, lwBase * 0.40);
-        ctx.strokeStyle = `rgba(255, 252, 240, ${(0.80 * eEff * spFade).toFixed(2)})`;
+        ctx.lineWidth = Math.max(0.75, lwBase * 0.34);
+        ctx.strokeStyle = `rgba(255, 252, 240, ${(0.52 * eEff * spFade).toFixed(2)})`;
         ctx.stroke();
       }
     }
@@ -8160,6 +8189,7 @@ class AtlasApp {
     drawMetropolePowerUp(wRelay1, 33.27, 35.20, [255, 224, 138]);
     drawMetropolePowerUp(wRelay2, 37.98, 23.72, [156, 204, 248]);
     drawMetropolePowerUp(wRelay3, 41.90, 12.50, [148, 214, 255]);
+    if (globeClipped) ctx.restore();
   }
 
   drawConquestTendrils(ctx, W, H) {
@@ -10609,10 +10639,11 @@ class AtlasApp {
       ["Western Iranic (Media/Persis)",      -2200,  -550, 34.8, 48.5, 30.0, 52.8, 2.4, 4.0, 12, 24, [228,176,84], 233, null, [-1600, -900, "admixture", [251,113,133]]],
       ["Eastern Iranic (Sogdia/Bactria/Saka)",-1600,  750, 37.5, 67.0, 41.0, 65.5, 2.6, 5.2, 12, 26, [216,158,84], 239, null, [-200, 500, "elite_dominance", [202,138,80]]],
       // Anatolian Neolithic Farmer Persistence & Seamless Yamnaya Admixture -> Bronze Age / Germanic / Celtic Continuum!
-      // Green Anatolian Neolithic [148,218,72] + Crimson Yamnaya [244,63,94] -> Warm Amber-Ochre [196,144,84] (Corded Ware / Germanic!)
-      ["Anatolian / Aegean Neolithic", -6800, -1400, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 26, [152,222,74], 3,  null, null],
-      ["Starčevo / Vinča Farmers",     -6200, -1100, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 28, [148,218,72], 5,  null, [-3200, -1600, "admixture", [244,63,94]]],
-      ["LBK & Cardial Farmers",        -5600, -1100, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 30, [144,214,72], 7,  null, [-2900, -1600, "admixture", [244,63,94]]],
+      // Soft sage-olive Neolithic [132,184,88] + Crimson Yamnaya [244,63,94] -> Warm Amber-Ochre [196,144,84]
+      // Note: Anatolian/Aegean & Balkan farmers coalesce into emerging Bronze Age states rather than lingering as neon halos!
+      ["Anatolian / Aegean Neolithic", -6800, -1850, 38.0, 31.0, 40.5, 23.0, 1.8, 4.2, 10, 24, [132,184,88], 3,  null, null],
+      ["Starčevo / Vinča Farmers",     -6200, -1650, 42.5, 23.5, 45.8, 19.5, 2.0, 4.0, 10, 24, [130,180,86], 5,  null, [-3200, -1650, "admixture", [244,63,94]]],
+      ["LBK & Cardial Farmers",        -5600, -1500, 47.8, 15.5, 49.5,  5.5, 2.4, 6.0, 12, 26, [128,178,86], 7,  null, [-2900, -1500, "admixture", [244,63,94]]],
       // Direct Anatolian-Farmer + Yamnaya-Steppe Synthesis bridging seamlessly into Urnfield/Hallstatt & Jastorf Germanic (ZERO gap!)
       ["Corded Ware & Únětice Bronze", -2700,  -550, 51.8, 16.5, 52.8,  9.8, 2.2, 5.2, 12, 26, [196,144,84], 9,  null, null],
       // Green Sahara Pastoral Hubs & Full Radial Dispersal (North -> Maghreb/Amazigh, East -> Nile/Kush, South -> Sahel/Mali/Nok!)
@@ -10677,6 +10708,18 @@ class AtlasApp {
         }
       }
       const pts = [];
+      const isEarlyNeolithic = y0 <= -5000 && yr > -3200;
+      const activeStateNodes = [];
+      if (isEarlyNeolithic && this.world && this.world.nodes && this.orgNodePol) {
+        for (let ni = 0; ni < this.world.nodes.length; ni++) {
+          const nd = this.world.nodes[ni];
+          if (!nd || this.isSynth[nd.id] || !(this.orgNodePol[nd.id] > 0)) continue;
+          if (nd.lat >= la0 - 8 && nd.lat <= la1 + 8 && nd.lon >= Math.min(lo0, lo1) - 10 && nd.lon <= Math.max(lo0, lo1) + 10) {
+            activeStateNodes.push(nd);
+          }
+        }
+      }
+      const coalesceLinks = [];
       for (let k = 0; k < nPockets; k++) {
         // Permanently anchor village k to its own fixed spot along the expansion axis (k / nMax) -> ZERO sliding!
         const fracK = nMax > 1 ? (k / (nMax - 1)) : 0.0;
@@ -10688,16 +10731,49 @@ class AtlasApp {
         if (isStateOccupied(pLat, pLon)) continue;
         const [sx, sy] = ll2s(pLat, pLon);
         if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
-        pts.push([sx, sy, h3]);
+        // Fade Neolithic farmer villages smoothly as nearby Bronze Age polities emerge & coalesce them into state nodes!
+        let proxFade = 1.0;
+        if (activeStateNodes.length) {
+          let bestD = 999, bestNd = null;
+          for (let si = 0; si < activeStateNodes.length; si++) {
+            const sn = activeStateNodes[si];
+            const d = Math.hypot((sn.lon - pLon) * 0.78, sn.lat - pLat);
+            if (d < bestD) { bestD = d; bestNd = sn; }
+          }
+          if (bestNd && bestD < 6.8) {
+            proxFade = Math.max(0.16, Math.min(1.0, (bestD - 1.2) / 5.6));
+            const [nx, ny] = ll2s(bestNd.lat, bestNd.lon);
+            if (Number.isFinite(nx) && Number.isFinite(ny)) coalesceLinks.push([sx, sy, nx, ny, 1.0 - proxFade]);
+          }
+        }
+        pts.push([sx, sy, h3, proxFade]);
       }
       if (pts.length < 3) continue;
 
-      // 1a. Subtle cleared agricultural/pasture footprint tinted with the settlement's own founding wave/lineage color!
+      // 1a. Restrained, organic cleared agricultural/pasture footprint (never flashy neon blobs!)
+      const haloBase = isEarlyNeolithic ? 0.048 : 0.068;
       for (let i = 0; i < pts.length; i++) {
-        const [sx, sy, sz] = pts[i];
-        const clrR = Math.max(4.5, (5.5 + sz * 5.0 + t * 2.5) * Math.min(1.8, 0.65 + this.zoom * 0.14));
-        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.115 * fade * zoomFade).toFixed(3)})`;
+        const [sx, sy, sz, pFade] = pts[i];
+        const clrR = Math.max(4.0, (4.8 + sz * 4.2 + t * 2.0) * Math.min(1.65, 0.62 + this.zoom * 0.13));
+        ctx.fillStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(haloBase * fade * zoomFade * pFade).toFixed(3)})`;
         ctx.beginPath(); ctx.arc(sx, sy, clrR, 0, Math.PI * 2); ctx.fill();
+      }
+
+      // 1a-ii. Subtle coalescence filaments drawing local Neolithic villages into emerging Bronze Age polity nodes!
+      if (coalesceLinks.length) {
+        ctx.save();
+        ctx.lineWidth = Math.max(0.55, Math.min(1.0, 0.60 + this.zoom * 0.04));
+        ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.18 * fade * zoomFade).toFixed(3)})`;
+        ctx.beginPath();
+        for (let ci = 0; ci < coalesceLinks.length; ci++) {
+          const [x0, y0, x1, y1] = coalesceLinks[ci];
+          const mx = (x0 + x1) * 0.5 + ((ci & 1) ? 4 : -4);
+          const my = (y0 + y1) * 0.5 + ((ci & 1) ? -3 : 3);
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(mx, my, x1, y1);
+        }
+        ctx.stroke();
+        ctx.restore();
       }
 
       // 1b. Connected Local Settlement Network (Prim MST + short local loops -> structured tribal web, not random dots!)
@@ -10719,8 +10795,8 @@ class AtlasApp {
         inTree[bv] = 1;
         if (bestD < 75 * Math.min(2.2, 0.7 + this.zoom * 0.18)) webEdges.push([bu, bv]);
       }
-      ctx.lineWidth = Math.max(0.65, Math.min(1.2, 0.65 + this.zoom * 0.05));
-      ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${(0.32 * fade * zoomFade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.60, Math.min(1.1, 0.60 + this.zoom * 0.045));
+      ctx.strokeStyle = `rgba(${coreRgb[0]},${coreRgb[1]},${coreRgb[2]},${((isEarlyNeolithic ? 0.19 : 0.24) * fade * zoomFade).toFixed(3)})`;
       ctx.beginPath();
       for (let i = 0; i < webEdges.length; i++) {
         const a = pts[webEdges[i][0]], b = pts[webEdges[i][1]];
