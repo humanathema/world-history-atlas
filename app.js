@@ -3690,9 +3690,9 @@ class AtlasApp {
           }
           // Briefly eclipse extraneous dashed sea-arcs at macro/regional zoom during peak transduction pulses (non-overlapping!)
           let _rEcl = 0.0;
-          if (isCenters && z <= 7.5 && curYrNet >= -1120 && curYrNet <= 10) {
+          if (isCenters && z <= 7.5 && curYrNet >= -920 && curYrNet <= 10) {
             const _re = (yr, r0, p0, p1, f1) => yr <= r0 || yr >= f1 ? 0 : (yr < p0 ? 0.5 - 0.5 * Math.cos(Math.PI * (yr - r0) / (p0 - r0)) : (yr <= p1 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (yr - p1) / (f1 - p1))));
-            _rEcl = Math.max(_re(curYrNet, -1120, -900, -680, -540), _re(curYrNet, -320, -180, -65, 10));
+            _rEcl = Math.max(_re(curYrNet, -920, -780, -620, -520), _re(curYrNet, -320, -180, -65, 10));
           }
           const linkFadeEcl = linkFade * (1.0 - 0.88 * _rEcl);
           if (linkFadeEcl > 0.03) {
@@ -7200,8 +7200,8 @@ class AtlasApp {
     };
 
     // Strictly NON-OVERLAPPING Classical Mediterranean Relays with breathing room for normal network expansion!
-    const wRelay1   = waveProg(curYrNet, -2200, -1320); // Relay 1: Fertile Crescent & Nile -> Tyre
-    const wRelay2   = waveProg(curYrNet, -1120,  -540); // Relay 2: Clockwise N.Africa->Egypt + Levant/Anatolia -> Greece (6 BCE ticks!)
+    const wRelay1   = waveProg(curYrNet, -1350,  -920); // Relay 1: Full Fertile Crescent + Egypt + Anatolia -> Tyre (peaks right at 1150-1050 BCE!)
+    const wRelay2   = waveProg(curYrNet,  -920,  -520); // Relay 2: Clockwise N.Africa->Egypt + Tyre/Levant/Anatolia -> Greece (zero overlap!)
     const wRelay3   = waveProg(curYrNet,  -320,    10); // Relay 3: Greek World ONLY -> Rome (starts AFTER Hellenistic nodes established!)
     const eRelay1 = wRelay1.env, eRelay2 = wRelay2.env, eRelay3 = wRelay3.env;
 
@@ -7503,11 +7503,12 @@ class AtlasApp {
     };
 
     // --- 1-3. CLASSICAL MEDITERRANEAN RELAYS (Sequential 60fps Node Ignition + Continuous Wavefront Trunks) ---
+    // Relay 1 (1400-960 BCE): ALL rear Fertile Crescent powers (Egypt, Assyria, Babylon, Elam, Hittite Anatolia) -> Tyre!
     drawEnergyFilaments(
       wRelay1,
-      [[35.20, 40.15, -0.18, -0.98, 0.25], [33.51, 36.29, -0.15, -0.99, 0.62], [33.27, 35.20, -0.10, -0.99, 0.92]],
-      [255, 236, 172], [248, 206, 110], [230, 180, 86],
-      30.0, 48.5, 24.5, 39.5, 11.5, null, "west"
+      [[35.20, 40.15, -0.18, -0.98, 0.24], [33.51, 36.29, -0.15, -0.99, 0.58], [33.27, 35.20, -0.10, -0.99, 0.88]],
+      [255, 240, 180], [250, 206, 106], [234, 180, 82],
+      28.5, 50.0, 23.5, 41.5, 16.5, null, "any"
     );
     drawEnergyFilaments(
       wRelay2,
@@ -7600,10 +7601,13 @@ class AtlasApp {
 
     // Classical Mediterranean Forwardly-Tangent Focal Trunk Segments (60fps Continuous Wavefront!)
     const spineSegs = [
-      // RELAY 1 (2200-1320 BCE): Fertile Crescent & Nile -> directly into TYRE!
-      [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.68, 0.00, 0.62],
-      [30.05, 31.25, 33.27, 35.20,  0.50,  0.86, wRelay1, 0.76, [238, 188, 92], [248, 208, 118], 0.72, 0.15, 0.92],
-      [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [246, 204, 110], [255, 228, 148], 1.52, 0.62, 1.00],
+      // RELAY 1 (1400-960 BCE): Full Fertile Crescent (Babylon, Assyria, Anatolia) + New Kingdom Egypt -> directly into TYRE!
+      [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.78, [238, 188, 92], [248, 208, 114], 0.88, 0.00, 0.62],
+      [36.36, 43.15, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.74, [238, 188, 92], [248, 208, 114], 0.76, 0.04, 0.62],
+      [40.02, 34.62, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.70, [232, 184, 96], [248, 208, 114], 0.70, 0.08, 0.64],
+      [25.70, 32.64, 30.05, 31.25,  0.65,  0.76, wRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.76, 0.00, 0.44],
+      [30.05, 31.25, 33.27, 35.20,  0.50,  0.86, wRelay1, 0.88, [246, 204, 110], [255, 226, 142], 1.18, 0.44, 0.94],
+      [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [248, 208, 114], [255, 232, 156], 1.88, 0.62, 1.00],
 
       // RELAY 2 (1120-540 BCE): Clockwise coastal N. Africa -> Egypt, then Egypt + Tyre/Levant + Anatolia -> Ionia -> Athens/Greece
       [36.85, 10.32, 32.88, 13.18, -0.58,  0.81, wRelay2, 0.56, [218, 182, 108], [226, 188, 108], 0.42, 0.00, 0.28],
