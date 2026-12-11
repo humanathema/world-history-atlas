@@ -3688,7 +3688,14 @@ class AtlasApp {
             ctx.fillStyle = aGrad;
             ctx.beginPath(); ctx.arc(ax, ay, aRad, 0, Math.PI * 2); ctx.fill();
           }
-          if (linkFade > 0.03) {
+          // Briefly eclipse extraneous dashed sea-arcs at macro/regional zoom during peak transduction pulses
+          let _rEcl = 0.0;
+          if (isCenters && z <= 7.5 && curYrNet >= -1300 && curYrNet <= 15) {
+            const _re = (yr, r0, p0, p1, f1) => yr <= r0 || yr >= f1 ? 0 : (yr < p0 ? 0.5 - 0.5 * Math.cos(Math.PI * (yr - r0) / (p0 - r0)) : (yr <= p1 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (yr - p1) / (f1 - p1))));
+            _rEcl = Math.max(_re(curYrNet, -1300, -900, -620, -420), _re(curYrNet, -480, -220, -90, 15));
+          }
+          const linkFadeEcl = linkFade * (1.0 - 0.88 * _rEcl);
+          if (linkFadeEcl > 0.03) {
             ctx.lineCap = "round";
             for (let pass = 0; pass < 2; pass++) {
               const isPrim = pass === 0;
@@ -3711,10 +3718,10 @@ class AtlasApp {
               const lwA = isPrim ? Math.max(1.8, Math.min(2.8, 1.45 * zScale)) : Math.max(1.1, Math.min(1.8, 0.95 * zScale));
               ctx.setLineDash(isPrim ? [11, 8] : [7, 7]);
               ctx.lineWidth = lwA + 1.8;
-              ctx.strokeStyle = `rgba(6, 12, 22, ${(0.52 * linkFade).toFixed(2)})`;
+              ctx.strokeStyle = `rgba(6, 12, 22, ${(0.52 * linkFadeEcl).toFixed(2)})`;
               ctx.stroke();
               ctx.lineWidth = lwA;
-              ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${((isPrim ? 0.78 : 0.56) * linkFade).toFixed(2)})`;
+              ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${((isPrim ? 0.78 : 0.56) * linkFadeEcl).toFixed(2)})`;
               ctx.stroke();
             }
             ctx.setLineDash([]);
@@ -3741,114 +3748,230 @@ class AtlasApp {
         }
       }
 
-      // 4c. Circum-Mediterranean Civilisational Transduction Spine (Shifting Centers mode, z <= 8.5x, -2600 -> 600 CE):
-      //     Unbroken, strong geographic causal chain from Fertile Crescent & Nile -> Ionia -> Greece -> Magna Graecia -> Rome!
-      //     A luminous wave of civilisational energy travels sequentially westward: blazing in Fertile Crescent (2500-1000 BCE),
-      //     transducing through Ionia & Greece (700-300 BCE), and surging out of Greece into Rome (250 BCE-250 CE) — while every
-      //     established link stays unmistakably strong & connected even as the peak pulse moves forward!
-      if (isCenters && z <= 8.5 && curYrNet >= -2600 && curYrNet <= 600 && this.netWeight > 0.05) {
+      // 4c. Continuous 3-Stage East-to-West Civilisational Transduction Relay (Shifting Centers mode, z <= 8.5x, -2350 -> 15 CE):
+      //     Each pulse starts weaker upstream, gathers intense force from forwardly-tangent Bezier trailers across all active
+      //     regional nodes, briefly eclipses surrounding extraneous tracery so the focal directionality is crystal clear,
+      //     delivers its blazing beam directly into the receiving hub, and then fades out completely (zero lingering persistence!).
+      if (isCenters && z <= 8.5 && curYrNet >= -2350 && curYrNet <= 15 && this.netWeight > 0.05) {
         const spFade = (z <= 5.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 5.5) / 3.0))
-          * (curYrNet <= 380 ? 1.0 : Math.max(0.0, 1.0 - (curYrNet - 380) / 220.0))
           * Math.min(1.0, this.netWeight * 1.2);
         if (spFade > 0.04) {
-          // 4-Stage Forwardly-Tangent Dendritic Civilisational Transduction Network:
-          // Every tributary leaves its source radially and curves forward via cubic Bezier to merge TANGENTIALLY into the
-          // main focal trunk in the forward direction of flow, visibly thickening & intensifying the trunk at each confluence!
-          // [lat0, lon0, lat1, lon1, tanLat, tanLon, yStart, peakYr, spanYr, col0, col1, wMul]
-          // (tanLat, tanLon = unit forward tangent of the target trunk at (lat1, lon1) so cp2 aligns tangentially!)
+          // Smooth raised-cosine envelope: 0 -> 1 over [r0, p0], 1.0 over [p0, p1], 1 -> 0 over [p1, f1]
+          const relayEnv = (yr, r0, p0, p1, f1) => {
+            if (yr <= r0 || yr >= f1) return 0.0;
+            if (yr < p0) { const t = (yr - r0) / (p0 - r0); return 0.5 - 0.5 * Math.cos(Math.PI * t); }
+            if (yr <= p1) return 1.0;
+            const t = (yr - p1) / (f1 - p1);
+            return 0.5 + 0.5 * Math.cos(Math.PI * t);
+          };
+          // Tight, purely transient envelopes with seamless east-to-west handoff (no lingering persistence!)
+          const eRelay1 = relayEnv(curYrNet, -2350, -1900, -1550, -1250); // Relay 1: Fertile Crescent & Nile -> Levant/Phoenicia
+          const eRelay2 = relayEnv(curYrNet, -1300,  -900,  -620,  -420); // Relay 2: Levant + Egypt + Anatolia -> Aegean/Greece
+          const eRelay3 = relayEnv(curYrNet,  -480,  -220,   -90,    15); // Relay 3: Greek / Hellenistic / Magna Graecia -> Rome (100% gone by 15 CE!)
+          const wNodes = this.world.nodes || [];
+
+          // Brief Local Eclipse Veil: softly dims surrounding background network lines & tracery right under the active relay
+          // corridor while the pulse is peaking, then lifts cleanly as the pulse fades!
+          const drawEclipseVeil = (env, cLat, cLon, radDeg) => {
+            if (env <= 0.06) return;
+            const [cx, cy] = this.projToScreen(...this.latLonToProj(cLat, cLon));
+            const [rx, ry] = this.projToScreen(...this.latLonToProj(cLat, cLon + radDeg));
+            if (!Number.isFinite(cx) || !Number.isFinite(rx)) return;
+            const rad = Math.max(40, Math.min(Math.max(W, H) * 0.72, Math.hypot(rx - cx, ry - cy)));
+            const vGrad = ctx.createRadialGradient(cx, cy, rad * 0.14, cx, cy, rad);
+            vGrad.addColorStop(0.0, `rgba(5, 9, 17, ${(0.46 * env * spFade).toFixed(3)})`);
+            vGrad.addColorStop(0.58, `rgba(5, 9, 17, ${(0.28 * env * spFade).toFixed(3)})`);
+            vGrad.addColorStop(1.0, "rgba(5, 9, 17, 0.0)");
+            ctx.save();
+            ctx.fillStyle = vGrad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          };
+          drawEclipseVeil(eRelay1, 34.5, 38.5, 11.0);
+          drawEclipseVeil(eRelay2, 36.2, 29.0, 12.0);
+          drawEclipseVeil(eRelay3, 39.2, 20.5, 12.5);
+
+          // Helper: draw intense, luminous forwardly-tangent Bezier trailers from active regional nodes into the focal river
+          const drawEnergyFilaments = (env, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn) => {
+            if (env <= 0.04) return;
+            ctx.save();
+            ctx.lineCap = "round";
+            for (let ni = 0; ni < wNodes.length; ni++) {
+              const nd = wNodes[ni];
+              if (!nd || this.isSynth[nd.id]) continue;
+              if (nd.lon < lonMin || nd.lon > lonMax || nd.lat < latMin || nd.lat > latMax) continue;
+              if (nd.fy != null && curYrNet < nd.fy) continue;
+              const pidN = this.orgNodePol[nd.id];
+              if (!(pidN > 0)) continue;
+              const pNm = this.world.polities[pidN] ? (this.world.polities[pidN].name || "").toLowerCase() : "";
+              if (filterFn && !filterFn(nd, pNm)) continue;
+              // Pick nearest downstream (westward) point on this relay's focal river
+              let bestR = -1, bestD = 999;
+              for (let ri = 0; ri < riverPts.length; ri++) {
+                const rp = riverPts[ri];
+                if (rp[1] >= nd.lon + 0.35) continue; // strictly east-to-west forward flow!
+                const d = Math.hypot((rp[1] - nd.lon) * 0.8, rp[0] - nd.lat);
+                if (d > 0.55 && d < maxDistDeg && d < bestD) { bestD = d; bestR = ri; }
+              }
+              if (bestR < 0) continue;
+              const [rLa, rLo, tLa, tLo] = riverPts[bestR];
+              const [x0, y0] = this.projToScreen(...this.latLonToProj(nd.lat, nd.lon));
+              const [x1, y1] = this.projToScreen(...this.latLonToProj(rLa, rLo));
+              if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+              if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) continue;
+              const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
+              const tdx = xt - x1, tdy = yt - y1;
+              const tLen = Math.hypot(tdx, tdy) || 1;
+              const dist = Math.hypot(x1 - x0, y1 - y0);
+              if (dist < 4 || dist > maxJump * 1.45) continue;
+              const cp1x = x0 + (x1 - x0) * 0.28;
+              const cp1y = y0 + (y1 - y0) * 0.28;
+              const cp2x = x1 - (tdx / tLen) * dist * 0.48;
+              const cp2y = y1 - (tdy / tLen) * dist * 0.48;
+              const lwFil = Math.max(1.0, Math.min(2.2, (0.95 + 0.65 * env) * zScale));
+              // Soft outer luminous aura on each gathering Bezier trailer
+              ctx.beginPath();
+              ctx.moveTo(x0, y0);
+              ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x1, y1);
+              ctx.lineWidth = lwFil * 2.8;
+              ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
+              ctx.stroke();
+              // Intense forward-intensifying core filament
+              const gFil = ctx.createLinearGradient(x0, y0, x1, y1);
+              gFil.addColorStop(0.0, `rgba(${colTail[0]}, ${colTail[1]}, ${colTail[2]}, ${(0.16 * env * spFade).toFixed(3)})`);
+              gFil.addColorStop(0.5, `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.56 * env * spFade).toFixed(3)})`);
+              gFil.addColorStop(1.0, `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.86 * env * spFade).toFixed(3)})`);
+              ctx.lineWidth = lwFil;
+              ctx.strokeStyle = gFil;
+              ctx.stroke();
+            }
+            ctx.restore();
+          };
+
+          // Dynamic free-flowing Bezier trailers for each active relay:
+          // Relay 1 trailers: Mesopotamia, Nile & Early Levant -> Levant/Phoenicia hub
+          drawEnergyFilaments(
+            eRelay1,
+            [
+              [35.20, 40.15,  0.12, -0.99], // Euphrates / Mari
+              [35.93, 36.64,  0.04, -1.00], // Ebla / Inland Levant
+              [34.12, 35.65, -0.04, -1.00], // Byblos / Phoenician Coast
+            ],
+            [255, 236, 172], [248, 206, 110], [230, 180, 86],
+            30.0, 48.5, 24.5, 39.5, 11.5, null
+          );
+          // Relay 2 trailers: Levant, Egypt, Anatolia & Cyprus -> Ionia -> Athens/Mainland Greece
+          drawEnergyFilaments(
+            eRelay2,
+            [
+              [35.80, 32.00,  0.14, -0.99], // Eastern Med / Cyprus approach
+              [37.94, 27.34,  0.08, -0.99], // Ionia (Ephesus)
+              [37.98, 23.72,  0.22, -0.97], // Athens / Mainland Greece
+            ],
+            [218, 236, 255], [182, 208, 224], [232, 198, 132],
+            23.8, 40.5, 27.5, 41.5, 10.5, null
+          );
+          // Relay 3 trailers: Greek World, Hellenistic East & Magna Graecia -> direct focal beam into Rome!
+          drawEnergyFilaments(
+            eRelay3,
+            [
+              [37.98, 23.72,  0.34, -0.94], // Athens / Mainland Greece
+              [39.35, 19.80,  0.38, -0.92], // Ionian Sea midpoint
+              [40.65, 16.20,  0.40, -0.91], // Southern Italy / Lucania approach
+              [41.90, 12.50,  0.42, -0.91], // Directly into Rome!
+            ],
+            [214, 238, 255], [148, 200, 252], [140, 184, 226],
+            11.8, 36.5, 30.8, 42.4, 9.2,
+            (nd, pNm) => /(greek|athen|sparta|macedon|achaean|aetolian|pergamon|seleuc|ptolem|antigon|pontus|rhodes|epirus|etrusc|lydia|syracuse|peloponnes|roman)/.test(pNm)
+              || (nd.lon >= 14.5 && nd.lon <= 29.5 && nd.lat >= 35.0 && nd.lat <= 41.2)
+          );
+
+          // 3-Stage Forwardly-Tangent Focal Trunk Segments:
+          // Weak & slender upstream -> visibly thickens & blazes downstream as Bezier trailers pour in -> shoots directly into target -> fades completely!
+          // [lat0, lon0, lat1, lon1, tanLat, tanLon, relayEnvVal, upstreamMul, col0, col1, wMul]
           const spineSegs = [
-            // Stage 1: Eastern & Southern tributaries merging tangentially into Levant -> Ionia -> Athens
-            [32.54, 44.42, 36.20, 36.15,  0.20, -0.98, -2600, -1600, 900, [242, 192, 92], [238, 186, 90], 0.85], // Mesopotamia -> Levant
-            [30.05, 31.25, 36.20, 36.15,  0.20, -0.98, -2600, -1400, 900, [242, 192, 92], [236, 184, 92], 0.78], // Nile -> Levant
-            [36.20, 36.15, 37.94, 27.34,  0.08, -0.99, -1600,  -850, 650, [236, 184, 92], [192, 178, 146], 1.00], // Levant -> Ionia (Ephesus)
-            [30.05, 31.25, 37.94, 27.34,  0.08, -0.99, -1400,  -600, 650, [232, 182, 98], [182, 176, 158], 0.72], // Egypt -> Ionia
-            [37.94, 27.34, 37.98, 23.72,  0.34, -0.94, -1200,  -480, 420, [186, 178, 154], [136, 172, 206], 1.08], // Ionia -> Athens/Aegean
+            // RELAY 1: Fertile Crescent & Nile -> Levant / Phoenicia (weaker upstream -> blazing into Byblos/Levant)
+            [32.54, 44.42, 35.93, 36.64,  0.04, -1.00, eRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.68], // Mesopotamia -> Ebla (gathering)
+            [30.05, 31.25, 34.12, 35.65,  0.18, -0.98, eRelay1, 0.76, [238, 188, 92], [248, 208, 118], 0.72], // Nile -> Levant (gathering)
+            [35.93, 36.64, 34.12, 35.65, -0.10, -0.99, eRelay1, 1.00, [246, 204, 110], [255, 228, 148], 1.52], // Peak Focal Surge into Levant!
 
-            // Stage 2 & 3: Distal Hellenistic trailing arms merging forwardly-tangent into the Aegean -> Tarentum trunk
-            [40.76, 22.52, 39.20, 20.50,  0.38, -0.92,  -450,  -240, 360, [152, 176, 208], [122, 169, 215], 0.62], // Macedonia (Pella) -> Ionian trunk
-            [39.12, 27.18, 37.98, 23.72,  0.34, -0.94,  -350,  -200, 340, [176, 174, 158], [136, 172, 206], 0.62], // Pergamon -> Athens/Aegean
-            [36.44, 28.22, 37.98, 23.72,  0.34, -0.94,  -450,  -220, 360, [168, 174, 178], [136, 172, 206], 0.56], // Rhodes -> Athens/Aegean
-            [31.20, 29.92, 37.98, 23.72,  0.34, -0.94,  -330,  -180, 340, [176, 174, 156], [136, 172, 206], 0.66], // Alexandria -> Aegean trunk
-            [37.98, 23.72, 40.47, 17.23,  0.36, -0.93,  -720,  -230, 380, [136, 172, 206], [112, 166, 224], 1.20], // Thickened Main Trunk: Athens -> Tarentum
+            // RELAY 2: Southern-Med coastal feeder -> Egypt, then Egypt + Levant + Anatolia -> Ionia -> Athens/Greece
+            [36.85, 10.32, 32.88, 13.18, -0.58,  0.81, eRelay2 * (curYrNet >= -950 ? 1.0 : 0.0), 0.58, [218, 182, 108], [226, 188, 108], 0.42], // Carthage -> Tripoli
+            [32.88, 13.18, 32.12, 20.07, -0.10,  0.99, eRelay2 * (curYrNet >= -950 ? 1.0 : 0.0), 0.62, [226, 188, 108], [232, 190, 106], 0.46], // Tripoli -> Berenice
+            [32.12, 20.07, 30.05, 31.25, -0.14,  0.99, eRelay2 * (curYrNet >= -950 ? 1.0 : 0.0), 0.66, [232, 190, 106], [238, 194, 104], 0.52], // Berenice -> Egypt
+            [34.12, 35.65, 37.94, 27.34,  0.08, -0.99, eRelay2, 0.74, [238, 190, 98], [198, 192, 166], 0.76], // Levant -> Ionia (gathering)
+            [30.05, 31.25, 37.94, 27.34,  0.08, -0.99, eRelay2, 0.70, [234, 186, 100], [192, 188, 168], 0.68], // Egypt -> Ionia
+            [40.02, 34.62, 37.94, 27.34,  0.08, -0.99, eRelay2, 0.66, [214, 182, 120], [192, 188, 168], 0.60], // Anatolia -> Ionia
+            [37.94, 27.34, 37.98, 23.72,  0.24, -0.97, eRelay2, 1.00, [192, 188, 168], [156, 204, 248], 1.62], // Peak Focal Surge into Athens/Greece!
 
-            // Stage 3b: Proximal Italian Magna Graecia & Etruscan arms curving forwardly-tangent into Tarentum -> Cumae -> Rome!
-            [37.07, 15.29, 40.47, 17.23,  0.36, -0.93,  -680,  -220, 360, [144, 172, 204], [112, 166, 224], 0.60], // Syracuse -> Tarentum confluence
-            [38.20, 16.25, 40.47, 17.23,  0.36, -0.93,  -700,  -240, 360, [140, 170, 208], [112, 166, 224], 0.56], // Locri/Croton -> Tarentum confluence
-            [40.47, 17.23, 40.85, 14.05,  0.54, -0.84,  -650,  -160, 360, [112, 166, 224], [102, 164, 234], 1.36], // Thickened Trunk: Tarentum -> Cumae/Neapolis
-            [42.25, 11.75, 41.90, 12.50,  0.54, -0.84,  -650,  -180, 340, [136, 166, 204], [ 96, 162, 238], 0.58], // Etruria (Tarquinii) -> Rome confluence
-            [40.85, 14.05, 41.90, 12.50,  0.54, -0.84,  -550,   -50, 380, [102, 164, 234], [ 96, 162, 242], 1.52], // Peak Thickened Trunk: Cumae -> Rome!
-
-            // Stage 4: Rome powers up and radiates forwardly-tangent outward into Western Europe & North Africa!
-            [41.90, 12.50, 45.76,  4.83,  0.46, -0.89,  -150,   120, 360, [ 96, 162, 242], [ 96, 158, 224], 0.82], // Rome -> Gaul (Lugdunum)
-            [41.90, 12.50, 41.12,  1.25, -0.10, -0.99,  -180,   100, 360, [ 96, 162, 242], [ 96, 158, 224], 0.78], // Rome -> Hispania (Tarraco)
-            [41.90, 12.50, 36.85, 10.32, -0.88, -0.46,  -146,   110, 360, [ 96, 162, 242], [126, 166, 212], 0.74], // Rome -> Carthage / Africa
-            [41.90, 12.50, 45.00, 19.60,  0.40,  0.91,   -50,   160, 360, [ 96, 162, 242], [108, 156, 220], 0.72], // Rome -> Danube / Sirmium
+            // RELAY 3: Greek / Hellenistic / Magna Graecia World -> Direct Smooth Focal Beam into Rome!
+            [31.20, 29.92, 37.98, 23.72,  0.34, -0.94, eRelay3, 0.68, [176, 184, 184], [142, 188, 232], 0.58], // Alexandria -> Aegean (gathering)
+            [39.12, 27.18, 37.98, 23.72,  0.34, -0.94, eRelay3, 0.64, [176, 182, 182], [142, 188, 232], 0.54], // Pergamon -> Aegean
+            [36.44, 28.22, 37.98, 23.72,  0.34, -0.94, eRelay3, 0.62, [168, 182, 196], [142, 188, 232], 0.52], // Rhodes -> Aegean
+            [40.76, 22.52, 39.35, 19.80,  0.38, -0.92, eRelay3, 0.72, [152, 186, 224], [128, 182, 238], 0.60], // Macedonia -> Ionian trunk
+            [37.98, 23.72, 39.35, 19.80,  0.38, -0.92, eRelay3, 0.78, [142, 188, 232], [126, 184, 244], 0.96], // Trunk Start (weaker): Athens -> Ionian Sea
+            [37.07, 15.29, 40.65, 16.20,  0.40, -0.91, eRelay3, 0.80, [144, 186, 228], [116, 180, 248], 0.62], // Syracuse -> Southern Italy confluence
+            [38.20, 16.25, 40.65, 16.20,  0.40, -0.91, eRelay3, 0.80, [140, 184, 230], [116, 180, 248], 0.56], // Locri -> Southern Italy confluence
+            [39.35, 19.80, 40.65, 16.20,  0.40, -0.91, eRelay3, 0.90, [126, 184, 244], [114, 182, 252], 1.44], // Intensifying Trunk: Ionian Sea -> S. Italy
+            [42.25, 11.75, 41.90, 12.50,  0.42, -0.91, eRelay3, 0.86, [136, 180, 232], [112, 186, 255], 0.62], // Etruria -> Rome confluence
+            [40.65, 16.20, 41.90, 12.50,  0.42, -0.91, eRelay3, 1.00, [114, 182, 252], [148, 214, 255], 1.98], // Peak Direct Focal Beam straight into Rome!
           ];
-          const pulseT = (performance.now() * 0.00045) % 1.0;
+
           ctx.save();
           ctx.lineCap = "round";
           for (let i = 0; i < spineSegs.length; i++) {
-            const [la0, lo0, la1, lo1, tLa, tLo, yStart, peakYr, spanYr, c0, c1, wMul = 1.0] = spineSegs[i];
-            if (curYrNet < yStart) continue;
-            const growP = Math.min(1.0, (curYrNet - yStart + 80) / 220.0);
+            const [la0, lo0, la1, lo1, tLa, tLo, energy, upMul, c0, c1, wMul = 1.0] = spineSegs[i];
+            if (energy <= 0.03) continue;
             const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
             const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
             if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
             if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
-            // Compute screen-space forward tangent at destination (la1, lo1) so cp2 arrives TANGENTIALLY in the forward direction!
+            // Screen-space forward tangent at destination (la1, lo1) so cp2 arrives TANGENTIALLY in the forward direction!
             const [xt, yt] = this.projToScreen(...this.latLonToProj(la1 + tLa * 0.8, lo1 + tLo * 0.8));
             const tdx = xt - x1, tdy = yt - y1;
             const tLen = Math.hypot(tdx, tdy) || 1;
             const utx = tdx / tLen, uty = tdy / tLen;
             const dist = Math.hypot(x1 - x0, y1 - y0);
-            const cp1x = x0 + (x1 - x0) * 0.36;
-            const cp1y = y0 + (y1 - y0) * 0.36;
-            const cp2x = x1 - utx * dist * 0.42;
-            const cp2y = y1 - uty * dist * 0.42;
+            const cp1x = x0 + (x1 - x0) * 0.34;
+            const cp1y = y0 + (y1 - y0) * 0.34;
+            const cp2x = x1 - utx * dist * 0.44;
+            const cp2y = y1 - uty * dist * 0.44;
 
-            // Transduction energy wave: peaks brilliantly as civilisational energy passes through, then stays a strong enduring causal link!
-            const energy = Math.exp(-Math.pow((curYrNet - peakYr) / spanYr, 2));
-            const lwBase = Math.max(1.1, Math.min(3.8, (1.40 + 1.35 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
-            const alpha = (0.50 + 0.46 * energy) * spFade * growP * (wMul >= 0.95 ? 1.0 : 0.86);
+            // Progressive intensification: weaker upstream (upMul < 1), blazing directly into target (upMul == 1)!
+            const eEff = energy * upMul;
+            const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.65 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
+            const alpha = Math.min(1.0, (0.98 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.88));
 
-            // Soft luminous transduction aura when energy is peaking on this link
-            if (energy > 0.25) {
+            // Luminous transduction aura (strongest on the focal beam into the receiving hub)
+            if (eEff > 0.16) {
               ctx.beginPath();
               ctx.moveTo(x0, y0);
               ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x1, y1);
-              ctx.lineWidth = lwBase * 3.2;
-              ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.16 * energy * spFade).toFixed(3)})`;
+              ctx.lineWidth = lwBase * 3.8;
+              ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.26 * eEff * spFade).toFixed(3)})`;
               ctx.stroke();
             }
-            // Dark casing so the causal chain is unmistakable across sea, desert, and forest
+            // Subtle dark casing proportional to pulse energy
             ctx.beginPath();
             ctx.moveTo(x0, y0);
             ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x1, y1);
-            ctx.lineWidth = lwBase + 2.4;
-            ctx.strokeStyle = `rgba(6, 10, 18, ${(0.76 * alpha).toFixed(2)})`;
+            ctx.lineWidth = lwBase + 2.2;
+            ctx.strokeStyle = `rgba(5, 9, 17, ${(0.72 * alpha).toFixed(2)})`;
             ctx.stroke();
             // Smooth gradient from source lineage color -> target lineage color
             const gSp = ctx.createLinearGradient(x0, y0, x1, y1);
-            gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${alpha.toFixed(2)})`);
+            gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * 0.85).toFixed(2)})`);
             gSp.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha.toFixed(2)})`);
             ctx.lineWidth = lwBase;
             ctx.strokeStyle = gSp;
             ctx.stroke();
-            // Bright inner core filament during peak transduction
-            if (energy > 0.35) {
-              ctx.lineWidth = Math.max(0.8, lwBase * 0.34);
-              ctx.strokeStyle = `rgba(255, 250, 232, ${(0.64 * energy * spFade).toFixed(2)})`;
+            // Bright white-gold/ice inner core filament during peak transduction
+            if (eEff > 0.24) {
+              ctx.lineWidth = Math.max(0.85, lwBase * 0.40);
+              ctx.strokeStyle = `rgba(255, 252, 240, ${(0.80 * eEff * spFade).toFixed(2)})`;
               ctx.stroke();
-            }
-            // Subtle directional westward energy pulse bead gliding along the exact cubic Bezier
-            if (energy > 0.20) {
-              const t = (pulseT + i * 0.13) % 1.0;
-              const it = 1 - t;
-              const px = it*it*it*x0 + 3*it*it*t*cp1x + 3*it*t*t*cp2x + t*t*t*x1;
-              const py = it*it*it*y0 + 3*it*it*t*cp1y + 3*it*t*t*cp2y + t*t*t*y1;
-              const pr = Math.max(2.0, lwBase * 0.95);
-              ctx.fillStyle = `rgba(255, 252, 236, ${(0.88 * energy * spFade).toFixed(2)})`;
-              ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
             }
           }
           ctx.restore();
