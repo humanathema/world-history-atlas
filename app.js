@@ -7555,9 +7555,12 @@ class AtlasApp {
           }
         }
       }
-      // 2 silky light passes: atmospheric bloom + fine luminous silk thread
-      ctx.lineWidth = lwFil * 3.2;
-      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.12 * env * spFade).toFixed(3)})`;
+      // 2 silky light passes: shared blue-green/indigo energy sheen + civilisational inner silk flare!
+      ctx.lineWidth = lwFil * 3.4;
+      ctx.strokeStyle = `rgba(116, 206, 224, ${(0.11 * env * spFade).toFixed(3)})`;
+      ctx.stroke();
+      ctx.lineWidth = lwFil * 1.7;
+      ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.22 * env * spFade).toFixed(3)})`;
       ctx.stroke();
       ctx.lineWidth = lwFil;
       ctx.strokeStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.62 * env * spFade).toFixed(3)})`;
@@ -7626,8 +7629,8 @@ class AtlasApp {
         curR.push(pts[k]);
       }
       const isDrain = !!opts.drain;
-      const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.55 * env) * wMul * zScale * (z <= 1.6 ? 0.70 : 0.90)));
-      const alpha = Math.min(1.0, (isDrain ? 0.56 : 0.94) * env * spFade);
+      const lwBase = Math.max(0.85, Math.min(3.1, (0.85 + 1.15 * env) * wMul * zScale * (z <= 1.8 ? 0.62 : 0.80)));
+      const alpha = Math.min(0.84, (isDrain ? 0.48 : 0.72) * env * spFade);
       ctx.save();
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -7660,25 +7663,30 @@ class AtlasApp {
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
-          if (env > 0.16) {
+          // Cohesive layered energy stream (ZERO lightsaber dark casing / hard white straw!):
+          // 1. Wide outward blue-green / teal energy sheen uniting all streams into one shared medium
+          if (env > 0.12) {
             traceSmooth();
-            ctx.lineWidth = lwBase * 3.6;
-            ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.24 * env * spFade).toFixed(3)})`;
+            ctx.lineWidth = lwBase * 4.4;
+            ctx.strokeStyle = `rgba(104, 210, 224, ${(0.12 * env * spFade).toFixed(3)})`;
+            ctx.stroke();
+            ctx.lineWidth = lwBase * 2.4;
+            ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
             ctx.stroke();
           }
+          // 2. Smooth translucent civilisational-color body gradient (blending seamlessly with tributaries!)
           traceSmooth();
-          ctx.lineWidth = lwBase + 1.1;
-          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.24 * alpha).toFixed(2)})`;
-          ctx.stroke();
           const gC = ctx.createLinearGradient(pA[0], pA[1], pB[0], pB[1]);
-          gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart || t0 > 0.02 ? 0.35 : 0.90)).toFixed(2)})`);
-          gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.55 : 1.0)).toFixed(2)})`);
+          gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart ? 0.36 : 0.74)).toFixed(2)})`);
+          gC.addColorStop(0.55, `rgba(${Math.round((c0[0]+c1[0])*0.5)}, ${Math.round((c0[1]+c1[1])*0.5)}, ${Math.round((c0[2]+c1[2])*0.5)}, ${(alpha * 0.88).toFixed(2)})`);
+          gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.42 : 0.92)).toFixed(2)})`);
           ctx.lineWidth = lwBase;
           ctx.strokeStyle = gC;
           ctx.stroke();
-          if (env > 0.25 && !opts.noCore) {
-            ctx.lineWidth = Math.max(0.8, lwBase * 0.38);
-            ctx.strokeStyle = `rgba(255, 252, 240, ${(0.76 * env * spFade).toFixed(2)})`;
+          // 3. Soft warm civilisational central flare (NOT a harsh white lightsaber core!)
+          if (env > 0.24 && !opts.noCore) {
+            ctx.lineWidth = Math.max(0.65, lwBase * 0.34);
+            ctx.strokeStyle = `rgba(${Math.min(255, c0[0] + 60)}, ${Math.min(255, c0[1] + 55)}, ${Math.min(255, c0[2] + 65)}, ${(0.48 * env * spFade).toFixed(2)})`;
             ctx.stroke();
           }
         }
