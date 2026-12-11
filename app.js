@@ -1338,8 +1338,13 @@ class AtlasApp {
     const E = allEdges.length;
     for (let i = 0; i < E; i++) allEdges[i]._idx = i;
 
-    // Step 1: Build ONE immutable canonicalBackbone over all non-synth nodes
-    const baseAdj = new Map();
+    // Step 1: Build ONE immutable canonicalBackbone over all non-synth nodes:
+    //   Pass 1A: OVERLAND-ONLY Prim MST first -> guarantees 100% unbroken overland road spines on every landmass
+    //            (Southern Greece <-> Northern Greece, full Italian peninsula, Anatolia <-> Levant <-> Egypt)!
+    //   Pass 1B: Sea-Bridge Prim MST -> connects islands (Cyprus, Crete, Sicily, Sardinia) & key straits (Otranto, Aegean)!
+    //   Pass 2:  Overland 1.55-Spanner -> adds natural regional overland loops (plus Enkomi->Knossos Bronze Age bridge).
+    const landAdj = new Map();
+    const seaAdj = new Map();
     const edgeKey = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a);
     for (let i = 0; i < E; i++) {
       const e = allEdges[i];
@@ -1347,50 +1352,89 @@ class AtlasApp {
       if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
       const inMed0 = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
                   && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
-      if (isSea && days > (inMed0 ? 48 : 18)) continue; // Include Cyprus(Enkomi)->Knossos(43.6d)->Mycenae(17.1d) in Prim MST!
-      if (!isSea && days > 48) continue; // Include Ebla->Hattusa->Troy (41.9d) overland Anatolian corridor!
+      if (isSea && days > (inMed0 ? 48 : 18)) continue;
+      if (!isSea && days > 48) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      // Historical ORBIS transport calibration: overland corridors stay primary on land (Hittites-Nineveh-Ugarit),
-      // while short Mediterranean coastal sea-hops cleanly bridge islands & peninsulas without overriding land trunks!
-      const inMed = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
-                 && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
-      const bCost = isSea ? (inMed ? Math.min(days, 18.0) * 1.15 : days * 1.50) : days * (1.0 - 0.35 * empW);
-      if (!baseAdj.has(u)) baseAdj.set(u, []);
-      if (!baseAdj.has(v)) baseAdj.set(v, []);
-      baseAdj.get(u).push([v, bCost, e, empW]);
-      baseAdj.get(v).push([u, bCost, e, empW]);
+      if (!isSea) {
+        const bCost = days * (1.0 - 0.35 * empW);
+        if (!landAdj.has(u)) landAdj.set(u, []);
+        if (!landAdj.has(v)) landAdj.set(v, []);
+        landAdj.get(u).push([v, bCost, e, empW]);
+        landAdj.get(v).push([u, bCost, e, empW]);
+      } else {
+        const bCost = inMed0 ? Math.min(days, 18.0) * 1.15 : days * 1.50;
+        if (!seaAdj.has(u)) seaAdj.set(u, []);
+        if (!seaAdj.has(v)) seaAdj.set(v, []);
+        seaAdj.get(u).push([v, bCost, e, empW]);
+        seaAdj.get(v).push([u, bCost, e, empW]);
+      }
     }
 
     const backbone = []; // [e, cost, empW]
     const gAdj = Array.from({ length: N }, () => []); // [nbr, cost, bi]
     const inG = new Set();
-    const baseVis = new Uint8Array(N);
+    const ufInit = new Int32Array(N);
+    for (let i = 0; i < N; i++) ufInit[i] = i;
+    const findInit = (x) => {
+      let r = x;
+      while (ufInit[r] !== r) r = ufInit[r];
+      while (ufInit[x] !== r) { const nx = ufInit[x]; ufInit[x] = r; x = nx; }
+      return r;
+    };
+
+    // Pass 1A: Overland-Only Prim MST (ensures every landmass has a 100% continuous road network!)
+    const landVis = new Uint8Array(N);
     for (let startId = 0; startId < N; startId++) {
-      if (this.isSynth[startId] || baseVis[startId] || !baseAdj.has(startId)) continue;
-      baseVis[startId] = 1;
+      if (this.isSynth[startId] || landVis[startId] || !landAdj.has(startId)) continue;
+      landVis[startId] = 1;
       const fr = [];
-      const pushB = (u) => {
-        const ls = baseAdj.get(u);
+      const pushL = (u) => {
+        const ls = landAdj.get(u);
         if (!ls) return;
         for (let k = 0; k < ls.length; k++) {
-          if (!baseVis[ls[k][0]]) fr.push([ls[k][1], u, ls[k][0], ls[k][2], ls[k][3]]);
+          if (!landVis[ls[k][0]]) fr.push([ls[k][1], u, ls[k][0], ls[k][2], ls[k][3]]);
         }
       };
-      pushB(startId);
+      pushL(startId);
       while (fr.length) {
         let bi = 0;
         for (let k = 1; k < fr.length; k++) if (fr[k][0] < fr[bi][0]) bi = k;
         const [cost, u, v, e, empW] = fr.splice(bi, 1)[0];
-        if (baseVis[v]) continue;
-        baseVis[v] = 1;
+        if (landVis[v]) continue;
+        landVis[v] = 1;
         const ek = edgeKey(e[0], e[1]);
         inG.add(ek);
         const idxB = backbone.length;
         backbone.push([e, cost, empW]);
         gAdj[e[0]].push([e[1], cost, idxB]);
         gAdj[e[1]].push([e[0], cost, idxB]);
-        pushB(v);
+        const ru = findInit(e[0]), rv = findInit(e[1]);
+        if (ru !== rv) ufInit[ru] = rv;
+        pushL(v);
       }
+    }
+
+    // Pass 1B: Sea-Bridge Kruskal MST connecting islands & overseas landmasses (zero redundant chords!)
+    const seaCands = [];
+    for (const [u, ls] of seaAdj.entries()) {
+      for (let k = 0; k < ls.length; k++) {
+        const [v, cost, e, empW] = ls[k];
+        if (u < v) seaCands.push([cost, u, v, e, empW]);
+      }
+    }
+    seaCands.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < seaCands.length; i++) {
+      const [cost, u, v, e, empW] = seaCands[i];
+      const ru = findInit(u), rv = findInit(v);
+      if (ru === rv) continue;
+      ufInit[ru] = rv;
+      const ek = edgeKey(u, v);
+      if (inG.has(ek)) continue;
+      inG.add(ek);
+      const idxB = backbone.length;
+      backbone.push([e, cost, empW]);
+      gAdj[u].push([v, cost, idxB]);
+      gAdj[v].push([u, cost, idxB]);
     }
 
     // Pass 2: Greedy 1.55-Spanner Regional Loop Shortcuts (overland + short coastal loops)
@@ -1696,10 +1740,10 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue;
       const e = globalBackbone[bi][0];
-      // Demote sea-routes to subtle dashes (fading at zoom) once endpoints are connected overland OR once the
-      // initial establishing era has matured (>250yr after establishment, so Rome 100 CE has zero sea clutter!),
-      // while active new conquests/contacts in drawConquestTendrils still animate boldly across them!
-      if (e[3] && (ufFind(e[0]) === ufFind(e[1]) || (yr - onYr) >= 250)) {
+      // STRICT overland-redundancy demotion: ONLY demote a sea-route to subtle dashes when an established
+      // overland road path ALREADY connects its two endpoints (ufFind(u) === ufFind(v))!
+      // Primary island/strait bridges with no overland path stay crisp & connected so the network NEVER breaks apart!
+      if (e[3] && ufFind(e[0]) === ufFind(e[1])) {
         seaOverlandRedundant.add(e._idx);
       }
     }
