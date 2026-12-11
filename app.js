@@ -2293,7 +2293,7 @@ class AtlasApp {
       //     so coarse 1:10m polylines NEVER draw jagged sticks over modern 2020 cities or 190m metro_density packs (Rome/London/Paris)!
       const curYrH0 = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
       this._activeRoadGrowth = []; // 60fps growing real-road segments (DARMC, Al-Thurayya, modernTransport, OSM) animated in drawConquestTendrils!
-      if (this.histRoads && curYrH0 < 1845 && z >= 6.0 && z < 350.0 && this.netWeight > 0.05) {
+      if (this.histRoads && curYrH0 < 1885 && z >= 6.0 && z < 350.0 && this.netWeight > 0.05) {
         const curYrH = curYrH0;
         const polPixH = this.curPolGrid;
         const gGrid = this.world.grid;
@@ -3118,8 +3118,8 @@ class AtlasApp {
             const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 2.5) / 2.5);
             drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.55, Math.min(1.02, 0.62 * zScale)), 0.62 * hwyProg, false, true);
           }
-          // Tier 0: Primary Continental Trunk Corridors (sleek, clearly emphasized over delicate branches!)
-          const railProg = Math.min(1.0, (curYrM - 1840) / 50.0);
+          // Tier 0: Primary Continental Trunk Corridors (smooth ramp from 1845 -> 1880 with zero 1850 blank-out!)
+          const railProg = Math.min(1.0, 0.45 + Math.max(0, curYrM - 1845) / 55.0);
           drawModLayer(this.modernTransport.rail_major, "rail_major", Math.max(1.05, Math.min(1.95, 1.18 * zScale)), 0.84 * railProg, true, true);
         }
       }
@@ -3127,12 +3127,12 @@ class AtlasApp {
       // 0b. Persistent Previously-Established Historical Routes (NEVER disappear when a polity collapses like Akkad 2100 BCE!)
       // Rendered with crisp dark casing + softened establishing lineage color (~0.60x active trunk weight) so they remain
       // unmistakably visible over BOTH desert sand and forest, and re-light at full intensity when a successor polity expands!
-      const hasRealPhysNet0 = (curYrH0 >= 1845 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1845 && z >= 6.0 && !!this.histRoads);
+      const hasRealPhysNet0 = (curYrH0 >= 1885 && !!this.modernTransport) || (curYrH0 >= -250 && curYrH0 < 1885 && z >= 6.0 && !!this.histRoads);
       const seaRedSet = this._seaOverlandRedundant;
       // Consolidated/mature sea-routes are DROPPED when zoomed out (z < 6x) for a super-clean circum-Mediterranean ring,
       // and appear as faint dashed polity connections when zoomed in (z >= 6x)!
       const seaRedFade = z < 6.0 ? 0.0 : Math.min(1.0, (z - 6.0) / 3.0);
-      if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1845 && !!this.modernTransport)) {
+      if (cache.persistentEstablished && cache.persistentEstablished.length && this.netWeight > 0.05 && !(curYrH0 >= 1885 && !!this.modernTransport)) {
         const estByCol = new Map();
         const estSeaRedByCol = new Map();
         for (let i = 0; i < cache.persistentEstablished.length; i++) {
@@ -3206,13 +3206,15 @@ class AtlasApp {
         const inDarmcBox = z >= 6.0 && curYrNet >= -250 && curYrNet < 1845 && capLon >= -11 && capLon <= 41 && capLat >= 29 && capLat <= 56;
         const inAlThBox = z >= 6.0 && curYrNet >= 640 && curYrNet < 1845 && capLon >= -11 && capLon <= 74 && capLat >= 15 && capLat <= 45;
         const netInRoadBox = (curYrNet >= 1845) || inDarmcBox || inAlThBox;
-        // In modern era (1845+), modernTransport IS the unified network; in pre-1845 historical eras, smoothly downweight
-        // polityNetwork where DARMC/Al-Thurayya roads overlap instead of snapping it to 0.0 at z=2.2!
-        const spokeFade = (curYrNet >= 1845 && !!this.modernTransport)
+        // Smooth 1845 -> 1885 cross-fade into modernTransport (fixes the 1850 CE blank-out gap!)
+        const modFadeOut = (curYrNet >= 1845 && !!this.modernTransport)
+          ? Math.max(0.0, 1.0 - (curYrNet - 1845) / 40.0)
+          : 1.0;
+        const spokeFade = modFadeOut <= 0.01
           ? 0.0
           : ((hasRealPhysNet && netInRoadBox)
-            ? Math.max(0.48, 0.88 - Math.max(0, (z - 2.0) / 7.0) * 0.40)
-            : (z <= 12.0 ? 0.88 : 0.76));
+            ? Math.max(0.48, 0.88 - Math.max(0, (z - 2.0) / 7.0) * 0.40) * modFadeOut
+            : (z <= 12.0 ? 0.88 : 0.76) * modFadeOut);
         const macroFade = spokeFade;
         if (macroFade <= 0.02) continue;
         const alphaMul = (isHov ? 1.0 : (dimOther ? Math.min(0.24, baseAlpha * 0.35) : baseAlpha)) * macroFade;
@@ -3562,8 +3564,9 @@ class AtlasApp {
         }
       }
 
-      // 4. Data-driven Cross-Border Historical Corridors — ALWAYS persist cleanly (never snap off at 250 BCE!)
-      if (!(curYrNet >= 1845 && !!this.modernTransport) && z <= 12.0 && cache.crossBorder && cache.crossBorder.length) {
+      // 4. Data-driven Cross-Border Historical Corridors — smoothly fade out by z=8x as real DARMC roads & sweeping maritime arcs take over!
+      if (!(curYrNet >= 1885 && !!this.modernTransport) && z < 8.0 && cache.crossBorder && cache.crossBorder.length) {
+        const cbZoomFade = z <= 5.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 5.5) / 2.5);
         for (let i = 0; i < cache.crossBorder.length; i++) {
           const [e, pu, pv, grav] = cache.crossBorder[i];
           const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
@@ -3573,7 +3576,7 @@ class AtlasApp {
           if ((ux < -90 && vx < -90) || (ux > W + 90 && vx > W + 90) || (uy < -90 && vy < -90) || (uy > H + 90 && vy > H + 90)) continue;
           if (Math.hypot(vx - ux, vy - uy) > maxJump || Math.hypot(vx - ux, vy - uy) < 1.0) continue;
           const isHovEdge = this.hoverPolity > 0 && (pu === this.hoverPolity || pv === this.hoverPolity);
-          const aMul = isHovEdge ? 1.0 : (this.hoverPolity > 0 ? Math.min(0.22, baseAlpha * 0.32) : baseAlpha);
+          const aMul = (isHovEdge ? 1.0 : (this.hoverPolity > 0 ? Math.min(0.22, baseAlpha * 0.32) : baseAlpha)) * cbZoomFade;
           if (aMul <= 0.02) continue;
           const rawA = cache.rgbByPid.get(pu) || [220, 180, 120];
           const rawB = cache.rgbByPid.get(pv) || [220, 180, 120];
@@ -3619,7 +3622,7 @@ class AtlasApp {
       //       AND across the Strait of Otranto (Phoenice->Tarentum) in the exact same lineage family as the overland roads!
       if (z >= 2.0 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
         const nodeFade = Math.min(1.0, (z - 2.0) / 1.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
-        const linkFade = z < 5.5 ? 0.0 : Math.min(1.0, (z - 5.5) / 3.5) * nodeFade;
+        const linkFade = z < 3.5 ? 0.0 : Math.min(1.0, (z - 3.5) / 3.0) * nodeFade;
         if (nodeFade > 0.04) {
           const aegIsles = [
             [38.46, 23.60, "Chalcis", -800],   // 0 Euboea
@@ -3637,6 +3640,9 @@ class AtlasApp {
           // Sweeping curved primary & secondary maritime corridors: [lat0, lon0, lat1, lon1, bend, tier(0=primary,1=sec), fy]
           const sweepArcs = [
             [39.90, 20.10, 40.47, 17.23, -0.18, 0, -700], // Phoenice (Epirus) -> Tarentum (Strait of Otranto -> Magna Graecia!)
+            [38.25, 21.73, 38.20, 16.25,  0.16, 0, -730], // Achaea (Patras/Corinth) -> Locri / Croton (Ionian Sea Magna Graecia arc!)
+            [38.20, 16.25, 37.07, 15.29,  0.08, 0, -730], // Locri -> Syracuse (Sicily Greek spine!)
+            [41.32, 19.45, 41.35, 16.05, -0.14, 1, -620], // Epidamnos -> Apulia/Salapia (Adriatic Greek arc)
             [39.36, 22.95, 39.96, 26.24,  0.14, 0, -750], // Demetrias -> Troy (Northern Aegean)
             [39.36, 22.95, 39.10, 26.55,  0.12, 1, -750], // Demetrias -> Mytilene (Lesbos)
             [38.46, 23.60, 38.37, 26.13,  0.10, 0, -750], // Chalcis (Euboea) -> Chios
@@ -3766,8 +3772,8 @@ class AtlasApp {
         if (isCentersMacro && net.nCities < 4 && net.capUrb < 180) continue;
         if (net.nCities < (isUltraWide ? 3 : 1) && net.capUrb < 40) continue;
         const isGreekCatchAll = /greek city-states/i.test(net.name || "");
-        // Suppress Cliopatria's stale post-146 BCE "Greek City-States" catch-all remnant label after Rome conquers Greece!
-        if (isGreekCatchAll && curYrLbl > -146) continue;
+        // Suppress Cliopatria's catch-all "Greek City-States" label after 330 BCE (named Hellenistic leagues/kingdoms take over!)
+        if (isGreekCatchAll && curYrLbl > -330) continue;
         let [lx, ly] = this.gridToScreen(net.cx, net.cy);
         // Stabilize Classical Aegean/Greek World label right over the Aegean basin (750-330 BCE) so it never jumps around!
         if (isGreekCatchAll && curYrLbl >= -750 && curYrLbl <= -330) {
