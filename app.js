@@ -1447,8 +1447,19 @@ class AtlasApp {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
       if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
-      const isBronzeAegean = isSea && (((u === 929 && v === 926) || (u === 926 && v === 929)) || ((u === 928 && v === 927) || (u === 927 && v === 928)));
-      if (isSea && !isBronzeAegean) continue;
+      // Key Bronze/Classical Aegean & Magna Graecia bridges:
+      // - Enkomi(929)<->Knossos(926), Troy(928)<->Mycenae(927)
+      // - Athenae(112)<->Ephesus(110) / Delos(162) (Aegean co-evolution!)
+      // - Phoenice(210)<->Tarentum(138) (Strait of Otranto -> Magna Graecia -> Rome!)
+      const isAegeanBridge = isSea && (
+        ((u === 929 && v === 926) || (u === 926 && v === 929)) ||
+        ((u === 928 && v === 927) || (u === 927 && v === 928)) ||
+        ((u === 112 && v === 110) || (u === 110 && v === 112)) ||
+        ((u === 112 && v === 162) || (u === 162 && v === 112)) ||
+        ((u === 162 && v === 110) || (u === 110 && v === 162)) ||
+        ((u === 210 && v === 138) || (u === 138 && v === 210))
+      );
+      if (isSea && !isAegeanBridge) continue;
       if (!isSea && days > (isRoad ? 44 : 24)) continue;
       const ek = edgeKey(u, v);
       if (inG.has(ek)) continue;
@@ -1490,7 +1501,9 @@ class AtlasApp {
           }
         }
       }
-      if (!reachable) {
+      // Force-include Athenae(112)<->Sparta(107) and Athenae(112)<->Demetrias(115) internal Greek core arteries
+      const isGreekCore = !e[3] && ((u === 112 && v === 107) || (u === 107 && v === 112) || (u === 112 && v === 115) || (u === 115 && v === 112));
+      if (!reachable || isGreekCore) {
         inG.add(ek);
         const idxB = backbone.length;
         backbone.push([e, cost, empW]);
@@ -3217,8 +3230,8 @@ class AtlasApp {
         const hiG = Math.min(255, Math.round(g * 0.68 + 82));
         const hiB = Math.min(255, Math.round(b * 0.68 + 82));
 
-        // Organic, delicate dendritic valley sub-branches (softly tapered foliage restoring organic network feel!)
-        if (net.subBranches && net.subBranches.length && z >= 2.2 && z < 16.0) {
+        // Organic, tiered dendritic valley sub-branches (visible up to 24x regional scale for rich internal Greek/Italian/Ionian networks!)
+        if (net.subBranches && net.subBranches.length && z >= 2.2 && z < 24.0) {
           const finePaths = [], medPaths = [];
           for (let i = 0; i < net.subBranches.length; i++) {
             const [wHub, , pts] = net.subBranches[i];
@@ -3250,7 +3263,7 @@ class AtlasApp {
               }
             }
             ctx.lineWidth = lw;
-            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul * 0.62).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(op * alphaMul * 0.78).toFixed(2)})`;
             ctx.stroke();
           };
           drawSubBatch(finePaths, Math.max(0.55, Math.min(1.15, 0.62 * zScale * wBoost)), 0.56);
@@ -3328,8 +3341,12 @@ class AtlasApp {
               proxBoost = Math.exp(-dCore / 14.0); // 1.0 right at imperial center -> ~0.35 at distal frontier
             }
             const effFlow = te.flow * (0.55 + 0.95 * proxBoost);
+            // Floor established major historic cores (Athens, Sparta, Ephesus, Pergamon, Rome, Alexandria, Antioch, Carthage, Babylon)
+            // at branchList so they dim gracefully when imperial gravity shifts elsewhere rather than turning hair-thin!
+            const isHistCore = (nu && /^(athenae|sparta|ephesus|pergamum|rome|alexandria|antioch|carthage|babylon|corinth|syracusae|byzantion|constantinople)$/i.test(nu.name || ""))
+                            || (nv && /^(athenae|sparta|ephesus|pergamum|rome|alexandria|antioch|carthage|babylon|corinth|syracusae|byzantion|constantinople)$/i.test(nv.name || ""));
             if (effFlow >= 20 || (isSmallState && effFlow >= 5.5) || proxBoost > 0.78) trunkList.push(te.e);
-            else if (effFlow >= 7.5 || proxBoost > 0.42 || isSmallState) branchList.push(te.e);
+            else if (effFlow >= 7.5 || proxBoost > 0.42 || isSmallState || isHistCore) branchList.push(te.e);
             else minorList.push(te.e);
           }
           const domScale = Math.max(0.78, Math.min(1.38, 0.78 + Math.log1p(net.nCities) * 0.14));
@@ -3592,6 +3609,71 @@ class AtlasApp {
               ctx.stroke();
             }
           }
+        }
+      }
+
+      // 4b. Zoomed-in Aegean Island Polis Network (800 BCE -> 500 CE, z >= 7.5x):
+      //     Lights up the co-evolving Greek island poleis (Lesbos, Chios, Samos, Delos, Naxos, Paros, Kos, Rhodes, Thera, Euboea)
+      //     in Greco-Aegean lineage color with delicate dashed island-hopping links (zero macro clutter!)
+      if (z >= 7.5 && curYrNet >= -800 && curYrNet <= 500 && this.netWeight > 0.05) {
+        const aegFade = Math.min(1.0, (z - 7.5) / 4.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
+        if (aegFade > 0.04) {
+          const aegIsles = [
+            [38.46, 23.60, "Chalcis", -800],   // 0 Euboea
+            [37.75, 23.43, "Aegina", -750],    // 1 Saronic Gulf
+            [37.40, 25.27, "Delos", -750],     // 2 Cyclades hub
+            [37.10, 25.38, "Naxos", -750],     // 3 Cyclades
+            [37.08, 25.15, "Paros", -750],     // 4 Cyclades
+            [36.40, 25.43, "Thera", -750],     // 5 S. Cyclades
+            [39.10, 26.55, "Mytilene", -750],  // 6 Lesbos
+            [38.37, 26.13, "Chios", -750],     // 7 Chios
+            [37.69, 26.94, "Samos", -750],     // 8 Samos
+            [36.89, 27.29, "Kos", -700],       // 9 Dodecanese
+            [36.44, 28.22, "Rhodes", -750],    // 10 Rhodes
+          ];
+          const aegHops = [[0,1],[0,2],[1,2],[2,3],[2,4],[3,5],[2,8],[8,7],[7,6],[8,9],[9,10],[5,10]];
+          // Shift smoothly from Classical Aegean Blue-Gold -> Roman Aegean Blue after 146 BCE
+          const romT = curYrNet <= -146 ? 0.0 : Math.min(1.0, (curYrNet + 146) / 180.0);
+          const ar = Math.round(141 * (1 - romT) + 96 * romT);
+          const ag = Math.round(164 * (1 - romT) + 158 * romT);
+          const ab = Math.round(172 * (1 - romT) + 218 * romT);
+          const ptsS = aegIsles.map(([la, lo, nm, fy]) => {
+            const [sx, sy] = this.projToScreen(...this.latLonToProj(la, lo));
+            return [sx, sy, nm, fy];
+          });
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = Math.max(0.85, Math.min(1.5, 0.95 * zScale));
+          ctx.strokeStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.48 * aegFade).toFixed(2)})`;
+          ctx.beginPath();
+          for (let i = 0; i < aegHops.length; i++) {
+            const a0 = ptsS[aegHops[i][0]], b0 = ptsS[aegHops[i][1]];
+            if (curYrNet < a0[3] || curYrNet < b0[3]) continue;
+            if ((a0[0] < -40 && b0[0] < -40) || (a0[0] > W + 40 && b0[0] > W + 40) || (a0[1] < -40 && b0[1] < -40) || (a0[1] > H + 40 && b0[1] > H + 40)) continue;
+            ctx.moveTo(a0[0], a0[1]);
+            ctx.lineTo(b0[0], b0[1]);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const dotR = Math.max(2.2, Math.min(4.0, 1.8 + z * 0.06));
+          for (let i = 0; i < ptsS.length; i++) {
+            const [sx, sy, nm, fy] = ptsS[i];
+            if (curYrNet < fy || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+            ctx.fillStyle = `rgba(8, 12, 18, ${(0.78 * aegFade).toFixed(2)})`;
+            ctx.beginPath(); ctx.arc(sx, sy, dotR + 1.2, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = `rgba(${ar}, ${ag}, ${ab}, ${(0.92 * aegFade).toFixed(2)})`;
+            ctx.beginPath(); ctx.arc(sx, sy, dotR, 0, Math.PI * 2); ctx.fill();
+            if (z >= 14.0 && this.opts.labels && nm !== "Delos" && nm !== "Rhodes") {
+              ctx.font = "600 10px Inter, system-ui, sans-serif";
+              ctx.textAlign = "left";
+              ctx.lineWidth = 2.6;
+              ctx.strokeStyle = `rgba(6, 10, 16, ${(0.86 * aegFade).toFixed(2)})`;
+              ctx.strokeText(nm, sx + dotR + 4, sy + 3);
+              ctx.fillStyle = `rgba(226, 236, 248, ${(0.90 * aegFade).toFixed(2)})`;
+              ctx.fillText(nm, sx + dotR + 4, sy + 3);
+            }
+          }
+          ctx.restore();
         }
       }
 
