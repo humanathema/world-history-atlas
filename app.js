@@ -1348,13 +1348,13 @@ class AtlasApp {
       const inMed0 = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
                   && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
       if (isSea && days > (inMed0 ? 48 : 18)) continue; // Include Cyprus(Enkomi)->Knossos(43.6d)->Mycenae(17.1d) in Prim MST!
-      if (!isSea && days > 40) continue;
+      if (!isSea && days > 48) continue; // Include Ebla->Hattusa->Troy (41.9d) overland Anatolian corridor!
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
       // Historical ORBIS transport calibration: overland corridors stay primary on land (Hittites-Nineveh-Ugarit),
       // while short Mediterranean coastal sea-hops cleanly bridge islands & peninsulas without overriding land trunks!
       const inMed = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
                  && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
-      const bCost = isSea ? (inMed ? days * 1.18 : days * 1.50) : days * (1.0 - 0.35 * empW);
+      const bCost = isSea ? (inMed ? Math.min(days, 18.0) * 1.15 : days * 1.50) : days * (1.0 - 0.35 * empW);
       if (!baseAdj.has(u)) baseAdj.set(u, []);
       if (!baseAdj.has(v)) baseAdj.set(v, []);
       baseAdj.get(u).push([v, bCost, e, empW]);
@@ -1398,12 +1398,15 @@ class AtlasApp {
     for (let i = 0; i < E; i++) {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
-      if (isSea || !nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
-      if (days > (isRoad ? 24 : 16)) continue;
+      if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
+      const inMedS = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
+                  && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
+      if (isSea && !(inMedS && days <= 48)) continue;
+      if (!isSea && days > (isRoad ? 24 : 16)) continue;
       const ek = edgeKey(u, v);
       if (inG.has(ek)) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      const cost = days * (1.0 - 0.35 * empW);
+      const cost = isSea ? Math.min(days, 18.0) * 1.15 : days * (1.0 - 0.35 * empW);
       cands.push([cost, u, v, e, empW, ek]);
     }
     cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
@@ -1502,7 +1505,7 @@ class AtlasApp {
       const parNode = new Int32Array(N);
       const parEdge = new Int32Array(N);
       const nDec = Math.min(decades.length, offsets.length);
-      const MAX_ARTIC_COST = 95.0; // Allows Levant -> Enkomi(Cyprus) -> Knossos(Crete) -> Mycenae -> Italy -> Carthage continuous chain!
+      const MAX_ARTIC_COST = 115.0; // Allows Fertile Crescent -> Anatolia -> Troy & Levant -> Cyprus -> Knossos -> Mycenae -> Carthage!
 
       for (let ti = 0; ti < nDec; ti++) {
         const yr = decades[ti];
@@ -1563,7 +1566,11 @@ class AtlasApp {
             if (du >= MAX_ARTIC_COST) break;
             const nbrs = gAdj[cur];
             for (let k = 0; k < nbrs.length; k++) {
-              const nxt = nbrs[k][0], nd = du + nbrs[k][1];
+              const nxt = nbrs[k][0];
+              // Prefer routing through already-founded hubs over un-founded future cities, and prefer connecting to core cradles
+              const nxtFy = nodes[nxt] && nodes[nxt].fy != null ? nodes[nxt].fy : -99999;
+              const futurePen = (nxt !== tgt && !actNode[nxt] && nxtFy > yr) ? Math.min(30.0, (nxtFy - yr) * 0.025) : 0.0;
+              const nd = du + nbrs[k][1] + futurePen;
               if (nd > MAX_ARTIC_COST) continue;
               if (sArr[nxt] !== stamp || nd < dArr[nxt]) {
                 sArr[nxt] = stamp;
