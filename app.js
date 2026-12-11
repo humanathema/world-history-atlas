@@ -3690,9 +3690,9 @@ class AtlasApp {
           }
           // Briefly eclipse extraneous dashed sea-arcs at macro/regional zoom during peak transduction pulses (non-overlapping!)
           let _rEcl = 0.0;
-          if (isCenters && z <= 7.5 && curYrNet >= -950 && curYrNet <= 10) {
+          if (isCenters && z <= 7.5 && curYrNet >= -1120 && curYrNet <= 10) {
             const _re = (yr, r0, p0, p1, f1) => yr <= r0 || yr >= f1 ? 0 : (yr < p0 ? 0.5 - 0.5 * Math.cos(Math.PI * (yr - r0) / (p0 - r0)) : (yr <= p1 ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (yr - p1) / (f1 - p1))));
-            _rEcl = Math.max(_re(curYrNet, -950, -820, -680, -580), _re(curYrNet, -400, -220, -80, 10));
+            _rEcl = Math.max(_re(curYrNet, -1120, -900, -680, -540), _re(curYrNet, -320, -180, -65, 10));
           }
           const linkFadeEcl = linkFade * (1.0 - 0.88 * _rEcl);
           if (linkFadeEcl > 0.03) {
@@ -3748,497 +3748,7 @@ class AtlasApp {
         }
       }
 
-      // 4c. Rules-Based Global Hegemonic & Civilisational Force Field Engine (Shifting Centers mode, z <= 8.5x, -2350 -> 2020 CE):
-      //     Transient, geographically-bound force fields that gather via forwardly-tangent Bezier trailers, intensify along
-      //     focal trunks & maritime chokepoints, briefly eclipse surrounding clutter during peak, and fade cleanly away!
-      if (isCenters && z <= 8.5 && curYrNet >= -2350 && curYrNet <= 2020 && this.netWeight > 0.05) {
-        const spFade = (z <= 5.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 5.5) / 3.0))
-          * Math.min(1.0, this.netWeight * 1.2);
-        if (spFade > 0.04) {
-          // Smooth raised-cosine envelope: 0 -> 1 over [r0, p0], 1.0 over [p0, p1], 1 -> 0 over [p1, f1]
-          const relayEnv = (yr, r0, p0, p1, f1) => {
-            if (yr <= r0 || yr >= f1) return 0.0;
-            if (yr < p0) { const t = (yr - r0) / (p0 - r0); return 0.5 - 0.5 * Math.cos(Math.PI * t); }
-            if (yr <= p1) return 1.0;
-            const t = (yr - p1) / (f1 - p1);
-            return 0.5 + 0.5 * Math.cos(Math.PI * t);
-          };
-
-          // --- ERA ENVELOPES & WAVEFRONT PROGRESS (strictly non-overlapping classical relays, animated surge + rear fade!) ---
-          const waveProg = (yr, r0, f1) => {
-            if (yr <= r0 || yr >= f1) return { env: 0, head: 0, tail: 0 };
-            const p = (yr - r0) / (f1 - r0);
-            const head = Math.min(1.0, p / 0.52);                      // Front surges rapidly 0 -> 100%
-            const tail = Math.max(0.0, (p - 0.42) / 0.58);             // Rear fades away like a moving wavefront!
-            const env = Math.sin(Math.PI * Math.pow(p, 0.85));         // Smooth peak & clean zero at both ends
-            return { env: Math.max(0, env), head, tail };
-          };
-          // Strictly NON-OVERLAPPING Classical Mediterranean Relays (with normal network-expansion breathing room between!)
-          const wRelay1   = waveProg(curYrNet, -2200, -1350); // Relay 1: Fertile Crescent & Nile -> Tyre (ends before Phoenician expansion!)
-          const wRelay2   = waveProg(curYrNet,  -950,  -580); // Relay 2: Med inputs -> Greece (ends before Classical Greek expansion!)
-          const wRelay3   = waveProg(curYrNet,  -400,    10); // Relay 3: Greek World ONLY -> Rome (only after Greek expansion, gone by 10 CE!)
-          const eRelay1   = wRelay1.env;
-          const eRelay2   = wRelay2.env;
-          const eRelay3   = wRelay3.env;
-
-          // Medieval, Early Modern & Modern Hegemonic Force Fields (animated wavefronts!)
-          const wIslam    = waveProg(curYrNet,   750,  1180); // Islamic Golden Age & Translation Movement -> Baghdad
-          const wCaroling = waveProg(curYrNet,   770,   900); // Carolingian Consolidation -> Aachen/Paris
-          const wRenaiss  = waveProg(curYrNet,  1380,  1570); // Byzantine/Classical -> Italian Renaissance
-          const wCape     = waveProg(curYrNet,  1495,  1660); // Portuguese Cape Route & Silk Road / Middle East Drain
-          const wFrench   = waveProg(curYrNet,  1795,  1825); // Napoleonic Continental Hegemony -> Paris
-          const wBritish  = waveProg(curYrNet,  1835,  1952); // British Empire Zenith & Suez Lifeline -> London -> NYC
-          const wScramble = waveProg(curYrNet,  1875,  1935); // Scramble for Africa imperial tentacles
-          const eIslam    = wIslam.env;
-          const eCaroling = wCaroling.env;
-          const eRenaiss  = wRenaiss.env;
-          const eCape     = wCape.env;
-          const eFrench   = wFrench.env;
-          const eBritish  = wBritish.env;
-          const eScramble = wScramble.env;
-          // Contemporary active fields (surge in 1935-1955, stay active into present 2020)
-          const eAtlantic = relayEnv(curYrNet,  1935,  1955,  2025,  2060);
-          const eIsrael   = relayEnv(curYrNet,  1945,  1958,  2025,  2060);
-          const eHeartlnd = relayEnv(curYrNet,  1946,  1955,  1985,  1993);
-
-          const wNodes = this.world.nodes || [];
-
-          // Helper: trace a cubic Bezier sub-curve from t = t0 to t = t1 (animated wavefront surging forward & fading from rear!)
-          const traceSubBezier = (x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t0, t1, steps = 12) => {
-            const evalB = (t) => {
-              const mt = 1 - t;
-              return [
-                mt*mt*mt*x0 + 3*mt*mt*t*cp1x + 3*mt*t*t*cp2x + t*t*t*x1,
-                mt*mt*mt*y0 + 3*mt*mt*t*cp1y + 3*mt*t*t*cp2y + t*t*t*y1,
-              ];
-            };
-            ctx.beginPath();
-            for (let s = 0; s <= steps; s++) {
-              const t = t0 + (t1 - t0) * (s / steps);
-              const [px, py] = evalB(t);
-              if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-            }
-            return [evalB(t0), evalB(t1)];
-          };
-
-          // Brief Local Eclipse Veil: dims surrounding background tracery under an active peak field
-          const drawEclipseVeil = (env, cLat, cLon, radDeg, strength = 0.44) => {
-            if (env <= 0.06) return;
-            const [cx, cy] = this.projToScreen(...this.latLonToProj(cLat, cLon));
-            const [rx, ry] = this.projToScreen(...this.latLonToProj(cLat, cLon + radDeg));
-            if (!Number.isFinite(cx) || !Number.isFinite(rx)) return;
-            const rad = Math.max(40, Math.min(Math.max(W, H) * 0.72, Math.hypot(rx - cx, ry - cy)));
-            const vGrad = ctx.createRadialGradient(cx, cy, rad * 0.14, cx, cy, rad);
-            vGrad.addColorStop(0.0, `rgba(5, 9, 17, ${(strength * env * spFade).toFixed(3)})`);
-            vGrad.addColorStop(0.58, `rgba(5, 9, 17, ${(strength * 0.60 * env * spFade).toFixed(3)})`);
-            vGrad.addColorStop(1.0, "rgba(5, 9, 17, 0.0)");
-            ctx.save();
-            ctx.fillStyle = vGrad;
-            ctx.beginPath();
-            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          };
-          drawEclipseVeil(eRelay1, 33.8, 38.0, 10.5, 0.42);
-          drawEclipseVeil(eRelay2, 36.2, 29.0, 12.0, 0.44);
-          drawEclipseVeil(eRelay3, 39.2, 20.5, 12.5, 0.46);
-          drawEclipseVeil(eIslam,  33.5, 44.5, 15.0, 0.36);
-          drawEclipseVeil(eCape,   12.0, 42.0, 22.0, 0.24);
-          drawEclipseVeil(eBritish, 36.0, 18.0, 24.0, 0.26);
-          drawEclipseVeil(eAtlantic, 45.0, -36.0, 28.0, 0.28);
-
-          // Helper A: draw animated wavefront forwardly-tangent Bezier trailers from active regional nodes into a focal river
-          const drawEnergyFilaments = (waveObj, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn, dirMode = "west") => {
-            const env = typeof waveObj === "number" ? waveObj : waveObj.env;
-            const t0 = typeof waveObj === "number" ? 0.0 : waveObj.tail;
-            const t1 = typeof waveObj === "number" ? 1.0 : waveObj.head;
-            if (env <= 0.04 || t1 <= t0 + 0.02) return;
-            ctx.save();
-            ctx.lineCap = "round";
-            for (let ni = 0; ni < wNodes.length; ni++) {
-              const nd = wNodes[ni];
-              if (!nd || this.isSynth[nd.id]) continue;
-              if (nd.lon < lonMin || nd.lon > lonMax || nd.lat < latMin || nd.lat > latMax) continue;
-              if (nd.fy != null && curYrNet < nd.fy) continue;
-              const pidN = this.orgNodePol[nd.id];
-              if (!(pidN > 0)) continue;
-              const pNm = this.world.polities[pidN] ? (this.world.polities[pidN].name || "").toLowerCase() : "";
-              if (filterFn && !filterFn(nd, pNm)) continue;
-              let bestR = -1, bestD = 999;
-              for (let ri = 0; ri < riverPts.length; ri++) {
-                const rp = riverPts[ri];
-                if (dirMode === "west" && rp[1] >= nd.lon + 0.35) continue;
-                const d = Math.hypot((rp[1] - nd.lon) * 0.8, rp[0] - nd.lat);
-                if (d > 0.55 && d < maxDistDeg && d < bestD) { bestD = d; bestR = ri; }
-              }
-              if (bestR < 0) continue;
-              const [rLa, rLo, tLa, tLo] = riverPts[bestR];
-              const isOut = dirMode === "out";
-              const [x0, y0] = this.projToScreen(...this.latLonToProj(isOut ? rLa : nd.lat, isOut ? rLo : nd.lon));
-              const [x1, y1] = this.projToScreen(...this.latLonToProj(isOut ? nd.lat : rLa, isOut ? nd.lon : rLo));
-              if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
-              if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) continue;
-              const dist = Math.hypot(x1 - x0, y1 - y0);
-              if (dist < 4 || dist > maxJump * 1.45) continue;
-              let cp1x, cp1y, cp2x, cp2y;
-              if (isOut) {
-                const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
-                const tdx = xt - x0, tdy = yt - y0;
-                const tLen = Math.hypot(tdx, tdy) || 1;
-                cp1x = x0 + (tdx / tLen) * dist * 0.42;
-                cp1y = y0 + (tdy / tLen) * dist * 0.42;
-                cp2x = x1 - (x1 - x0) * 0.25;
-                cp2y = y1 - (y1 - y0) * 0.25;
-              } else {
-                const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
-                const tdx = xt - x1, tdy = yt - y1;
-                const tLen = Math.hypot(tdx, tdy) || 1;
-                cp1x = x0 + (x1 - x0) * 0.28;
-                cp1y = y0 + (y1 - y0) * 0.28;
-                cp2x = x1 - (tdx / tLen) * dist * 0.48;
-                cp2y = y1 - (tdy / tLen) * dist * 0.48;
-              }
-              const lwFil = Math.max(0.95, Math.min(2.2, (0.90 + 0.65 * env) * zScale));
-              const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t0, t1, 10);
-              ctx.lineWidth = lwFil * 2.6;
-              ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.16 * env * spFade).toFixed(3)})`;
-              ctx.stroke();
-              const gFil = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
-              gFil.addColorStop(0.0, `rgba(${colTail[0]}, ${colTail[1]}, ${colTail[2]}, ${((isOut ? 0.78 : 0.14) * env * spFade).toFixed(3)})`);
-              gFil.addColorStop(0.5, `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.52 * env * spFade).toFixed(3)})`);
-              gFil.addColorStop(1.0, `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${((isOut ? 0.14 : 0.86) * env * spFade).toFixed(3)})`);
-              ctx.lineWidth = lwFil;
-              ctx.strokeStyle = gFil;
-              ctx.stroke();
-            }
-            ctx.restore();
-          };
-
-          // Helper B: draw a geographically-bound multi-waypoint force conduit (with dense interpolation & animated wavefront slicing!)
-          const drawForceConduit = (waveObj, latLons, c0, c1, wMul = 1.0, opts = {}) => {
-            const env = typeof waveObj === "number" ? waveObj : waveObj.env;
-            const t0 = (typeof waveObj === "number" || opts.noWaveSlice) ? 0.0 : waveObj.tail;
-            const t1 = (typeof waveObj === "number" || opts.noWaveSlice) ? 1.0 : waveObj.head;
-            if (env <= 0.03 || latLons.length < 2 || t1 <= t0 + 0.02) return;
-            // Subdivide long geographic segments (~8 deg max) so 3D globe curves stay smooth & never trip maxJump!
-            const denseLL = [latLons[0]];
-            for (let k = 1; k < latLons.length; k++) {
-              const a = latLons[k - 1], b = latLons[k];
-              const dLon = b[1] - a[1], dLat = b[0] - a[0];
-              if (Math.abs(dLon) > 180) { denseLL.push(b); continue; } // antimeridian break handled below
-              const steps = Math.max(1, Math.ceil(Math.hypot(dLon, dLat) / 8.0));
-              for (let s = 1; s <= steps; s++) {
-                const f = s / steps;
-                denseLL.push([a[0] + dLat * f, a[1] + dLon * f]);
-              }
-            }
-            // Slice denseLL by wavefront [t0, t1]
-            const i0 = Math.floor(t0 * (denseLL.length - 1));
-            const i1 = Math.min(denseLL.length - 1, Math.ceil(t1 * (denseLL.length - 1)));
-            const slicedLL = denseLL.slice(i0, i1 + 1);
-            if (slicedLL.length < 2) return;
-            const pts = [];
-            for (let k = 0; k < slicedLL.length; k++) {
-              const [sx, sy] = this.projToScreen(...this.latLonToProj(slicedLL[k][0], slicedLL[k][1]));
-              if (Number.isFinite(sx) && Number.isFinite(sy)) pts.push([sx, sy]);
-            }
-            if (pts.length < 2) return;
-            const runs = [[]];
-            for (let k = 0; k < pts.length; k++) {
-              const curR = runs[runs.length - 1];
-              if (curR.length > 0) {
-                const prev = curR[curR.length - 1];
-                if (Math.hypot(pts[k][0] - prev[0], pts[k][1] - prev[1]) > maxJump * 1.15) {
-                  runs.push([pts[k]]);
-                  continue;
-                }
-              }
-              curR.push(pts[k]);
-            }
-            const isDrain = !!opts.drain;
-            const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.55 * env) * wMul * zScale * (z <= 1.6 ? 0.70 : 0.90)));
-            const alpha = Math.min(1.0, (isDrain ? 0.56 : 0.94) * env * spFade);
-            ctx.save();
-            ctx.lineCap = "round";
-            ctx.lineJoin = "round";
-            for (let ri = 0; ri < runs.length; ri++) {
-              const r = runs[ri];
-              if (r.length < 2) continue;
-              const traceSmooth = () => {
-                ctx.beginPath();
-                ctx.moveTo(r[0][0], r[0][1]);
-                if (r.length === 2) {
-                  ctx.lineTo(r[1][0], r[1][1]);
-                } else {
-                  for (let k = 1; k < r.length - 1; k++) {
-                    const mx = (r[k][0] + r[k + 1][0]) * 0.5;
-                    const my = (r[k][1] + r[k + 1][1]) * 0.5;
-                    ctx.quadraticCurveTo(r[k][0], r[k][1], mx, my);
-                  }
-                  ctx.lineTo(r[r.length - 1][0], r[r.length - 1][1]);
-                }
-              };
-              const pA = r[0], pB = r[r.length - 1];
-              if (isDrain) {
-                ctx.setLineDash([7, 7]);
-                traceSmooth();
-                ctx.lineWidth = lwBase + 1.6;
-                ctx.strokeStyle = `rgba(6, 10, 16, ${(0.45 * alpha).toFixed(2)})`;
-                ctx.stroke();
-                ctx.lineWidth = lwBase;
-                ctx.strokeStyle = `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${alpha.toFixed(2)})`;
-                ctx.stroke();
-                ctx.setLineDash([]);
-              } else {
-                if (env > 0.16) {
-                  traceSmooth();
-                  ctx.lineWidth = lwBase * 3.6;
-                  ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.24 * env * spFade).toFixed(3)})`;
-                  ctx.stroke();
-                }
-                traceSmooth();
-                ctx.lineWidth = lwBase + 2.2;
-                ctx.strokeStyle = `rgba(5, 9, 17, ${(0.68 * alpha).toFixed(2)})`;
-                ctx.stroke();
-                const gC = ctx.createLinearGradient(pA[0], pA[1], pB[0], pB[1]);
-                gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart || t0 > 0.02 ? 0.35 : 0.90)).toFixed(2)})`);
-                gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.55 : 1.0)).toFixed(2)})`);
-                ctx.lineWidth = lwBase;
-                ctx.strokeStyle = gC;
-                ctx.stroke();
-                if (env > 0.25 && !opts.noCore) {
-                  ctx.lineWidth = Math.max(0.8, lwBase * 0.38);
-                  ctx.strokeStyle = `rgba(255, 252, 240, ${(0.76 * env * spFade).toFixed(2)})`;
-                  ctx.stroke();
-                }
-              }
-            }
-            if (opts.chokepoints && env > 0.15) {
-              for (let ci = 0; ci < opts.chokepoints.length; ci++) {
-                const [cLa, cLo, cR = 4.2] = opts.chokepoints[ci];
-                const [cx, cy] = this.projToScreen(...this.latLonToProj(cLa, cLo));
-                if (!Number.isFinite(cx) || cx < -30 || cx > W + 30 || cy < -30 || cy > H + 30) continue;
-                const rad = Math.max(3.0, Math.min(8.5, cR * zScale));
-                const gCh = ctx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 2.4);
-                gCh.addColorStop(0.0, `rgba(255, 252, 238, ${(0.72 * env * spFade).toFixed(3)})`);
-                gCh.addColorStop(0.45, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.38 * env * spFade).toFixed(3)})`);
-                gCh.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.0)`);
-                ctx.fillStyle = gCh;
-                ctx.beginPath(); ctx.arc(cx, cy, rad * 2.4, 0, Math.PI * 2); ctx.fill();
-                ctx.strokeStyle = `rgba(255, 252, 240, ${(0.88 * env * spFade).toFixed(2)})`;
-                ctx.lineWidth = 1.25;
-                ctx.beginPath(); ctx.arc(cx, cy, rad * 0.72, 0, Math.PI * 2); ctx.stroke();
-              }
-            }
-            ctx.restore();
-          };
-
-          // --- 1-3. CLASSICAL MEDITERRANEAN RELAYS (Strictly non-overlapping, animated wavefronts, land-anchored!) ---
-          // Relay 1 (2200-1350 BCE): Fertile Crescent & Nile -> Tyre (33.27, 35.20), ZERO projection into the sea!
-          drawEnergyFilaments(
-            wRelay1,
-            [[35.20, 40.15, -0.18, -0.98], [33.51, 36.29, -0.15, -0.99], [33.27, 35.20, -0.10, -0.99]],
-            [255, 236, 172], [248, 206, 110], [230, 180, 86],
-            30.0, 48.5, 24.5, 39.5, 11.5, null, "west"
-          );
-          // Relay 2 (950-580 BCE): Egypt, Tyre/Levant, Anatolia & Cyprus -> Ionia (Ephesus) -> Athens/Greece (no open-sea endpoints!)
-          drawEnergyFilaments(
-            wRelay2,
-            [[37.94, 27.34, 0.08, -0.99], [37.98, 23.72, 0.22, -0.97]],
-            [218, 236, 255], [182, 208, 224], [232, 198, 132],
-            23.8, 40.5, 27.5, 41.5, 12.5, null, "west"
-          );
-          // Relay 3 (400 BCE-10 CE): GREEK WORLD ONLY (Mainland, Anatolia, Thrace, Macedon, Hellenistic East, Magna Graecia/Syracuse) -> Rome!
-          drawEnergyFilaments(
-            wRelay3,
-            [[37.98, 23.72, 0.34, -0.94], [39.35, 19.80, 0.38, -0.92], [40.65, 16.20, 0.40, -0.91], [41.90, 12.50, 0.42, -0.91]],
-            [214, 238, 255], [148, 200, 252], [140, 184, 226],
-            12.2, 36.5, 30.8, 42.4, 9.2,
-            (nd, pNm) => /(greek|athen|sparta|macedon|achaean|aetolian|pergamon|seleuc|ptolem|antigon|pontus|rhodes|epirus|syracuse|peloponnes|thrace|odrys)/.test(pNm),
-            "west"
-          );
-
-          // --- 4. ISLAMIC GOLDEN AGE & TRANSLATION MOVEMENT (750-1180 CE) ---
-          if (eIslam > 0.03) {
-            drawEnergyFilaments(
-              wIslam,
-              [[33.31, 44.36, 0.05, -0.99], [37.60, 62.18, -0.18, -0.98], [30.05, 31.25, 0.24, 0.97]],
-              [172, 252, 212], [92, 220, 162], [228, 198, 106],
-              29.0, 72.0, 22.0, 43.0, 13.0, null, "any"
-            );
-            drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [156, 196, 242], [108, 236, 174], 1.15, { taperStart: true });
-            drawForceConduit(wIslam, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [162, 206, 238], [108, 236, 174], 0.92, { taperStart: true });
-            drawForceConduit(wIslam, [[28.61, 77.21], [25.00, 67.00], [29.60, 52.53], [33.31, 44.36]], [248, 186, 84], [108, 236, 174], 1.24, { taperStart: true });
-            drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [246, 168, 96], [108, 236, 174], 1.42, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.0]] });
-            drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [108, 236, 174], [146, 224, 196], 0.94, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
-          }
-
-          // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
-          if (eCaroling > 0.03) {
-            drawEnergyFilaments(
-              wCaroling,
-              [[50.77, 6.08, 0.30, 0.95], [48.86, 2.35, 0.35, 0.93]],
-              [188, 214, 255], [116, 162, 238], [224, 196, 118],
-              -2.0, 15.0, 41.5, 53.5, 9.5, null, "any"
-            );
-            drawForceConduit(wCaroling, [[41.90, 12.50], [45.46, 9.19], [48.86, 2.35], [50.77, 6.08]], [226, 198, 122], [128, 178, 252], 1.12, { taperStart: true, chokepoints: [[50.77, 6.08, 4.6]] });
-          }
-
-          // --- 5b. BYZANTINE & CLASSICAL -> ITALIAN RENAISSANCE (1380-1570 CE) ---
-          if (eRenaiss > 0.03) {
-            drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.32, { taperStart: true, chokepoints: [[43.77, 11.25, 5.2], [45.44, 12.32, 4.2]] });
-            drawForceConduit(wRenaiss, [[41.01, 28.97], [41.50, 19.50], [45.44, 12.32]], [212, 162, 242], [252, 218, 134], 0.95, { taperStart: true });
-            drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.78, { taperStart: true });
-          }
-
-          // --- 6. PORTUGUESE CAPE ROUTE & SILK ROAD / MIDDLE EAST DRAIN (1495-1660 CE) ---
-          if (eCape > 0.03) {
-            drawForceConduit(wCape, [[34.26, 108.94], [39.65, 66.96], [35.69, 51.39], [33.31, 44.36], [36.20, 37.15], [31.20, 29.92]], [176, 148, 108], [130, 114, 96], 0.90, { drain: true, noWaveSlice: true });
-            drawForceConduit(wCape, [[33.31, 44.36], [26.56, 56.25], [15.49, 73.82]], [196, 162, 104], [108, 216, 242], 0.85, { drain: true, noWaveSlice: true });
-            drawForceConduit(
-              wCape,
-              [[2.19, 102.25], [7.00, 80.00], [15.49, 73.82], [2.00, 56.00], [-15.00, 41.00], [-34.36, 18.47], [-18.00, 6.00], [-2.00, -4.00], [14.92, -23.51], [28.00, -17.00], [38.72, -9.14]],
-              [248, 206, 108], [102, 218, 248], 1.48,
-              { chokepoints: [[2.19, 102.25, 4.0], [15.49, 73.82, 4.4], [-34.36, 18.47, 5.2], [38.72, -9.14, 5.2]] }
-            );
-          }
-
-          // --- 7. NAPOLEONIC / FRENCH CONTINENTAL HEGEMONY (1795-1825 CE) ---
-          if (eFrench > 0.03) {
-            const fTargets = [[45.46, 9.19], [48.21, 16.37], [52.52, 13.40], [40.42, -3.70], [52.23, 21.01]];
-            for (let fi = 0; fi < fTargets.length; fi++) {
-              drawForceConduit(wFrench, [[48.86, 2.35], fTargets[fi]], [136, 188, 255], [198, 216, 248], 0.92, { taperEnd: true, chokepoints: fi === 0 ? [[48.86, 2.35, 5.0]] : null });
-            }
-          }
-
-          // --- 8. BRITISH EMPIRE ZENITH, SUEZ CHOKEPOINT & SCRAMBLE FOR AFRICA (1835-1952 CE) ---
-          if (eBritish > 0.03) {
-            drawEnergyFilaments(
-              wBritish,
-              [[19.08, 72.88, -0.10, -0.99], [30.58, 32.27, 0.25, -0.97], [51.51, -0.13, 0.15, -0.99]],
-              [255, 220, 178], [242, 132, 128], [218, 104, 114],
-              68.0, 92.0, 8.0, 32.0, 16.0, null, "any"
-            );
-            drawForceConduit(
-              wBritish,
-              [[22.57, 88.36], [19.08, 72.88], [12.78, 45.02], [29.97, 32.55], [31.26, 32.30], [36.14, -5.35], [44.00, -9.50], [51.51, -0.13]],
-              [236, 116, 118], [255, 198, 148], 1.56,
-              { taperStart: true, chokepoints: [[12.78, 45.02, 3.8], [30.58, 32.27, 5.6], [36.14, -5.35, 4.4], [51.51, -0.13, 6.2]] }
-            );
-            drawForceConduit(wBritish, [[22.32, 114.17], [1.35, 103.82], [6.93, 79.86], [12.78, 45.02]], [224, 108, 116], [242, 148, 128], 1.02, { taperStart: true, chokepoints: [[1.35, 103.82, 4.2]] });
-            drawForceConduit(wBritish, [[-33.87, 151.21], [-22.00, 110.00], [6.93, 79.86]], [216, 104, 116], [236, 138, 126], 0.78, { taperStart: true });
-            drawForceConduit(wBritish, [[-33.92, 18.42], [-18.00, 8.00], [-4.00, 4.00], [6.45, 3.39], [14.70, -17.45], [36.14, -5.35]], [220, 112, 118], [244, 156, 132], 0.92, { taperStart: true });
-            drawForceConduit(wBritish, [[45.42, -75.70], [49.00, -40.00], [51.51, -0.13]], [222, 118, 122], [250, 178, 142], 0.88, { taperStart: true });
-            drawForceConduit(wBritish, [[51.51, -0.13], [48.50, -34.00], [40.71, -74.01]], [255, 198, 148], [126, 206, 255], 1.38, { chokepoints: [[40.71, -74.01, 5.0]] });
-          }
-          if (eScramble > 0.03) {
-            drawForceConduit(wScramble, [[48.86, 2.35], [36.75, 3.04], [14.70, -17.45], [12.64, -8.00]], [116, 168, 242], [164, 196, 244], 0.76, { taperEnd: true, noCore: true });
-            drawForceConduit(wScramble, [[50.85, 4.35], [36.00, 6.00], [-4.32, 15.31]], [228, 186, 102], [238, 204, 136], 0.68, { taperEnd: true, noCore: true });
-            drawForceConduit(wScramble, [[51.51, -0.13], [30.05, 31.25], [15.50, 32.56], [-1.29, 36.82], [-26.20, 28.05]], [238, 126, 126], [248, 178, 146], 0.82, { taperEnd: true, noCore: true });
-          }
-
-          // --- 9. ANGLO-AMERICAN / NORTH ATLANTIC METAPOLITY & WORLD-ISLAND ENCIRCLEMENT (1935-2020 CE) ---
-          if (eAtlantic > 0.03) {
-            drawForceConduit(eAtlantic, [[51.51, -0.13], [49.20, -35.00], [40.71, -74.01]], [142, 214, 255], [142, 214, 255], 2.05, { chokepoints: [[51.51, -0.13, 6.0], [40.71, -74.01, 6.6]] });
-            drawEnergyFilaments(eAtlantic, [[40.71, -74.01, -0.10, -0.99]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -126.0, -45.0, -36.0, 56.0, 36.0, null, "out");
-            drawEnergyFilaments(eAtlantic, [[51.51, -0.13, -0.10, 0.99]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -10.0, 32.0, 36.0, 62.0, 22.0, null, "out");
-            drawForceConduit(eAtlantic, [[40.71, -74.01], [37.50, -38.00], [36.14, -5.35], [36.00, 14.50], [32.08, 34.78]], [126, 204, 255], [196, 236, 255], 1.38, { chokepoints: [[36.14, -5.35, 3.8], [32.08, 34.78, 6.2]] });
-            drawForceConduit(eAtlantic, [[32.08, 34.78], [30.58, 32.27], [12.78, 45.02], [26.56, 56.25]], [162, 222, 255], [126, 198, 248], 0.90, { taperEnd: true, noCore: true, chokepoints: [[26.56, 56.25, 4.0]] });
-            drawForceConduit(eAtlantic, [[40.71, -74.01], [39.50, -98.00], [37.77, -122.42], [21.31, -157.86]], [126, 204, 255], [164, 224, 255], 1.24, { chokepoints: [[37.77, -122.42, 4.4], [21.31, -157.86, 4.2]] });
-            drawForceConduit(eAtlantic, [[21.31, -157.86], [19.00, -176.00], [16.00, 165.00], [13.44, 144.79], [35.68, 139.69]], [142, 212, 255], [198, 238, 255], 1.36, { chokepoints: [[13.44, 144.79, 3.8], [35.68, 139.69, 6.4]] });
-            drawForceConduit(eAtlantic, [[35.68, 139.69], [26.21, 127.68], [14.60, 120.98], [1.35, 103.82]], [168, 226, 255], [122, 194, 246], 0.88, { taperEnd: true, noCore: true, chokepoints: [[1.35, 103.82, 4.0]] });
-          }
-          if (eIsrael > 0.03) {
-            drawEnergyFilaments(eIsrael, [[32.08, 34.78, -0.20, 0.98]], [224, 244, 255], [156, 216, 255], [116, 180, 236], 8.0, 44.0, 28.0, 55.0, 24.0, (nd) => nd.lon < 34.2 && (nd.lat > 44.0 || (nd.lat < 36.0 && nd.lon > 28.0)), "any");
-          }
-          if (eHeartlnd > 0.03) {
-            drawForceConduit(eHeartlnd, [[55.75, 37.62], [52.23, 21.01], [52.52, 13.40]], [236, 98, 102], [218, 86, 92], 1.18, { taperEnd: true, noCore: true, chokepoints: [[55.75, 37.62, 5.4]] });
-            drawForceConduit(eHeartlnd, [[55.75, 37.62], [47.50, 19.04], [42.70, 23.32]], [236, 98, 102], [212, 84, 90], 0.90, { taperEnd: true, noCore: true });
-            drawForceConduit(eHeartlnd, [[55.75, 37.62], [41.30, 69.24], [43.25, 76.95]], [236, 98, 102], [212, 84, 90], 0.94, { taperEnd: true, noCore: true });
-          }
-
-          // Classical Mediterranean Forwardly-Tangent Focal Trunk Segments (Continuous Wavefront: each segment's local [t0, t1]
-          // maps onto the relay's global [tail, head] via its normalized chain span [s0, s1] -> ZERO gaps between segments!)
-          // [lat0, lon0, lat1, lon1, tanLat, tanLon, waveObj, upstreamMul, col0, col1, wMul, s0, s1]
-          const spineSegs = [
-            // RELAY 1 (2200-1350 BCE): Fertile Crescent & Nile -> directly into TYRE (33.27, 35.20)!
-            [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.68, 0.00, 0.62],
-            [30.05, 31.25, 33.27, 35.20,  0.50,  0.86, wRelay1, 0.76, [238, 188, 92], [248, 208, 118], 0.72, 0.15, 0.92],
-            [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [246, 204, 110], [255, 228, 148], 1.52, 0.62, 1.00],
-
-            // RELAY 2 (950-580 BCE): Clockwise coastal N. Africa -> Egypt, then Egypt + Tyre/Levant + Anatolia -> Ionia -> Athens/Greece
-            [36.85, 10.32, 32.88, 13.18, -0.58,  0.81, wRelay2, 0.56, [218, 182, 108], [226, 188, 108], 0.42, 0.00, 0.28],
-            [32.88, 13.18, 32.12, 20.07, -0.10,  0.99, wRelay2, 0.60, [226, 188, 108], [232, 190, 106], 0.46, 0.28, 0.50],
-            [32.12, 20.07, 30.05, 31.25, -0.14,  0.99, wRelay2, 0.64, [232, 190, 106], [238, 194, 104], 0.52, 0.50, 0.68],
-            [33.27, 35.20, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.74, [238, 190, 98], [198, 192, 166], 0.76, 0.20, 0.68],
-            [30.05, 31.25, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.70, [234, 186, 100], [192, 188, 168], 0.68, 0.30, 0.70],
-            [40.02, 34.62, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.66, [214, 182, 120], [192, 188, 168], 0.60, 0.24, 0.68],
-            [37.94, 27.34, 37.98, 23.72,  0.24, -0.97, wRelay2, 1.00, [192, 188, 168], [156, 204, 248], 1.62, 0.68, 1.00],
-
-            // RELAY 3 (400 BCE-10 CE): GREEK WORLD ONLY -> Continuous Smooth Focal Beam directly into Rome!
-            [31.20, 29.92, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.66, [176, 184, 184], [142, 188, 232], 0.56, 0.00, 0.36],
-            [39.12, 27.18, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.64, [176, 182, 182], [142, 188, 232], 0.54, 0.04, 0.36],
-            [36.44, 28.22, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.62, [168, 182, 196], [142, 188, 232], 0.52, 0.04, 0.36],
-            [40.76, 22.52, 39.35, 19.80,  0.38, -0.92, wRelay3, 0.72, [152, 186, 224], [128, 182, 238], 0.60, 0.16, 0.52],
-            [37.98, 23.72, 39.35, 19.80,  0.38, -0.92, wRelay3, 0.78, [142, 188, 232], [126, 184, 244], 0.96, 0.36, 0.58],
-            [37.07, 15.29, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.80, [144, 186, 228], [116, 180, 248], 0.62, 0.38, 0.78],
-            [38.20, 16.25, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.80, [140, 184, 230], [116, 180, 248], 0.56, 0.42, 0.78],
-            [39.35, 19.80, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.90, [126, 184, 244], [114, 182, 252], 1.44, 0.58, 0.78],
-            [40.65, 16.20, 41.90, 12.50,  0.42, -0.91, wRelay3, 1.00, [114, 182, 252], [148, 214, 255], 1.98, 0.78, 1.00],
-          ];
-
-          ctx.save();
-          ctx.lineCap = "round";
-          for (let i = 0; i < spineSegs.length; i++) {
-            const [la0, lo0, la1, lo1, tLa, tLo, wObj, upMul, c0, c1, wMul = 1.0, s0 = 0.0, s1 = 1.0] = spineSegs[i];
-            const energy = wObj.env;
-            if (energy <= 0.03) continue;
-            // Map global wavefront [wObj.tail, wObj.head] onto this segment's chain span [s0, s1] for 100% seamless continuity!
-            const locT0 = Math.max(0.0, Math.min(1.0, (wObj.tail - s0) / Math.max(0.05, s1 - s0)));
-            const locT1 = Math.max(0.0, Math.min(1.0, (wObj.head - s0) / Math.max(0.05, s1 - s0)));
-            if (locT1 <= locT0 + 0.02) continue;
-            const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
-            const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
-            if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
-            if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
-            const [xt, yt] = this.projToScreen(...this.latLonToProj(la1 + tLa * 0.8, lo1 + tLo * 0.8));
-            const tdx = xt - x1, tdy = yt - y1;
-            const tLen = Math.hypot(tdx, tdy) || 1;
-            const utx = tdx / tLen, uty = tdy / tLen;
-            const dist = Math.hypot(x1 - x0, y1 - y0);
-            const cp1x = x0 + (x1 - x0) * 0.34;
-            const cp1y = y0 + (y1 - y0) * 0.34;
-            const cp2x = x1 - utx * dist * 0.44;
-            const cp2y = y1 - uty * dist * 0.44;
-
-            const eEff = energy * upMul;
-            const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.65 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
-            const alpha = Math.min(1.0, (0.98 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.88));
-
-            const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 12);
-            if (eEff > 0.16) {
-              ctx.lineWidth = lwBase * 3.8;
-              ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.26 * eEff * spFade).toFixed(3)})`;
-              ctx.stroke();
-            }
-            ctx.lineWidth = lwBase + 2.2;
-            ctx.strokeStyle = `rgba(5, 9, 17, ${(0.72 * alpha).toFixed(2)})`;
-            ctx.stroke();
-            const gSp = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
-            gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (locT0 > 0.02 ? 0.35 : 0.85)).toFixed(2)})`);
-            gSp.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha.toFixed(2)})`);
-            ctx.lineWidth = lwBase;
-            ctx.strokeStyle = gSp;
-            ctx.stroke();
-            if (eEff > 0.24) {
-              ctx.lineWidth = Math.max(0.85, lwBase * 0.40);
-              ctx.strokeStyle = `rgba(255, 252, 240, ${(0.80 * eEff * spFade).toFixed(2)})`;
-              ctx.stroke();
-            }
-          }
-          ctx.restore();
-        }
-      }
+      // 4c. Global Hegemonic & Civilisational Force Fields are now animated at 60fps in drawLiveForcePulses() on top of staticFrameCanvas!
 
       // 5. Conquest tendrils are now drawn in drawConquestTendrils() on top of staticFrameCanvas for 60fps zero-CPU playback!
       ctx.lineCap = "butt";
@@ -7656,6 +7166,522 @@ class AtlasApp {
       ctx.drawImage(this.satCanvas, 0, 0, W, H);
     }
 
+  drawLiveForcePulses(ctx, W, H) {
+    if (!this.world || !this.opts.polities || this.mode === "plague" || this.isPrehistActive()) return;
+    if (this.visualStyle !== "centers" || this.zoom > 8.5 || this.netWeight <= 0.05) return;
+    const z = this.zoom;
+    const zScale = Math.min(2.1, Math.max(0.75, 0.72 + Math.log1p(z) * 0.34));
+    const maxJump = 125 * z;
+    // Continuous 60fps interpolated historical year during Play (smoothly animates wavefronts & node ignition like conquests!)
+    const curYrBase = this.getCurrentYear();
+    const decs = this.world.decades || [];
+    const decIdx = Math.max(0, this.timeIdx - this.prehistCount);
+    const nextYr = (decIdx + 1 < decs.length) ? decs[decIdx + 1] : (curYrBase + 10);
+    const curYrNet = this.playing ? (curYrBase + (nextYr - curYrBase) * Math.max(0.0, Math.min(1.0, this.playFrac || 0))) : curYrBase;
+    if (curYrNet < -2250 || curYrNet > 2025) return;
+    const spFade = (z <= 5.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 5.5) / 3.0)) * Math.min(1.0, this.netWeight * 1.2);
+    if (spFade <= 0.04) return;
+
+    const relayEnv = (yr, r0, p0, p1, f1) => {
+      if (yr <= r0 || yr >= f1) return 0.0;
+      if (yr < p0) { const t = (yr - r0) / (p0 - r0); return 0.5 - 0.5 * Math.cos(Math.PI * t); }
+      if (yr <= p1) return 1.0;
+      const t = (yr - p1) / (f1 - p1);
+      return 0.5 + 0.5 * Math.cos(Math.PI * t);
+    };
+    // Animated wavefront: head sweeps 0 -> 1 smoothly at 60fps, tail follows behind to fade from the rear!
+    const waveProg = (yr, r0, f1) => {
+      if (yr <= r0 || yr >= f1) return { env: 0, head: 0, tail: 0, p: 0 };
+      const p = (yr - r0) / (f1 - r0);
+      const head = Math.min(1.0, p / 0.58);
+      const tail = Math.max(0.0, (p - 0.38) / 0.62);
+      const env = Math.sin(Math.PI * Math.pow(p, 0.85));
+      return { env: Math.max(0, env), head, tail, p };
+    };
+
+    // Strictly NON-OVERLAPPING Classical Mediterranean Relays with breathing room for normal network expansion!
+    const wRelay1   = waveProg(curYrNet, -2200, -1320); // Relay 1: Fertile Crescent & Nile -> Tyre
+    const wRelay2   = waveProg(curYrNet, -1120,  -540); // Relay 2: Clockwise N.Africa->Egypt + Levant/Anatolia -> Greece (6 BCE ticks!)
+    const wRelay3   = waveProg(curYrNet,  -320,    10); // Relay 3: Greek World ONLY -> Rome (starts AFTER Hellenistic nodes established!)
+    const eRelay1 = wRelay1.env, eRelay2 = wRelay2.env, eRelay3 = wRelay3.env;
+
+    // Medieval, Early Modern & Modern Hegemonic Force Fields (60fps animated wavefronts!)
+    const wIslam    = waveProg(curYrNet,   750,  1180);
+    const wCaroling = waveProg(curYrNet,   770,   900);
+    const wRenaiss  = waveProg(curYrNet,  1380,  1570);
+    const wCape     = waveProg(curYrNet,  1495,  1660);
+    const wFrench   = waveProg(curYrNet,  1795,  1825);
+    const wBritish  = waveProg(curYrNet,  1835,  1952);
+    const wScramble = waveProg(curYrNet,  1875,  1935);
+    const eIslam = wIslam.env, eCaroling = wCaroling.env, eRenaiss = wRenaiss.env;
+    const eCape = wCape.env, eFrench = wFrench.env, eBritish = wBritish.env, eScramble = wScramble.env;
+    const eAtlantic = relayEnv(curYrNet,  1935,  1955,  2025,  2060);
+    const eIsrael   = relayEnv(curYrNet,  1945,  1958,  2025,  2060);
+    const eHeartlnd = relayEnv(curYrNet,  1946,  1955,  1985,  1993);
+
+    const anyActive = (eRelay1 + eRelay2 + eRelay3 + eIslam + eCaroling + eRenaiss + eCape + eFrench + eBritish + eScramble + eAtlantic + eIsrael + eHeartlnd) > 0.02;
+    if (!anyActive) return;
+
+    const wNodes = this.world.nodes || [];
+    const evalBez = (x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t) => {
+      const mt = 1 - t;
+      return [
+        mt*mt*mt*x0 + 3*mt*mt*t*cp1x + 3*mt*t*t*cp2x + t*t*t*x1,
+        mt*mt*mt*y0 + 3*mt*mt*t*cp1y + 3*mt*t*t*cp2y + t*t*t*y1,
+      ];
+    };
+    const traceSubBezier = (x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t0, t1, steps = 12) => {
+      ctx.beginPath();
+      for (let s = 0; s <= steps; s++) {
+        const t = t0 + (t1 - t0) * (s / steps);
+        const [px, py] = evalBez(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t);
+        if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      return [evalBez(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t0), evalBez(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, t1)];
+    };
+
+    // Brief Local Eclipse Veil under peaking field
+    const drawEclipseVeil = (env, cLat, cLon, radDeg, strength = 0.42) => {
+      if (env <= 0.06) return;
+      const [cx, cy] = this.projToScreen(...this.latLonToProj(cLat, cLon));
+      const [rx, ry] = this.projToScreen(...this.latLonToProj(cLat, cLon + radDeg));
+      if (!Number.isFinite(cx) || !Number.isFinite(rx)) return;
+      const rad = Math.max(40, Math.min(Math.max(W, H) * 0.72, Math.hypot(rx - cx, ry - cy)));
+      const vGrad = ctx.createRadialGradient(cx, cy, rad * 0.14, cx, cy, rad);
+      vGrad.addColorStop(0.0, `rgba(5, 9, 17, ${(strength * env * spFade).toFixed(3)})`);
+      vGrad.addColorStop(0.58, `rgba(5, 9, 17, ${(strength * 0.60 * env * spFade).toFixed(3)})`);
+      vGrad.addColorStop(1.0, "rgba(5, 9, 17, 0.0)");
+      ctx.save();
+      ctx.fillStyle = vGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawEclipseVeil(eRelay1, 33.8, 38.0, 10.5, 0.38);
+    drawEclipseVeil(eRelay2, 36.2, 29.0, 12.0, 0.40);
+    drawEclipseVeil(eRelay3, 39.2, 20.5, 12.5, 0.44);
+    drawEclipseVeil(eIslam,  33.5, 44.5, 15.0, 0.34);
+    drawEclipseVeil(eCape,   12.0, 42.0, 22.0, 0.24);
+    drawEclipseVeil(eBritish, 36.0, 18.0, 24.0, 0.26);
+    drawEclipseVeil(eAtlantic, 45.0, -36.0, 28.0, 0.26);
+
+    // Target Metropole Power-Up Halo (intensifies right as wavefront drains into metropole, then settles!)
+    const drawMetropolePowerUp = (wObj, lat, lon, col) => {
+      const env = typeof wObj === "number" ? wObj : wObj.env;
+      const head = typeof wObj === "number" ? 1.0 : wObj.head;
+      const tail = typeof wObj === "number" ? 0.0 : wObj.tail;
+      const charge = Math.max(0.0, Math.min(1.0, (head - 0.62) / 0.38)) * Math.max(0.0, 1.0 - Math.max(0, tail - 0.55) / 0.45);
+      const glow = env * charge;
+      if (glow <= 0.04) return;
+      const [mx, my] = this.projToScreen(...this.latLonToProj(lat, lon));
+      if (!Number.isFinite(mx) || mx < -60 || mx > W + 60 || my < -60 || my > H + 60) return;
+      const rad = Math.max(12, Math.min(34, (13 + 12 * glow) * zScale));
+      ctx.save();
+      const gM = ctx.createRadialGradient(mx, my, rad * 0.12, mx, my, rad);
+      gM.addColorStop(0.0, `rgba(255, 252, 240, ${(0.82 * glow * spFade).toFixed(3)})`);
+      gM.addColorStop(0.42, `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${(0.44 * glow * spFade).toFixed(3)})`);
+      gM.addColorStop(1.0, `rgba(${col[0]}, ${col[1]}, ${col[2]}, 0.0)`);
+      ctx.fillStyle = gM;
+      ctx.beginPath(); ctx.arc(mx, my, rad, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    };
+
+    // Helper A: Sequential Closest-Approach City-Node Ignition + 60fps Growing Bezier Arms!
+    // riverPts entries: [lat, lon, tanLat, tanLon, sPos] where sPos in [0, 1] is the chain position along the pulse!
+    const drawEnergyFilaments = (waveObj, riverPts, colHead, colMid, colTail, lonMin, lonMax, latMin, latMax, maxDistDeg, filterFn, dirMode = "west") => {
+      const isNum = typeof waveObj === "number";
+      const env = isNum ? waveObj : waveObj.env;
+      const wHead = isNum ? 1.0 : waveObj.head;
+      const wTail = isNum ? 0.0 : waveObj.tail;
+      if (env <= 0.04 || wHead <= 0.02) return;
+      ctx.save();
+      ctx.lineCap = "round";
+      const nodeR = Math.max(2.2, Math.min(4.6, 2.0 + Math.log1p(z) * 0.72));
+      for (let ni = 0; ni < wNodes.length; ni++) {
+        const nd = wNodes[ni];
+        if (!nd || this.isSynth[nd.id]) continue;
+        if (nd.lon < lonMin || nd.lon > lonMax || nd.lat < latMin || nd.lat > latMax) continue;
+        if (nd.fy != null && curYrNet < nd.fy) continue;
+        const pidN = this.orgNodePol[nd.id];
+        if (!(pidN > 0)) continue;
+        const pNm = this.world.polities[pidN] ? (this.world.polities[pidN].name || "").toLowerCase() : "";
+        if (filterFn && !filterFn(nd, pNm)) continue;
+        let bestR = -1, bestD = 999;
+        for (let ri = 0; ri < riverPts.length; ri++) {
+          const rp = riverPts[ri];
+          if (dirMode === "west" && rp[1] >= nd.lon + 0.35) continue;
+          const d = Math.hypot((rp[1] - nd.lon) * 0.8, rp[0] - nd.lat);
+          if (d > 0.55 && d < maxDistDeg && d < bestD) { bestD = d; bestR = ri; }
+        }
+        if (bestR < 0) continue;
+        const rp = riverPts[bestR];
+        const rLa = rp[0], rLo = rp[1], tLa = rp[2], tLo = rp[3], sPos = rp[4] != null ? rp[4] : 0.45;
+        // Sequential ignition: node lights up ONLY as wavefront approaches its closest-approach point sPos,
+        // shoots its Bezier arm forward (locT1: 0->1), and then fades from the node outward (locT0: 0->1) as wTail passes!
+        let locT0 = 0.0, locT1 = 1.0, nodeLit = env;
+        if (!isNum) {
+          const sTrig = Math.max(0.0, sPos - 0.22);
+          const sEnd  = Math.min(1.0, sPos + 0.14);
+          locT1 = Math.max(0.0, Math.min(1.0, (wHead - sTrig) / Math.max(0.10, sEnd - sTrig)));
+          const sFade0 = Math.max(0.0, sPos - 0.16);
+          const sFade1 = Math.min(1.0, sPos + 0.22);
+          locT0 = Math.max(0.0, Math.min(1.0, (wTail - sFade0) / Math.max(0.12, sFade1 - sFade0)));
+          if (locT1 <= locT0 + 0.02) continue;
+          nodeLit = env * Math.min(1.0, locT1 * 1.6) * Math.max(0.0, 1.0 - locT0 * 1.35);
+        }
+        const isOut = dirMode === "out";
+        const [x0, y0] = this.projToScreen(...this.latLonToProj(isOut ? rLa : nd.lat, isOut ? rLo : nd.lon));
+        const [x1, y1] = this.projToScreen(...this.latLonToProj(isOut ? nd.lat : rLa, isOut ? nd.lon : rLo));
+        if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+        if ((x0 < -60 && x1 < -60) || (x0 > W + 60 && x1 > W + 60) || (y0 < -60 && y1 < -60) || (y0 > H + 60 && y1 > H + 60)) continue;
+        const dist = Math.hypot(x1 - x0, y1 - y0);
+        if (dist < 4 || dist > maxJump * 1.45) continue;
+        let cp1x, cp1y, cp2x, cp2y;
+        if (isOut) {
+          const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
+          const tdx = xt - x0, tdy = yt - y0;
+          const tLen = Math.hypot(tdx, tdy) || 1;
+          cp1x = x0 + (tdx / tLen) * dist * 0.42;
+          cp1y = y0 + (tdy / tLen) * dist * 0.42;
+          cp2x = x1 - (x1 - x0) * 0.25;
+          cp2y = y1 - (y1 - y0) * 0.25;
+        } else {
+          const [xt, yt] = this.projToScreen(...this.latLonToProj(rLa + tLa * 0.8, rLo + tLo * 0.8));
+          const tdx = xt - x1, tdy = yt - y1;
+          const tLen = Math.hypot(tdx, tdy) || 1;
+          cp1x = x0 + (x1 - x0) * 0.28;
+          cp1y = y0 + (y1 - y0) * 0.28;
+          cp2x = x1 - (tdx / tLen) * dist * 0.48;
+          cp2y = y1 - (tdy / tLen) * dist * 0.48;
+        }
+        const lwFil = Math.max(1.0, Math.min(2.2, (0.95 + 0.65 * env) * zScale));
+        const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 10);
+        // Dark-cased + luminous arm anchored cleanly to the city node (same visual grammar as polity network!)
+        ctx.lineWidth = lwFil * 2.6;
+        ctx.strokeStyle = `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.18 * env * spFade).toFixed(3)})`;
+        ctx.stroke();
+        ctx.lineWidth = lwFil + 1.4;
+        ctx.strokeStyle = `rgba(5, 9, 17, ${(0.52 * env * spFade).toFixed(3)})`;
+        ctx.stroke();
+        const gFil = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
+        gFil.addColorStop(0.0, `rgba(${colTail[0]}, ${colTail[1]}, ${colTail[2]}, ${((isOut ? 0.82 : (locT0 > 0.04 ? 0.20 : 0.48)) * env * spFade).toFixed(3)})`);
+        gFil.addColorStop(0.5, `rgba(${colMid[0]}, ${colMid[1]}, ${colMid[2]}, ${(0.64 * env * spFade).toFixed(3)})`);
+        gFil.addColorStop(1.0, `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${((isOut ? 0.22 : 0.90) * env * spFade).toFixed(3)})`);
+        ctx.lineWidth = lwFil;
+        ctx.strokeStyle = gFil;
+        ctx.stroke();
+
+        // Light up the actual participating city node itself (so every arm visibly springs from its city!)
+        if (!isOut && nodeLit > 0.08) {
+          ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.28 * nodeLit * spFade).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(x0, y0, nodeR * 2.1, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(5, 9, 17, ${(0.82 * nodeLit * spFade).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(x0, y0, nodeR + 1.0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = `rgba(${colHead[0]}, ${colHead[1]}, ${colHead[2]}, ${(0.95 * nodeLit * spFade).toFixed(2)})`;
+          ctx.beginPath(); ctx.arc(x0, y0, nodeR * 0.88, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+    };
+
+    // Helper B: geographically-bound multi-waypoint force conduit (with dense interpolation & 60fps wavefront slicing!)
+    const drawForceConduit = (waveObj, latLons, c0, c1, wMul = 1.0, opts = {}) => {
+      const env = typeof waveObj === "number" ? waveObj : waveObj.env;
+      const t0 = (typeof waveObj === "number" || opts.noWaveSlice) ? 0.0 : waveObj.tail;
+      const t1 = (typeof waveObj === "number" || opts.noWaveSlice) ? 1.0 : waveObj.head;
+      if (env <= 0.03 || latLons.length < 2 || t1 <= t0 + 0.02) return;
+      const denseLL = [latLons[0]];
+      for (let k = 1; k < latLons.length; k++) {
+        const a = latLons[k - 1], b = latLons[k];
+        const dLon = b[1] - a[1], dLat = b[0] - a[0];
+        if (Math.abs(dLon) > 180) { denseLL.push(b); continue; }
+        const steps = Math.max(1, Math.ceil(Math.hypot(dLon, dLat) / 8.0));
+        for (let s = 1; s <= steps; s++) {
+          const f = s / steps;
+          denseLL.push([a[0] + dLat * f, a[1] + dLon * f]);
+        }
+      }
+      const i0 = Math.floor(t0 * (denseLL.length - 1));
+      const i1 = Math.min(denseLL.length - 1, Math.ceil(t1 * (denseLL.length - 1)));
+      const slicedLL = denseLL.slice(i0, i1 + 1);
+      if (slicedLL.length < 2) return;
+      const pts = [];
+      for (let k = 0; k < slicedLL.length; k++) {
+        const [sx, sy] = this.projToScreen(...this.latLonToProj(slicedLL[k][0], slicedLL[k][1]));
+        if (Number.isFinite(sx) && Number.isFinite(sy)) pts.push([sx, sy]);
+      }
+      if (pts.length < 2) return;
+      const runs = [[]];
+      for (let k = 0; k < pts.length; k++) {
+        const curR = runs[runs.length - 1];
+        if (curR.length > 0) {
+          const prev = curR[curR.length - 1];
+          if (Math.hypot(pts[k][0] - prev[0], pts[k][1] - prev[1]) > maxJump * 1.15) {
+            runs.push([pts[k]]);
+            continue;
+          }
+        }
+        curR.push(pts[k]);
+      }
+      const isDrain = !!opts.drain;
+      const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.55 * env) * wMul * zScale * (z <= 1.6 ? 0.70 : 0.90)));
+      const alpha = Math.min(1.0, (isDrain ? 0.56 : 0.94) * env * spFade);
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let ri = 0; ri < runs.length; ri++) {
+        const r = runs[ri];
+        if (r.length < 2) continue;
+        const traceSmooth = () => {
+          ctx.beginPath();
+          ctx.moveTo(r[0][0], r[0][1]);
+          if (r.length === 2) {
+            ctx.lineTo(r[1][0], r[1][1]);
+          } else {
+            for (let k = 1; k < r.length - 1; k++) {
+              const mx = (r[k][0] + r[k + 1][0]) * 0.5;
+              const my = (r[k][1] + r[k + 1][1]) * 0.5;
+              ctx.quadraticCurveTo(r[k][0], r[k][1], mx, my);
+            }
+            ctx.lineTo(r[r.length - 1][0], r[r.length - 1][1]);
+          }
+        };
+        const pA = r[0], pB = r[r.length - 1];
+        if (isDrain) {
+          ctx.setLineDash([7, 7]);
+          traceSmooth();
+          ctx.lineWidth = lwBase + 1.6;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.45 * alpha).toFixed(2)})`;
+          ctx.stroke();
+          ctx.lineWidth = lwBase;
+          ctx.strokeStyle = `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${alpha.toFixed(2)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          if (env > 0.16) {
+            traceSmooth();
+            ctx.lineWidth = lwBase * 3.6;
+            ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.24 * env * spFade).toFixed(3)})`;
+            ctx.stroke();
+          }
+          traceSmooth();
+          ctx.lineWidth = lwBase + 2.2;
+          ctx.strokeStyle = `rgba(5, 9, 17, ${(0.68 * alpha).toFixed(2)})`;
+          ctx.stroke();
+          const gC = ctx.createLinearGradient(pA[0], pA[1], pB[0], pB[1]);
+          gC.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (opts.taperStart || t0 > 0.02 ? 0.35 : 0.90)).toFixed(2)})`);
+          gC.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(alpha * (opts.taperEnd ? 0.55 : 1.0)).toFixed(2)})`);
+          ctx.lineWidth = lwBase;
+          ctx.strokeStyle = gC;
+          ctx.stroke();
+          if (env > 0.25 && !opts.noCore) {
+            ctx.lineWidth = Math.max(0.8, lwBase * 0.38);
+            ctx.strokeStyle = `rgba(255, 252, 240, ${(0.76 * env * spFade).toFixed(2)})`;
+            ctx.stroke();
+          }
+        }
+      }
+      if (opts.chokepoints && env > 0.15) {
+        for (let ci = 0; ci < opts.chokepoints.length; ci++) {
+          const [cLa, cLo, cR = 4.2] = opts.chokepoints[ci];
+          const [cx, cy] = this.projToScreen(...this.latLonToProj(cLa, cLo));
+          if (!Number.isFinite(cx) || cx < -30 || cx > W + 30 || cy < -30 || cy > H + 30) continue;
+          const rad = Math.max(3.0, Math.min(8.5, cR * zScale));
+          const gCh = ctx.createRadialGradient(cx, cy, rad * 0.2, cx, cy, rad * 2.4);
+          gCh.addColorStop(0.0, `rgba(255, 252, 238, ${(0.72 * env * spFade).toFixed(3)})`);
+          gCh.addColorStop(0.45, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.38 * env * spFade).toFixed(3)})`);
+          gCh.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, 0.0)`);
+          ctx.fillStyle = gCh;
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 2.4, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = `rgba(255, 252, 240, ${(0.88 * env * spFade).toFixed(2)})`;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath(); ctx.arc(cx, cy, rad * 0.72, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+
+    // --- 1-3. CLASSICAL MEDITERRANEAN RELAYS (Sequential 60fps Node Ignition + Continuous Wavefront Trunks) ---
+    drawEnergyFilaments(
+      wRelay1,
+      [[35.20, 40.15, -0.18, -0.98, 0.25], [33.51, 36.29, -0.15, -0.99, 0.62], [33.27, 35.20, -0.10, -0.99, 0.92]],
+      [255, 236, 172], [248, 206, 110], [230, 180, 86],
+      30.0, 48.5, 24.5, 39.5, 11.5, null, "west"
+    );
+    drawEnergyFilaments(
+      wRelay2,
+      [[37.94, 27.34, 0.08, -0.99, 0.45], [37.98, 23.72, 0.22, -0.97, 0.84]],
+      [218, 236, 255], [182, 208, 224], [232, 198, 132],
+      23.8, 40.5, 27.5, 41.5, 12.5, null, "west"
+    );
+    // Relay 3: Rear Greek nodes (sPos=0.22..0.48) ignite FIRST and shoot through Athens; forward Magna Graecia nodes
+    // (sPos=0.70..0.90) light up right as the intensified beam passes their point of closest approach!
+    drawEnergyFilaments(
+      wRelay3,
+      [[37.98, 23.72, 0.34, -0.94, 0.24], [39.35, 19.80, 0.38, -0.92, 0.50], [40.65, 16.20, 0.40, -0.91, 0.72], [41.90, 12.50, 0.42, -0.91, 0.92]],
+      [214, 238, 255], [148, 200, 252], [140, 184, 226],
+      12.2, 36.5, 30.8, 42.4, 9.2,
+      (nd, pNm) => /(greek|athen|sparta|macedon|achaean|aetolian|pergamon|seleuc|ptolem|antigon|pontus|rhodes|epirus|syracuse|peloponnes|thrace|odrys)/.test(pNm),
+      "west"
+    );
+
+    // --- 4. ISLAMIC GOLDEN AGE & TRANSLATION MOVEMENT (750-1180 CE) ---
+    if (eIslam > 0.03) {
+      drawEnergyFilaments(wIslam, [[33.31, 44.36, 0.05, -0.99, 0.55], [37.60, 62.18, -0.18, -0.98, 0.30], [30.05, 31.25, 0.24, 0.97, 0.45]], [172, 252, 212], [92, 220, 162], [228, 198, 106], 29.0, 72.0, 22.0, 43.0, 13.0, null, "any");
+      drawForceConduit(wIslam, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [156, 196, 242], [108, 236, 174], 1.15, { taperStart: true });
+      drawForceConduit(wIslam, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [162, 206, 238], [108, 236, 174], 0.92, { taperStart: true });
+      drawForceConduit(wIslam, [[28.61, 77.21], [25.00, 67.00], [29.60, 52.53], [33.31, 44.36]], [248, 186, 84], [108, 236, 174], 1.24, { taperStart: true });
+      drawForceConduit(wIslam, [[34.26, 108.94], [40.14, 94.66], [39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [246, 168, 96], [108, 236, 174], 1.42, { taperStart: true, chokepoints: [[39.65, 66.96, 4.0], [33.31, 44.36, 6.0]] });
+      drawForceConduit(wIslam, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [108, 236, 174], [146, 224, 196], 0.94, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
+      drawMetropolePowerUp(wIslam, 33.31, 44.36, [108, 236, 174]);
+    }
+    // --- 5a. CAROLINGIAN CONSOLIDATION (770-900 CE) ---
+    if (eCaroling > 0.03) {
+      drawEnergyFilaments(wCaroling, [[50.77, 6.08, 0.30, 0.95, 0.60], [48.86, 2.35, 0.35, 0.93, 0.40]], [188, 214, 255], [116, 162, 238], [224, 196, 118], -2.0, 15.0, 41.5, 53.5, 9.5, null, "any");
+      drawForceConduit(wCaroling, [[41.90, 12.50], [45.46, 9.19], [48.86, 2.35], [50.77, 6.08]], [226, 198, 122], [128, 178, 252], 1.12, { taperStart: true, chokepoints: [[50.77, 6.08, 4.6]] });
+    }
+    // --- 5b. BYZANTINE & CLASSICAL -> ITALIAN RENAISSANCE (1380-1570 CE) ---
+    if (eRenaiss > 0.03) {
+      drawForceConduit(wRenaiss, [[41.01, 28.97], [38.00, 22.00], [40.85, 14.27], [43.77, 11.25]], [212, 162, 242], [252, 218, 134], 1.32, { taperStart: true, chokepoints: [[43.77, 11.25, 5.2], [45.44, 12.32, 4.2]] });
+      drawForceConduit(wRenaiss, [[41.01, 28.97], [41.50, 19.50], [45.44, 12.32]], [212, 162, 242], [252, 218, 134], 0.95, { taperStart: true });
+      drawForceConduit(wRenaiss, [[39.86, -4.02], [41.38, 2.17], [43.77, 11.25]], [136, 216, 182], [252, 218, 134], 0.78, { taperStart: true });
+      drawMetropolePowerUp(wRenaiss, 43.77, 11.25, [252, 218, 134]);
+    }
+    // --- 6. PORTUGUESE CAPE ROUTE & SILK ROAD / MIDDLE EAST DRAIN (1495-1660 CE) ---
+    if (eCape > 0.03) {
+      drawForceConduit(wCape, [[34.26, 108.94], [39.65, 66.96], [35.69, 51.39], [33.31, 44.36], [36.20, 37.15], [31.20, 29.92]], [176, 148, 108], [130, 114, 96], 0.90, { drain: true, noWaveSlice: true });
+      drawForceConduit(wCape, [[33.31, 44.36], [26.56, 56.25], [15.49, 73.82]], [196, 162, 104], [108, 216, 242], 0.85, { drain: true, noWaveSlice: true });
+      drawForceConduit(wCape, [[2.19, 102.25], [7.00, 80.00], [15.49, 73.82], [2.00, 56.00], [-15.00, 41.00], [-34.36, 18.47], [-18.00, 6.00], [-2.00, -4.00], [14.92, -23.51], [28.00, -17.00], [38.72, -9.14]], [248, 206, 108], [102, 218, 248], 1.48, { chokepoints: [[2.19, 102.25, 4.0], [15.49, 73.82, 4.4], [-34.36, 18.47, 5.2], [38.72, -9.14, 5.2]] });
+      drawMetropolePowerUp(wCape, 38.72, -9.14, [102, 218, 248]);
+    }
+    // --- 7. NAPOLEONIC / FRENCH CONTINENTAL HEGEMONY (1795-1825 CE) ---
+    if (eFrench > 0.03) {
+      const fTargets = [[45.46, 9.19], [48.21, 16.37], [52.52, 13.40], [40.42, -3.70], [52.23, 21.01]];
+      for (let fi = 0; fi < fTargets.length; fi++) {
+        drawForceConduit(wFrench, [[48.86, 2.35], fTargets[fi]], [136, 188, 255], [198, 216, 248], 0.92, { taperEnd: true, chokepoints: fi === 0 ? [[48.86, 2.35, 5.0]] : null });
+      }
+    }
+    // --- 8. BRITISH EMPIRE ZENITH, SUEZ CHOKEPOINT & SCRAMBLE FOR AFRICA (1835-1952 CE) ---
+    if (eBritish > 0.03) {
+      drawEnergyFilaments(wBritish, [[19.08, 72.88, -0.10, -0.99, 0.25], [30.58, 32.27, 0.25, -0.97, 0.55], [51.51, -0.13, 0.15, -0.99, 0.85]], [255, 220, 178], [242, 132, 128], [218, 104, 114], 68.0, 92.0, 8.0, 32.0, 16.0, null, "any");
+      drawForceConduit(wBritish, [[22.57, 88.36], [19.08, 72.88], [12.78, 45.02], [29.97, 32.55], [31.26, 32.30], [36.14, -5.35], [44.00, -9.50], [51.51, -0.13]], [236, 116, 118], [255, 198, 148], 1.56, { taperStart: true, chokepoints: [[12.78, 45.02, 3.8], [30.58, 32.27, 5.6], [36.14, -5.35, 4.4], [51.51, -0.13, 6.2]] });
+      drawForceConduit(wBritish, [[22.32, 114.17], [1.35, 103.82], [6.93, 79.86], [12.78, 45.02]], [224, 108, 116], [242, 148, 128], 1.02, { taperStart: true, chokepoints: [[1.35, 103.82, 4.2]] });
+      drawForceConduit(wBritish, [[-33.87, 151.21], [-22.00, 110.00], [6.93, 79.86]], [216, 104, 116], [236, 138, 126], 0.78, { taperStart: true });
+      drawForceConduit(wBritish, [[-33.92, 18.42], [-18.00, 8.00], [-4.00, 4.00], [6.45, 3.39], [14.70, -17.45], [36.14, -5.35]], [220, 112, 118], [244, 156, 132], 0.92, { taperStart: true });
+      drawForceConduit(wBritish, [[45.42, -75.70], [49.00, -40.00], [51.51, -0.13]], [222, 118, 122], [250, 178, 142], 0.88, { taperStart: true });
+      drawForceConduit(wBritish, [[51.51, -0.13], [48.50, -34.00], [40.71, -74.01]], [255, 198, 148], [126, 206, 255], 1.38, { chokepoints: [[40.71, -74.01, 5.0]] });
+      drawMetropolePowerUp(wBritish, 51.51, -0.13, [255, 198, 148]);
+    }
+    if (eScramble > 0.03) {
+      drawForceConduit(wScramble, [[48.86, 2.35], [36.75, 3.04], [14.70, -17.45], [12.64, -8.00]], [116, 168, 242], [164, 196, 244], 0.76, { taperEnd: true, noCore: true });
+      drawForceConduit(wScramble, [[50.85, 4.35], [36.00, 6.00], [-4.32, 15.31]], [228, 186, 102], [238, 204, 136], 0.68, { taperEnd: true, noCore: true });
+      drawForceConduit(wScramble, [[51.51, -0.13], [30.05, 31.25], [15.50, 32.56], [-1.29, 36.82], [-26.20, 28.05]], [238, 126, 126], [248, 178, 146], 0.82, { taperEnd: true, noCore: true });
+    }
+    // --- 9. ANGLO-AMERICAN / NORTH ATLANTIC METAPOLITY & WORLD-ISLAND ENCIRCLEMENT (1935-2020 CE) ---
+    if (eAtlantic > 0.03) {
+      drawForceConduit(eAtlantic, [[51.51, -0.13], [49.20, -35.00], [40.71, -74.01]], [142, 214, 255], [142, 214, 255], 2.05, { chokepoints: [[51.51, -0.13, 6.0], [40.71, -74.01, 6.6]] });
+      drawEnergyFilaments(eAtlantic, [[40.71, -74.01, -0.10, -0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -126.0, -45.0, -36.0, 56.0, 36.0, null, "out");
+      drawEnergyFilaments(eAtlantic, [[51.51, -0.13, -0.10, 0.99, 0.5]], [118, 192, 252], [136, 206, 255], [214, 240, 255], -10.0, 32.0, 36.0, 62.0, 22.0, null, "out");
+      drawForceConduit(eAtlantic, [[40.71, -74.01], [37.50, -38.00], [36.14, -5.35], [36.00, 14.50], [32.08, 34.78]], [126, 204, 255], [196, 236, 255], 1.38, { chokepoints: [[36.14, -5.35, 3.8], [32.08, 34.78, 6.2]] });
+      drawForceConduit(eAtlantic, [[32.08, 34.78], [30.58, 32.27], [12.78, 45.02], [26.56, 56.25]], [162, 222, 255], [126, 198, 248], 0.90, { taperEnd: true, noCore: true, chokepoints: [[26.56, 56.25, 4.0]] });
+      drawForceConduit(eAtlantic, [[40.71, -74.01], [39.50, -98.00], [37.77, -122.42], [21.31, -157.86]], [126, 204, 255], [164, 224, 255], 1.24, { chokepoints: [[37.77, -122.42, 4.4], [21.31, -157.86, 4.2]] });
+      drawForceConduit(eAtlantic, [[21.31, -157.86], [19.00, -176.00], [16.00, 165.00], [13.44, 144.79], [35.68, 139.69]], [142, 212, 255], [198, 238, 255], 1.36, { chokepoints: [[13.44, 144.79, 3.8], [35.68, 139.69, 6.4]] });
+      drawForceConduit(eAtlantic, [[35.68, 139.69], [26.21, 127.68], [14.60, 120.98], [1.35, 103.82]], [168, 226, 255], [122, 194, 246], 0.88, { taperEnd: true, noCore: true, chokepoints: [[1.35, 103.82, 4.0]] });
+    }
+    if (eIsrael > 0.03) {
+      drawEnergyFilaments(eIsrael, [[32.08, 34.78, -0.20, 0.98, 0.5]], [224, 244, 255], [156, 216, 255], [116, 180, 236], 8.0, 44.0, 28.0, 55.0, 24.0, (nd) => nd.lon < 34.2 && (nd.lat > 44.0 || (nd.lat < 36.0 && nd.lon > 28.0)), "any");
+    }
+    if (eHeartlnd > 0.03) {
+      drawForceConduit(eHeartlnd, [[55.75, 37.62], [52.23, 21.01], [52.52, 13.40]], [236, 98, 102], [218, 86, 92], 1.18, { taperEnd: true, noCore: true, chokepoints: [[55.75, 37.62, 5.4]] });
+      drawForceConduit(eHeartlnd, [[55.75, 37.62], [47.50, 19.04], [42.70, 23.32]], [236, 98, 102], [212, 84, 90], 0.90, { taperEnd: true, noCore: true });
+      drawForceConduit(eHeartlnd, [[55.75, 37.62], [41.30, 69.24], [43.25, 76.95]], [236, 98, 102], [212, 84, 90], 0.94, { taperEnd: true, noCore: true });
+    }
+
+    // Classical Mediterranean Forwardly-Tangent Focal Trunk Segments (60fps Continuous Wavefront!)
+    const spineSegs = [
+      // RELAY 1 (2200-1320 BCE): Fertile Crescent & Nile -> directly into TYRE!
+      [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.68, 0.00, 0.62],
+      [30.05, 31.25, 33.27, 35.20,  0.50,  0.86, wRelay1, 0.76, [238, 188, 92], [248, 208, 118], 0.72, 0.15, 0.92],
+      [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [246, 204, 110], [255, 228, 148], 1.52, 0.62, 1.00],
+
+      // RELAY 2 (1120-540 BCE): Clockwise coastal N. Africa -> Egypt, then Egypt + Tyre/Levant + Anatolia -> Ionia -> Athens/Greece
+      [36.85, 10.32, 32.88, 13.18, -0.58,  0.81, wRelay2, 0.56, [218, 182, 108], [226, 188, 108], 0.42, 0.00, 0.28],
+      [32.88, 13.18, 32.12, 20.07, -0.10,  0.99, wRelay2, 0.60, [226, 188, 108], [232, 190, 106], 0.46, 0.28, 0.50],
+      [32.12, 20.07, 30.05, 31.25, -0.14,  0.99, wRelay2, 0.64, [232, 190, 106], [238, 194, 104], 0.52, 0.50, 0.68],
+      [33.27, 35.20, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.74, [238, 190, 98], [198, 192, 166], 0.76, 0.20, 0.68],
+      [30.05, 31.25, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.70, [234, 186, 100], [192, 188, 168], 0.68, 0.30, 0.70],
+      [40.02, 34.62, 37.94, 27.34,  0.08, -0.99, wRelay2, 0.66, [214, 182, 120], [192, 188, 168], 0.60, 0.24, 0.68],
+      [37.94, 27.34, 37.98, 23.72,  0.24, -0.97, wRelay2, 1.00, [192, 188, 168], [156, 204, 248], 1.62, 0.68, 1.00],
+
+      // RELAY 3 (320 BCE-10 CE): GREEK WORLD ONLY -> Continuous 60fps Wavefront Focal Beam directly into Rome!
+      [31.20, 29.92, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.66, [176, 184, 184], [142, 188, 232], 0.56, 0.00, 0.34],
+      [39.12, 27.18, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.64, [176, 182, 182], [142, 188, 232], 0.54, 0.02, 0.34],
+      [36.44, 28.22, 37.98, 23.72,  0.34, -0.94, wRelay3, 0.62, [168, 182, 196], [142, 188, 232], 0.52, 0.02, 0.34],
+      [40.76, 22.52, 39.35, 19.80,  0.38, -0.92, wRelay3, 0.72, [152, 186, 224], [128, 182, 238], 0.60, 0.14, 0.52],
+      [37.98, 23.72, 39.35, 19.80,  0.38, -0.92, wRelay3, 0.78, [142, 188, 232], [126, 184, 244], 0.96, 0.30, 0.56],
+      [37.07, 15.29, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.80, [144, 186, 228], [116, 180, 248], 0.62, 0.48, 0.78],
+      [38.20, 16.25, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.80, [140, 184, 230], [116, 180, 248], 0.56, 0.50, 0.78],
+      [39.35, 19.80, 40.65, 16.20,  0.40, -0.91, wRelay3, 0.90, [126, 184, 244], [114, 182, 252], 1.44, 0.56, 0.78],
+      [40.65, 16.20, 41.90, 12.50,  0.42, -0.91, wRelay3, 1.00, [114, 182, 252], [148, 214, 255], 1.98, 0.78, 1.00],
+    ];
+
+    ctx.save();
+    ctx.lineCap = "round";
+    for (let i = 0; i < spineSegs.length; i++) {
+      const [la0, lo0, la1, lo1, tLa, tLo, wObj, upMul, c0, c1, wMul = 1.0, s0 = 0.0, s1 = 1.0] = spineSegs[i];
+      const energy = wObj.env;
+      if (energy <= 0.03) continue;
+      const locT0 = Math.max(0.0, Math.min(1.0, (wObj.tail - s0) / Math.max(0.05, s1 - s0)));
+      const locT1 = Math.max(0.0, Math.min(1.0, (wObj.head - s0) / Math.max(0.05, s1 - s0)));
+      if (locT1 <= locT0 + 0.02) continue;
+      const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
+      const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
+      if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+      if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
+      const [xt, yt] = this.projToScreen(...this.latLonToProj(la1 + tLa * 0.8, lo1 + tLo * 0.8));
+      const tdx = xt - x1, tdy = yt - y1;
+      const tLen = Math.hypot(tdx, tdy) || 1;
+      const utx = tdx / tLen, uty = tdy / tLen;
+      const dist = Math.hypot(x1 - x0, y1 - y0);
+      const cp1x = x0 + (x1 - x0) * 0.34;
+      const cp1y = y0 + (y1 - y0) * 0.34;
+      const cp2x = x1 - utx * dist * 0.44;
+      const cp2y = y1 - uty * dist * 0.44;
+
+      const eEff = energy * upMul;
+      const lwBase = Math.max(0.95, Math.min(4.6, (0.95 + 1.65 * energy) * wMul * zScale * (z <= 1.6 ? 0.68 : 0.90)));
+      const alpha = Math.min(1.0, (0.98 * eEff) * spFade * (wMul >= 0.95 ? 1.0 : 0.88));
+
+      const [pStart, pEnd] = traceSubBezier(x0, y0, cp1x, cp1y, cp2x, cp2y, x1, y1, locT0, locT1, 12);
+      if (eEff > 0.16) {
+        ctx.lineWidth = lwBase * 3.8;
+        ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.26 * eEff * spFade).toFixed(3)})`;
+        ctx.stroke();
+      }
+      ctx.lineWidth = lwBase + 2.2;
+      ctx.strokeStyle = `rgba(5, 9, 17, ${(0.72 * alpha).toFixed(2)})`;
+      ctx.stroke();
+      const gSp = ctx.createLinearGradient(pStart[0], pStart[1], pEnd[0], pEnd[1]);
+      gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${(alpha * (locT0 > 0.02 ? 0.35 : 0.85)).toFixed(2)})`);
+      gSp.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha.toFixed(2)})`);
+      ctx.lineWidth = lwBase;
+      ctx.strokeStyle = gSp;
+      ctx.stroke();
+      if (eEff > 0.24) {
+        ctx.lineWidth = Math.max(0.85, lwBase * 0.40);
+        ctx.strokeStyle = `rgba(255, 252, 240, ${(0.80 * eEff * spFade).toFixed(2)})`;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // Metropole Power-Up Halos (Tyre, Athens, Rome) intensify right as the pulse drains into them!
+    drawMetropolePowerUp(wRelay1, 33.27, 35.20, [255, 224, 138]);
+    drawMetropolePowerUp(wRelay2, 37.98, 23.72, [156, 204, 248]);
+    drawMetropolePowerUp(wRelay3, 41.90, 12.50, [148, 214, 255]);
+  }
+
   drawConquestTendrils(ctx, W, H) {
     // Only animate edge growth while actually playing (NEVER leave frozen half-grown stubs on screen when paused!)
     const isPreBirth = this.timeIdx === this.prehistCount - 1;
@@ -7806,7 +7832,9 @@ class AtlasApp {
       this.drawShiftingCenters(this.ctx, W, H);
       this.drawHinterlandAndNomadClusters(this.ctx, W, H);
       this.drawKnowledgeAndResourceFlows(this.ctx, W, H);
-      this.drawConquestTendrils(this.ctx, W, H);
+      this.drawLiveForcePulses(this.ctx, W, H);
+      this.drawLiveForcePulses(this.ctx, W, H);
+    this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
     if (!this.staticFrameCanvas) {
