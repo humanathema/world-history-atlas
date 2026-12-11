@@ -7503,12 +7503,18 @@ class AtlasApp {
     };
 
     // --- 1-3. CLASSICAL MEDITERRANEAN RELAYS (Sequential 60fps Node Ignition + Continuous Wavefront Trunks) ---
-    // Relay 1 (1400-960 BCE): ALL rear Fertile Crescent powers (Egypt, Assyria, Babylon, Elam, Hittite Anatolia) -> Tyre!
+    // Relay 1 (1350-920 BCE): Twin-wing Fertile Crescent convergence — Northern/Eastern wing (Mesopotamia & Anatolia)
+    // + Southern wing (Upper & Lower Egypt along the Nile curving northeast) converging directly into TYRE!
     drawEnergyFilaments(
       wRelay1,
-      [[35.20, 40.15, -0.18, -0.98, 0.24], [33.51, 36.29, -0.15, -0.99, 0.58], [33.27, 35.20, -0.10, -0.99, 0.88]],
+      [
+        [35.20, 40.15, -0.18, -0.98, 0.22], // Northern Euphrates (Mari)
+        [33.51, 36.29, -0.15, -0.99, 0.56], // Inland Levant (Damascus/Ebla)
+        [30.05, 31.25,  0.58,  0.81, 0.32], // Southern Nile Wing (Memphis/Delta curving NE toward Tyre!)
+        [33.27, 35.20, -0.10, -0.99, 0.86], // Tyre focal hub
+      ],
       [255, 240, 180], [250, 206, 106], [234, 180, 82],
-      28.5, 50.0, 23.5, 41.5, 16.5, null, "any"
+      28.5, 50.0, 21.0, 41.5, 16.5, null, "any"
     );
     drawEnergyFilaments(
       wRelay2,
@@ -7601,13 +7607,14 @@ class AtlasApp {
 
     // Classical Mediterranean Forwardly-Tangent Focal Trunk Segments (60fps Continuous Wavefront!)
     const spineSegs = [
-      // RELAY 1 (1400-960 BCE): Full Fertile Crescent (Babylon, Assyria, Anatolia) + New Kingdom Egypt -> directly into TYRE!
-      [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.78, [238, 188, 92], [248, 208, 114], 0.88, 0.00, 0.62],
-      [36.36, 43.15, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.74, [238, 188, 92], [248, 208, 114], 0.76, 0.04, 0.62],
-      [40.02, 34.62, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.70, [232, 184, 96], [248, 208, 114], 0.70, 0.08, 0.64],
-      [25.70, 32.64, 30.05, 31.25,  0.65,  0.76, wRelay1, 0.72, [238, 188, 92], [246, 204, 110], 0.76, 0.00, 0.44],
-      [30.05, 31.25, 33.27, 35.20,  0.50,  0.86, wRelay1, 0.88, [246, 204, 110], [255, 226, 142], 1.18, 0.44, 0.94],
-      [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [248, 208, 114], [255, 232, 156], 1.88, 0.62, 1.00],
+      // RELAY 1 (1350-920 BCE): Twin-wing Fertile Crescent — Northern wing (Babylon/Assyria/Anatolia) + Southern wing (Upper/Lower Egypt) -> TYRE!
+      [32.54, 44.42, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.82, [238, 188, 92], [248, 208, 114], 0.96, 0.00, 0.58],
+      [36.36, 43.15, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.78, [238, 188, 92], [248, 208, 114], 0.84, 0.04, 0.58],
+      [40.02, 34.62, 33.51, 36.29, -0.15, -0.99, wRelay1, 0.72, [232, 184, 96], [248, 208, 114], 0.74, 0.08, 0.60],
+      [24.09, 32.90, 25.70, 32.64,  0.94, -0.32, wRelay1, 0.74, [236, 184, 88], [244, 198, 102], 0.76, 0.00, 0.24], // Elephantine/Nubia -> Thebes
+      [25.70, 32.64, 30.05, 31.25,  0.72,  0.69, wRelay1, 0.84, [244, 198, 102], [250, 214, 122], 1.02, 0.20, 0.56], // Upper Egypt (Thebes) -> Memphis
+      [30.05, 31.25, 33.27, 35.20,  0.54,  0.84, wRelay1, 0.96, [250, 214, 122], [255, 232, 156], 1.56, 0.52, 0.98], // Southern Wing: Nile Delta curving NE -> Tyre!
+      [33.51, 36.29, 33.27, 35.20, -0.12, -0.99, wRelay1, 1.00, [248, 208, 114], [255, 232, 156], 1.92, 0.58, 1.00], // Northern Wing: Levant -> Tyre!
 
       // RELAY 2 (1120-540 BCE): Clockwise coastal N. Africa -> Egypt, then Egypt + Tyre/Levant + Anatolia -> Ionia -> Athens/Greece
       [36.85, 10.32, 32.88, 13.18, -0.58,  0.81, wRelay2, 0.56, [218, 182, 108], [226, 188, 108], 0.42, 0.00, 0.28],
@@ -7837,8 +7844,7 @@ class AtlasApp {
       this.drawHinterlandAndNomadClusters(this.ctx, W, H);
       this.drawKnowledgeAndResourceFlows(this.ctx, W, H);
       this.drawLiveForcePulses(this.ctx, W, H);
-      this.drawLiveForcePulses(this.ctx, W, H);
-    this.drawConquestTendrils(this.ctx, W, H);
+      this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
     if (!this.staticFrameCanvas) {
@@ -8967,6 +8973,7 @@ class AtlasApp {
     // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
     this.staticFrameKey = staticKey;
     this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
+    this.drawLiveForcePulses(this.ctx, W, H);
     this.drawConquestTendrils(this.ctx, W, H);
 
     // Update scale badge
