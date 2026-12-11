@@ -3848,14 +3848,32 @@ class AtlasApp {
       this.updatePolityLegend(visiblePols.map((v) => v.net));
     }
 
-    // Readable, Zoom-Scaling Civilization & Steppe Confederation Labels (clean concise names, smooth zoom scaling, clear halo!)
+    // Compact Civilisation Emblems (macro z < 4.8x) & Sleek Small Labels (z >= 4.8x or hovered) so text NEVER covers the causal chain!
     if (this.zoom < 28.0) {
       const placed = [];
       const isUltraWide = this.zoom < 2.0;
       const isCentersMacro = isCenters && this.zoom < 6.5;
+      const useEmblemMode = isCenters && this.zoom < 4.8;
       const curYrLbl = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
       const fadeOut = this.zoom <= 18.0 ? 1.0 : Math.max(0.0, 1.0 - (this.zoom - 18.0) / 10.0);
       const isSteppeRe = /(xiongnu|scyth|sarmat|hun\b|hunnic|gokturk|turkic|seljuk|mongol|avar|khazar|cuman|kipchak|rouran|yuezhi|hephthal|cimmer|nomad|horde|khanate|steppe|saka|massagetae|alan)/i;
+      const getCivGlyph = (nmRaw) => {
+        const nm = (nmRaw || "").toLowerCase();
+        if (/(eastern roman|byzant|kievan rus|muscov|russia|ussr|soviet)/.test(nm)) return "☦";
+        if (/(^roman |western roman)/.test(nm)) return "AQUILA";
+        if (/(greek|aegean|athen|sparta|macedon|achaean|aetolian|pergamon|seleuc|antigon|pontus|epirus|rhodes|mycenae)/.test(nm)) return "Ψ";
+        if (/(egypt|ptolem|pharaoh|kush|nubia)/.test(nm)) return "☥";
+        if (/(phoenic|carthag|punic|numid)/.test(nm)) return "♁";
+        if (/(sumer|akkad|babylon|assyr|elam|hittit|mitanni|urartu)/.test(nm)) return "✴";
+        if (/(persia|achaemen|parth|sasan|iran|median|safav|qajar)/.test(nm)) return "☀";
+        if (/(caliph|umayyad|abbasid|fatimid|ayyubid|mamluk|ottoman|turkey|arab|cordoba|almohad|almoravid|mali|songhai|mughal|delhi)/.test(nm)) return "☪";
+        if (/(china|qin|han|tang|song|ming|qing|zhou|shang|jin|sui|yuan|prc)/.test(nm)) return "中";
+        if (/(maurya|gupta|chola|india|satavahana|vijayanag|maratha|khmer)/.test(nm)) return "☸";
+        if (/(japan|tokugawa|meiji|yamato)/.test(nm)) return "☉";
+        if (/(frank|meroving|caroling|france|french)/.test(nm)) return "⚜";
+        if (isSteppeRe.test(nm)) return "➳";
+        return "◈";
+      };
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let ni = 0; ni < cache.networks.length; ni++) {
@@ -3866,42 +3884,79 @@ class AtlasApp {
         // Suppress Cliopatria's catch-all "Greek City-States" label after 330 BCE (named Hellenistic leagues/kingdoms take over!)
         if (isGreekCatchAll && curYrLbl > -330) continue;
         let [lx, ly] = this.gridToScreen(net.cx, net.cy);
-        // Stabilize Classical Aegean/Greek World label right over the Aegean basin (750-330 BCE) so it never jumps around!
         if (isGreekCatchAll && curYrLbl >= -750 && curYrLbl <= -330) {
           [lx, ly] = this.projToScreen(...this.latLonToProj(38.1, 24.8));
         }
-        if (lx < 32 || lx > W - 32 || ly < 20 || ly > H - 20) continue;
+        if (lx < 28 || lx > W - 28 || ly < 20 || ly > H - 20) continue;
         const cleanFull = (isGreekCatchAll && curYrLbl >= -750 && curYrLbl <= -330)
           ? "Aegean / Greek World"
           : this.cleanPolityName(net.name || "");
         const isSteppe = curYrLbl < 1750 && isSteppeRe.test(net.name || "");
+        const isHovLbl = this.hoverPolity > 0 && net.pid === this.hoverPolity;
+        const glyph = getCivGlyph(net.name || "");
+        const [r, g, b] = getStyleRgb(net.pid, net.rgb) || net.rgb;
+        const hiR = Math.min(255, Math.round(r * 0.42 + 160));
+        const hiG = Math.min(255, Math.round(g * 0.42 + 160));
+        const hiB = Math.min(255, Math.round(b * 0.42 + 160));
+
+        if (useEmblemMode && !isHovLbl) {
+          // Ultra-compact Civilisation Emblem Medallion + tiny micro-tag (zero obstruction of the causal chain!)
+          const bw = 28, bh = 28;
+          let hit = false;
+          for (let k = 0; k < placed.length; k++) {
+            const p = placed[k];
+            if (Math.abs(lx - p[0]) < (bw + p[2]) * 0.5 && Math.abs(ly - p[1]) < (bh + p[3]) * 0.5) { hit = true; break; }
+          }
+          if (hit) continue;
+          placed.push([lx, ly, bw, bh]);
+          const rad = 8.5;
+          ctx.fillStyle = `rgba(8, 13, 22, ${(0.82 * fadeOut).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(lx, ly - 10, rad + 1.2, 0, Math.PI * 2); ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.90 * fadeOut).toFixed(3)})`;
+          ctx.stroke();
+          if (glyph === "AQUILA") {
+            // Crisp mini vector Roman Aquila wings
+            ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.96 * fadeOut).toFixed(3)})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(lx - 5.2, ly - 12.2); ctx.lineTo(lx - 2.0, ly - 8.5); ctx.lineTo(lx, ly - 11.2);
+            ctx.lineTo(lx + 2.0, ly - 8.5); ctx.lineTo(lx + 5.2, ly - 12.2);
+            ctx.moveTo(lx, ly - 12.8); ctx.lineTo(lx, ly - 6.8);
+            ctx.stroke();
+          } else {
+            ctx.font = `700 10.5px Inter, system-ui, -apple-system, sans-serif`;
+            ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.96 * fadeOut).toFixed(3)})`;
+            ctx.fillText(glyph, lx, ly - 9.5);
+          }
+          const shortTag = this.abbreviatePolity(cleanFull, true).toUpperCase();
+          ctx.font = `700 7.5px Inter, system-ui, -apple-system, sans-serif`;
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * fadeOut).toFixed(3)})`;
+          ctx.strokeText(shortTag, lx, ly + 4.5);
+          ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.90 * fadeOut).toFixed(3)})`;
+          ctx.fillText(shortTag, lx, ly + 4.5);
+          continue;
+        }
+
         const label = isUltraWide ? this.abbreviatePolity(cleanFull, true).toUpperCase() : cleanFull;
-        const zoomBoost = Math.min(5.5, Math.log2(Math.max(1.0, this.zoom)) * 1.45);
-        const fSz = Math.round(Math.max(9.5, Math.min(16.0, (isUltraWide ? 9.5 : 10.0) + Math.log1p(net.nCities) * 0.50 + zoomBoost)));
+        const zoomBoost = Math.min(3.0, Math.log2(Math.max(1.0, this.zoom)) * 0.85);
+        const fSz = Math.round(Math.max(8.5, Math.min(12.5, 8.8 + Math.log1p(net.nCities) * 0.35 + zoomBoost)));
         ctx.font = `${isSteppe ? "italic " : ""}700 ${fSz}px Inter, system-ui, -apple-system, sans-serif`;
-        const tw = ctx.measureText(label).width + (isCentersMacro ? 34 : 20);
-        const th = fSz + (isSteppe && this.zoom >= 3.2 ? 22 : (isCentersMacro ? 18 : 12));
+        const tw = ctx.measureText(label).width + 20;
+        const th = fSz + 12;
         let hit = false;
         for (let k = 0; k < placed.length; k++) {
           const p = placed[k];
           if (Math.abs(lx - p[0]) < (tw + p[2]) * 0.5 && Math.abs(ly - p[1]) < (th + p[3]) * 0.5) { hit = true; break; }
         }
-        if (hit) continue;
+        if (hit && !isHovLbl) continue;
         placed.push([lx, ly, tw, th]);
-        const [r, g, b] = getStyleRgb(net.pid, net.rgb) || net.rgb;
-        ctx.lineWidth = 3.4;
+        ctx.lineWidth = 2.8;
         ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * fadeOut).toFixed(3)})`;
         ctx.strokeText(label, lx, ly - 8);
-        ctx.fillStyle = `rgba(${Math.min(255, Math.round(r * 0.38 + 165))}, ${Math.min(255, Math.round(g * 0.38 + 165))}, ${Math.min(255, Math.round(b * 0.38 + 165))}, ${(0.95 * fadeOut).toFixed(3)})`;
+        ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.95 * fadeOut).toFixed(3)})`;
         ctx.fillText(label, lx, ly - 8);
-        if (isSteppe && this.zoom >= 3.2 && !isUltraWide) {
-          const sub = "🐎 Steppe Confederation";
-          ctx.font = `600 ${Math.max(8.5, Math.round(fSz * 0.68))}px Inter, system-ui, sans-serif`;
-          ctx.lineWidth = 2.6;
-          ctx.strokeText(sub, lx, ly + Math.round(fSz * 0.55));
-          ctx.fillStyle = `rgba(253, 230, 138, ${(0.88 * fadeOut).toFixed(3)})`;
-          ctx.fillText(sub, lx, ly + Math.round(fSz * 0.55));
-        }
       }
       ctx.textAlign = "left";
     }
