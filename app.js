@@ -3617,11 +3617,10 @@ class AtlasApp {
         }
       }
 
-      // 4b. Aegean Island Polis & Sweeping Maritime Corridors (800 BCE -> Present — NEVER disappear, smoothly change lineage color
-      //     as Greek -> Roman -> Byzantine -> Venetian/Ottoman -> Modern polities succeed each other!)
-      if (z >= 2.0 && curYrNet >= -800 && this.netWeight > 0.05) {
-        const nodeFade = Math.min(1.0, (z - 2.0) / 1.5) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
-        const linkFade = z < 3.5 ? 0.0 : Math.min(1.0, (z - 3.5) / 3.0) * nodeFade;
+      // 4b. Aegean Island Polis & Sweeping Maritime Corridors (visible from regional z >= 4.5x so 1x-4x macro stays ultra-clean!)
+      if (z >= 4.5 && curYrNet >= -800 && this.netWeight > 0.05) {
+        const nodeFade = Math.min(1.0, (z - 4.5) / 2.0) * Math.max(0.0, Math.min(1.0, this.netWeight * 1.2));
+        const linkFade = z < 5.0 ? 0.0 : Math.min(1.0, (z - 5.0) / 3.0) * nodeFade;
         if (nodeFade > 0.04) {
           const aegIsles = [
             [38.46, 23.60, "Chalcis", -800],   // 0 Euboea
@@ -3736,6 +3735,89 @@ class AtlasApp {
               ctx.strokeText(nm, sx + dotR + 4, sy + 3);
               ctx.fillStyle = `rgba(226, 236, 248, ${(0.90 * linkFade).toFixed(2)})`;
               ctx.fillText(nm, sx + dotR + 4, sy + 3);
+            }
+          }
+          ctx.restore();
+        }
+      }
+
+      // 4c. Circum-Mediterranean Civilisational Transduction Spine (Shifting Centers mode, z <= 8.5x, -2600 -> 600 CE):
+      //     Unbroken, strong geographic causal chain from Fertile Crescent & Nile -> Ionia -> Greece -> Magna Graecia -> Rome!
+      //     A luminous wave of civilisational energy travels sequentially westward: blazing in Fertile Crescent (2500-1000 BCE),
+      //     transducing through Ionia & Greece (700-300 BCE), and surging out of Greece into Rome (250 BCE-250 CE) — while every
+      //     established link stays unmistakably strong & connected even as the peak pulse moves forward!
+      if (isCenters && z <= 8.5 && curYrNet >= -2600 && curYrNet <= 600 && this.netWeight > 0.05) {
+        const spFade = (z <= 5.5 ? 1.0 : Math.max(0.0, 1.0 - (z - 5.5) / 3.0))
+          * (curYrNet <= 380 ? 1.0 : Math.max(0.0, 1.0 - (curYrNet - 380) / 220.0))
+          * Math.min(1.0, this.netWeight * 1.2);
+        if (spFade > 0.04) {
+          // [lat0, lon0, lat1, lon1, bend, yStart, peakYr, spanYr, col0, col1]
+          const spineSegs = [
+            [32.54, 44.42, 36.20, 36.15,  0.08, -2600, -1600, 900, [242, 192, 92], [238, 186, 90]], // Mesopotamia -> Levant/Antioch
+            [30.05, 31.25, 36.20, 36.15, -0.10, -2600, -1400, 900, [242, 192, 92], [236, 184, 92]], // Nile/Egypt -> Levant
+            [36.20, 36.15, 37.94, 27.34,  0.10, -1600,  -850, 650, [236, 184, 92], [192, 178, 146]], // Levant -> Ionia (Ephesus)
+            [30.05, 31.25, 37.94, 27.34, -0.08, -1400,  -600, 650, [232, 182, 98], [182, 176, 158]], // Egypt -> Aegean/Ionia
+            [37.94, 27.34, 37.98, 23.72, -0.12, -1200,  -480, 420, [186, 178, 154], [136, 172, 206]], // Ionia (Ephesus) -> Athens/Greece
+            [37.98, 23.72, 40.47, 17.23,  0.14,  -720,  -260, 380, [136, 172, 206], [110, 166, 224]], // Greece -> Tarentum (Magna Graecia)
+            [40.47, 17.23, 41.90, 12.50, -0.06,  -550,   -40, 360, [110, 166, 224], [ 96, 162, 238]], // Tarentum -> Rome (Transduction into Rome!)
+          ];
+          const pulseT = (performance.now() * 0.00045) % 1.0;
+          ctx.save();
+          ctx.lineCap = "round";
+          for (let i = 0; i < spineSegs.length; i++) {
+            const [la0, lo0, la1, lo1, bend, yStart, peakYr, spanYr, c0, c1] = spineSegs[i];
+            if (curYrNet < yStart) continue;
+            const growP = Math.min(1.0, (curYrNet - yStart + 80) / 220.0);
+            const [x0, y0] = this.projToScreen(...this.latLonToProj(la0, lo0));
+            const [x1, y1] = this.projToScreen(...this.latLonToProj(la1, lo1));
+            if (!Number.isFinite(x0) || !Number.isFinite(x1)) continue;
+            if ((x0 < -100 && x1 < -100) || (x0 > W + 100 && x1 > W + 100) || (y0 < -100 && y1 < -100) || (y0 > H + 100 && y1 > H + 100)) continue;
+            const dx = x1 - x0, dy = y1 - y0;
+            const mx = (x0 + x1) * 0.5 - dy * bend;
+            const my = (y0 + y1) * 0.5 + dx * bend;
+            // Transduction energy wave: peaks brilliantly as civilisational energy passes through, then stays a strong enduring causal link!
+            const energy = Math.exp(-Math.pow((curYrNet - peakYr) / spanYr, 2));
+            const lwBase = Math.max(1.8, Math.min(3.4, (1.65 + 1.45 * energy) * zScale * (z <= 1.6 ? 0.68 : 0.90)));
+            const alpha = (0.58 + 0.38 * energy) * spFade * growP;
+
+            // Soft luminous transduction aura when energy is peaking on this link
+            if (energy > 0.25) {
+              ctx.beginPath();
+              ctx.moveTo(x0, y0);
+              ctx.quadraticCurveTo(mx, my, x1, y1);
+              ctx.lineWidth = lwBase * 3.4;
+              ctx.strokeStyle = `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${(0.16 * energy * spFade).toFixed(3)})`;
+              ctx.stroke();
+            }
+            // Dark casing so the causal chain is unmistakable across sea, desert, and forest
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.quadraticCurveTo(mx, my, x1, y1);
+            ctx.lineWidth = lwBase + 2.6;
+            ctx.strokeStyle = `rgba(6, 10, 18, ${(0.76 * alpha).toFixed(2)})`;
+            ctx.stroke();
+            // Smooth gradient from source lineage color -> target lineage color
+            const gSp = ctx.createLinearGradient(x0, y0, x1, y1);
+            gSp.addColorStop(0.0, `rgba(${c0[0]}, ${c0[1]}, ${c0[2]}, ${alpha.toFixed(2)})`);
+            gSp.addColorStop(1.0, `rgba(${c1[0]}, ${c1[1]}, ${c1[2]}, ${alpha.toFixed(2)})`);
+            ctx.lineWidth = lwBase;
+            ctx.strokeStyle = gSp;
+            ctx.stroke();
+            // Bright inner core filament during peak transduction
+            if (energy > 0.35) {
+              ctx.lineWidth = Math.max(0.8, lwBase * 0.34);
+              ctx.strokeStyle = `rgba(255, 250, 232, ${(0.62 * energy * spFade).toFixed(2)})`;
+              ctx.stroke();
+            }
+            // Subtle directional westward energy pulse bead travelling from (x0,y0) -> (x1,y1)
+            if (energy > 0.20) {
+              const t = (pulseT + i * 0.17) % 1.0;
+              const it = 1 - t;
+              const px = it * it * x0 + 2 * it * t * mx + t * t * x1;
+              const py = it * it * y0 + 2 * it * t * my + t * t * y1;
+              const pr = Math.max(2.2, lwBase * 1.05);
+              ctx.fillStyle = `rgba(255, 252, 236, ${(0.88 * energy * spFade).toFixed(2)})`;
+              ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
             }
           }
           ctx.restore();
