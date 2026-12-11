@@ -1696,7 +1696,12 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue;
       const e = globalBackbone[bi][0];
-      if (e[3] && ufFind(e[0]) === ufFind(e[1])) seaOverlandRedundant.add(e._idx);
+      // Demote sea-routes to subtle dashes (fading at zoom) once endpoints are connected overland OR once the
+      // initial establishing era has matured (>250yr after establishment, so Rome 100 CE has zero sea clutter!),
+      // while active new conquests/contacts in drawConquestTendrils still animate boldly across them!
+      if (e[3] && (ufFind(e[0]) === ufFind(e[1]) || (yr - onYr) >= 250)) {
+        seaOverlandRedundant.add(e._idx);
+      }
     }
     this._seaOverlandRedundant = seaOverlandRedundant;
 
