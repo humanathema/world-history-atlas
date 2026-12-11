@@ -1267,7 +1267,10 @@ class AtlasApp {
     let html = "";
     for (let i = 0; i < top.length; i++) {
       const n = top[i];
-      const [r, g, b] = n.rgb;
+      const capL = n.cap || (n.cities && n.cities[0]);
+      const [r, g, b] = (this.visualStyle === "centers")
+        ? this.getLineageColor(n.pid, n.name || "", capL ? capL.lon : 15, capL ? capL.lat : 42)
+        : n.rgb;
       const full = cleanPolName(n.name);
       const abbr = this.abbreviatePolity(full, true);
       const isPin = this.pinnedPolity === n.pid;
@@ -1345,7 +1348,12 @@ class AtlasApp {
       if (isSea && days > 10) continue; // Only short coastal/strait hops
       if (!isSea && days > 40) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      const bCost = isSea ? days * 1.65 : days * (1.0 - 0.35 * empW);
+      // Historical ORBIS transport calibration: in the Mediterranean, coastal sea-hops were 4-5x faster than
+      // overland mountain crossings, so the coastal maritime string forms first and inland overland branches
+      // radiate outward from each coastal port as a transverse wave!
+      const inMed = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
+                 && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
+      const bCost = isSea ? (inMed ? days * 0.85 : days * 1.45) : days * (1.0 - 0.35 * empW);
       if (!baseAdj.has(u)) baseAdj.set(u, []);
       if (!baseAdj.has(v)) baseAdj.set(v, []);
       baseAdj.get(u).push([v, bCost, e, empW]);
@@ -1488,6 +1496,7 @@ class AtlasApp {
       const polAtDec = new Int32Array(N);
       const prioAtDec = new Uint8Array(N);
       const actNode = new Uint8Array(N);
+      const actOrder = new Int32Array(N).fill(999999);
       let actCount = 0;
       const parNode = new Int32Array(N);
       const parEdge = new Int32Array(N);
@@ -1529,7 +1538,7 @@ class AtlasApp {
           const tPol = polAtDec[tgt];
           if (actCount === 0) {
             actNode[tgt] = 1;
-            actCount++;
+            actOrder[tgt] = actCount++;
             continue;
           }
           // Dijkstra from tgt to nearest already-activated node in canonicalBackbone within MAX_ARTIC_COST
@@ -1574,18 +1583,19 @@ class AtlasApp {
                 edgeHop[bi] = Math.min(8, hop);
                 edgeInitPol[bi] = tPol;
               }
-              if (!actNode[nxt]) { actNode[nxt] = 1; actCount++; }
+              if (!actNode[nxt]) { actNode[nxt] = 1; actOrder[nxt] = actCount++; }
               cur = nxt;
               hop++;
             }
           } else {
             // Independent cradle (e.g. Yellow River, Indus, Mesoamerica, Andes): seed as new cradle root!
             actNode[tgt] = 1;
-            actCount++;
+            actOrder[tgt] = actCount++;
           }
         }
 
         // Also activate any canonicalBackbone regional loop edge whose BOTH endpoints are now active & polity-owned
+        // Always orient growth strictly OUTWARD (from earlier-activated inner node -> later-activated outer node!)
         for (let bi = 0; bi < B; bi++) {
           if (edgeOnYr[bi] !== 99999) continue;
           const e = backbone[bi][0];
@@ -1594,9 +1604,9 @@ class AtlasApp {
           const pu = polAtDec[u], pv = polAtDec[v];
           if (pu > 0 && pv > 0 && (pu === pv || !e[3])) {
             edgeOnYr[bi] = yr;
-            edgeGrowRev[bi] = (nodeFirstYr[u] <= nodeFirstYr[v]) ? 0 : 1;
+            edgeGrowRev[bi] = (actOrder[u] <= actOrder[v]) ? 0 : 1;
             edgeHop[bi] = 1;
-            edgeInitPol[bi] = pu;
+            edgeInitPol[bi] = (actOrder[u] <= actOrder[v]) ? pu : pv;
           }
         }
       }
@@ -1655,8 +1665,32 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue; // Monotonic gate: edge is NOT visible until its activation year (animated into place first!)
       const pu = this.orgNodePol[u], pv = this.orgNodePol[v];
-      if (pu <= 0 || pv <= 0 || (pu === pv && !byPol.has(pu))) {
-        // Already established route whose polity faded/collapsed OR an articulating overland/coastal bridge -> ALWAYS PERSISTS!
+      if (pu <= 0 && pv <= 0) {
+        // Both endpoints currently stateless (e.g. Greece during the Dark Ages) -> link goes dim/thin, NEVER vanishes!
+        persistentEstablished.push(e);
+        continue;
+      }
+      if (pu <= 0 || pv <= 0) {
+        // Active polity extending along an established coastal/inland articulating link -> draw at FULL polity weight & color!
+        const actPid = pu > 0 ? pu : pv;
+        if (!byPol.has(actPid)) {
+          persistentEstablished.push(e);
+          continue;
+        }
+        if (isSea) {
+          if (!seaByPol.has(actPid)) seaByPol.set(actPid, []);
+          seaByPol.get(actPid).push(e);
+        } else {
+          if (!adjByPol.has(actPid)) adjByPol.set(actPid, new Map());
+          const adj = adjByPol.get(actPid);
+          if (!adj.has(u)) adj.set(u, []);
+          if (!adj.has(v)) adj.set(v, []);
+          adj.get(u).push([v, days, e, empW]);
+          adj.get(v).push([u, days, e, empW]);
+        }
+        continue;
+      }
+      if (pu === pv && !byPol.has(pu)) {
         persistentEstablished.push(e);
         continue;
       }
@@ -3107,11 +3141,17 @@ class AtlasApp {
           ctx.fill();
         }
 
-        // 2. Real Historical Maritime Corridors (dashed sea links connecting overseas provinces)
+        // 2. First-Class Polity Maritime Corridors (same crisp visual weight & dark casing as overland polity links, dashed to indicate sea!)
         if (net.seaEdges.length && traceSmoothEdges(net.seaEdges)) {
-          ctx.setLineDash([5, 5]);
-          ctx.lineWidth = Math.max(0.9, 1.25 * zScale * wBoost);
-          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.56 * alphaMul).toFixed(2)})`;
+          const lwSea = Math.max(1.15, Math.min(2.15, 1.32 * zScale * wBoost));
+          ctx.setLineDash([5, 4]);
+          if (caseMul > 0.08) {
+            ctx.lineWidth = lwSea + 1.8;
+            ctx.strokeStyle = `rgba(6, 10, 16, ${(0.72 * caseMul).toFixed(2)})`;
+            ctx.stroke();
+          }
+          ctx.lineWidth = lwSea;
+          ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(0.86 * alphaMul).toFixed(2)})`;
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -3359,8 +3399,10 @@ class AtlasApp {
           const isHovEdge = this.hoverPolity > 0 && (pu === this.hoverPolity || pv === this.hoverPolity);
           const aMul = isHovEdge ? 1.0 : (this.hoverPolity > 0 ? Math.min(0.22, baseAlpha * 0.32) : baseAlpha);
           if (aMul <= 0.02) continue;
-          const rgbA = cache.rgbByPid.get(pu) || [220, 180, 120];
-          const rgbB = cache.rgbByPid.get(pv) || [220, 180, 120];
+          const rawA = cache.rgbByPid.get(pu) || [220, 180, 120];
+          const rawB = cache.rgbByPid.get(pv) || [220, 180, 120];
+          const rgbA = getStyleRgb(pu, rawA, nu.lon, nu.lat) || rawA;
+          const rgbB = getStyleRgb(pv, rawB, nv.lon, nv.lat) || rawB;
           const lwC = Math.max(1.0, Math.min(3.4, (0.95 + Math.min(2.0, Math.pow(Math.max(1, grav), 0.30) * 0.52)) * zScale));
           if (traceSmoothEdges([e])) {
             if (e[3]) ctx.setLineDash([5, 5]);
@@ -8789,8 +8831,10 @@ class AtlasApp {
     }
 
     let base = [110, 162, 208]; // Default Mediterranean / Western steel-blue
-    if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|egypt|pharaoh|kush|uruk|mitanni|median)/.test(nm)) {
-      base = [224, 174, 86]; // Fertile Crescent / Ancient Near East / Iranian warm gold
+    if (/(sumer|akkad|babylon|assyr|elam|hittit|persia|achaemen|parth|sasan|iran|safav|qajar|phoenic|carthag|punic|numid|mauretan|egypt|pharaoh|kush|uruk|mitanni|median|israel|judah|canaan|urartu|aramean|sabaean|himyar|hadhramaut)/.test(nm)) {
+      base = [224, 174, 86]; // Fertile Crescent / Afro-Asiatic / Phoenician-Punic / Ancient Near East warm gold
+    } else if (yr < 330 && /(greek|hellen|macedon|athen|sparta|peloponnes|achaean|minoan|mycenae|etrusc|epirus|syracuse|massalia)/.test(nm)) {
+      base = [138, 166, 198]; // Classical Mediterranean Greco-Etruscan blue-gold synthesis (not medieval Slavic violet!)
     } else if (/(caliph|umayyad|abbasid|fatimid|ayyubid|mamluk|ottoman|cordoba|almohad|almoravid|ghaznav|seljuk|safavid|arab|syria|algeria|morocco|tunisia|libya|saudi|yemen|oman|iraq|jordan|palestin|aghlab|idris|tulun|rustamid)/.test(nm)) {
       base = [62, 182, 148]; // Islamic / MENA emerald-teal
     } else if (/(novgorod|bulgar|serb|ukrain|belarus|greek|hellen|macedon|athen|sparta|achaean|georgia|armenia|romania)/.test(nm)) {
