@@ -7760,7 +7760,7 @@ class AtlasApp {
         if (!Number.isFinite(sx) || sx < -30 || sx > W + 30 || sy < -30 || sy > H + 30) continue;
         ctx.fillStyle = `rgba(196, 220, 255, ${(0.88 * env * spFade).toFixed(2)})`;
         ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.5, 1.6 * zScale), 0, Math.PI * 2); ctx.fill();
-        if (z >= 4.0 && this.opts.labels && tag) {
+        if (z >= (langTag === "1st-c. Milieu" ? 7.5 : 4.2) && this.opts.labels && tag) {
           ctx.font = "italic 500 9px Inter, system-ui, sans-serif";
           ctx.textAlign = "left";
           ctx.lineWidth = 2.2;
@@ -7816,32 +7816,55 @@ class AtlasApp {
       drawMetropolePowerUp(wUmayyad, 33.51, 36.29, [96, 228, 168]);
     }
 
-    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM (740-1180 CE): 3-STAGE SILK ROAD OASIS RELAY + WIDE SWEEPING CONVERGENCE! ---
-    //         Stage 1 (740-960): Chinese nodes sweep over long distance into Dunhuang/Kashgar oasis relay
-    //         Stage 2 (800-1060): Kashgar + sweeping Indian nodes converge into Samarkand/Merv relay
-    //         Stage 3 (850-1180): Samarkand/Merv + Byzantine/Greek nodes pour into Baghdad -> Cairo/Cordoba!
+    // 1st-Century Judea/Galilee Social-Milieu Nodes (-10 -> 45 CE, regional zoom z >= 3.2x):
+    // Shows the spatial social environment surrounding the Historical Jesus (Nazareth/Sepphoris tekton boom, Capernaum,
+    // John the Baptist's Jordan corridor, Qumran Essenes, Jerusalem Temple/Pharisees, Caesarea/Pilate, Alexandria/Philo)
+    if (z >= 3.2 && curYrNet >= -10 && curYrNet <= 45) {
+      drawDiasporaMicroStrands(
+        -10, 5, 33, 45,
+        [
+          [32.70, 35.30, "Nazareth / Sepphoris (Tekton Boom)"],
+          [32.88, 35.57, "Capernaum / Galilee"],
+          [31.84, 35.55, "Jordan (John the Baptist)"],
+          [31.74, 35.46, "Qumran (Essenes)"],
+          [31.78, 35.23, "Jerusalem (Temple / Hillel & Caiaphas)"],
+          [32.50, 34.89, "Caesarea (Pontius Pilate)"],
+          [31.20, 29.92, "Alexandria (Philo)"],
+        ],
+        [[0,1,0.12],[0,2,0.14],[1,2,-0.12],[2,3,0.10],[2,4,0.14],[0,4,-0.12],[4,5,0.12],[4,6,-0.14]],
+        "1st-c. Milieu"
+      );
+    }
+
+    // --- 4b. ABBASID BAGHDAD HOUSE OF WISDOM (740-1180 CE): CIVILISATIONAL-SCALE MULTI-RELAY CONVERGENCE! ---
+    //         Beams scaled to civilisational mass (thicker than Greece->Rome!) with long sweeping convergence distance
+    //         across China (vermilion), India (saffron-gold), Iran/Persianate substrate (gold-amber), and Byzantium (purple)!
     if (eIslam > 0.03) {
-      const wSilk1 = waveProg(curYrNet, 740,  970); // China -> Dunhuang / Kashgar relay
-      const wSilk2 = waveProg(curYrNet, 800, 1070); // Kashgar + India -> Samarkand / Merv relay
-      const wSilk3 = waveProg(curYrNet, 850, 1180); // Samarkand/Merv + Byzantium -> Baghdad!
-      // Stage 1: Wide sweeping Chinese filaments converging over distance onto Dunhuang & Kashgar (never pinched early!)
+      const wSilk1 = waveProg(curYrNet, 740,  980); // China -> wide Tarim/Hexi sweep -> Samarkand
+      const wSilk2 = waveProg(curYrNet, 790, 1080); // India + Transoxiana/Khorasan -> Merv/Shiraz
+      const wSilk3 = waveProg(curYrNet, 830, 1180); // Persian substrate + Samarkand + Byzantium -> Baghdad!
+      // Stage 1: Wide sweeping Chinese civilisational beam (wMul 2.35 — grander than Greece->Rome!) converging over long distance
       if (wSilk1.env > 0.03) {
-        drawEnergyFilaments(wSilk1, [[40.14, 94.66, 0.02, -1.00, 0.45], [39.47, 75.99, -0.05, -0.99, 0.85]], [255, 196, 158], [232, 92, 74], [218, 72, 62], 95.0, 123.5, 20.0, 42.5, 32.0, null, "west");
-        drawForceConduit(wSilk1, [[34.26, 108.94], [40.14, 94.66], [39.47, 75.99]], [232, 92, 74], [244, 152, 86], 1.28, { taperStart: true, chokepoints: [[40.14, 94.66, 3.8], [39.47, 75.99, 4.4]] });
+        drawEnergyFilaments(wSilk1, [[40.14, 94.66, 0.02, -1.00, 0.38], [39.47, 75.99, -0.04, -0.99, 0.72], [39.65, 66.96, -0.10, -0.99, 0.90]], [255, 196, 158], [232, 92, 74], [218, 72, 62], 95.0, 123.5, 20.0, 42.5, 38.0, null, "west");
+        drawForceConduit(wSilk1, [[34.26, 108.94], [40.14, 94.66], [39.47, 75.99], [39.65, 66.96]], [232, 92, 74], [244, 156, 88], 2.35, { taperStart: true, chokepoints: [[40.14, 94.66, 4.0], [39.47, 75.99, 4.6]] });
       }
-      // Stage 2: Tarim/Kashgar + wide sweeping Indian filaments converging onto Samarkand & Merv relay!
+      // Stage 2: Wide sweeping Indian civilisational beam (wMul 2.15) converging over long distance across Sindh/Iran -> Baghdad!
       if (wSilk2.env > 0.03) {
-        drawEnergyFilaments(wSilk2, [[30.20, 71.47, 0.15, -0.99, 0.35], [37.66, 62.18, 0.08, -0.99, 0.78], [39.65, 66.96, -0.10, -0.99, 0.82]], [255, 232, 152], [245, 178, 66], [228, 152, 54], 66.5, 91.5, 7.5, 35.5, 30.0, null, "west");
-        drawForceConduit(wSilk2, [[39.47, 75.99], [39.65, 66.96], [37.66, 62.18]], [244, 152, 86], [192, 214, 138], 1.38, { taperStart: true, chokepoints: [[39.65, 66.96, 4.8], [37.66, 62.18, 4.2]] });
-        drawForceConduit(wSilk2, [[25.61, 85.14], [27.49, 77.67], [30.20, 71.47], [37.66, 62.18]], [245, 178, 66], [186, 216, 138], 1.24, { taperStart: true });
+        drawEnergyFilaments(wSilk2, [[30.20, 71.47, 0.08, -0.99, 0.35], [29.60, 52.53, 0.25, -0.97, 0.72], [37.66, 62.18, 0.05, -0.99, 0.75]], [255, 234, 156], [245, 178, 66], [228, 152, 54], 66.5, 91.5, 7.5, 35.5, 36.0, null, "west");
+        drawForceConduit(wSilk2, [[25.61, 85.14], [27.49, 77.67], [30.20, 71.47], [29.60, 52.53], [33.31, 44.36]], [245, 178, 66], [178, 220, 134], 2.15, { taperStart: true });
+        drawForceConduit(wSilk2, [[39.65, 66.96], [37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [244, 156, 88], [148, 224, 156], 2.25, { taperStart: true, chokepoints: [[39.65, 66.96, 5.2], [37.66, 62.18, 4.6]] });
       }
-      // Stage 3: Samarkand/Merv + sweeping Byzantine/Greek filaments pouring into Baghdad House of Wisdom!
+      // Stage 3: Persian/Iranian Sasanian-Khorasan civilisational substrate (wMul 2.05) + Greco-Roman/Byzantine world (wMul 1.85) -> Baghdad!
       if (wSilk3.env > 0.03) {
-        drawEnergyFilaments(wSilk3, [[36.20, 37.15, -0.35, 0.94, 0.45], [33.31, 44.36, -0.35, 0.94, 0.85]], [224, 198, 255], [176, 132, 232], [148, 108, 212], 19.5, 37.5, 30.5, 42.5, 22.0, null, "any");
-        drawEnergyFilaments(wSilk3, [[33.31, 44.36, 0.05, -0.99, 0.65]], [184, 252, 220], [96, 228, 168], [148, 218, 178], 35.0, 62.0, 24.0, 42.0, 18.0, null, "any");
-        drawForceConduit(wSilk3, [[37.66, 62.18], [35.69, 51.39], [33.31, 44.36]], [186, 216, 138], [96, 228, 168], 1.56, { taperStart: true, chokepoints: [[33.31, 44.36, 6.2]] });
-        drawForceConduit(wSilk3, [[41.01, 28.97], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.22, { taperStart: true });
-        drawForceConduit(wSilk3, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 0.92, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.0], [37.88, -4.77, 3.8]] });
+        // ALL Persian / Iranian hubs (Rayy, Nishapur, Isfahan, Shiraz, Gundeshapur, Merv, Balkh, Bukhara, Samarkand) -> Baghdad!
+        drawEnergyFilaments(wSilk3, [[35.69, 51.39, -0.25, -0.97, 0.45], [32.65, 51.67, 0.10, -0.99, 0.55], [33.31, 44.36, 0.02, -1.00, 0.88]], [255, 226, 136], [234, 184, 78], [214, 158, 62], 45.0, 69.5, 25.0, 42.5, 24.0, null, "west");
+        drawForceConduit(wSilk3, [[39.65, 66.96], [36.21, 58.79], [35.69, 51.39], [32.28, 48.52], [33.31, 44.36]], [234, 184, 78], [96, 228, 168], 2.05, { taperStart: true, chokepoints: [[35.69, 51.39, 4.2], [33.31, 44.36, 6.8]] });
+        // Wider Greco-Roman / Byzantine world (Constantinople, Athens, Antioch, Edessa, Alexandria) -> Baghdad!
+        drawEnergyFilaments(wSilk3, [[36.20, 37.15, -0.35, 0.94, 0.48], [33.31, 44.36, -0.35, 0.94, 0.88]], [224, 198, 255], [176, 132, 232], [148, 108, 212], 14.0, 38.5, 30.0, 43.0, 26.0, null, "any");
+        drawForceConduit(wSilk3, [[41.01, 28.97], [38.50, 34.50], [36.20, 37.15], [33.31, 44.36]], [176, 132, 232], [96, 228, 168], 1.85, { taperStart: true });
+        drawForceConduit(wSilk3, [[31.20, 29.92], [33.51, 36.29], [33.31, 44.36]], [176, 148, 236], [96, 228, 168], 1.35, { taperStart: true, noCore: true });
+        // Outward radiation from Baghdad -> Cairo -> Cordoba
+        drawForceConduit(wSilk3, [[33.31, 44.36], [30.05, 31.25], [36.80, 10.18], [37.88, -4.77]], [96, 228, 168], [146, 224, 196], 1.05, { taperEnd: true, chokepoints: [[30.05, 31.25, 4.2], [37.88, -4.77, 4.0]] });
         drawMetropolePowerUp(wSilk3, 33.31, 44.36, [96, 228, 168]);
       }
     }
