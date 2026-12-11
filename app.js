@@ -1355,8 +1355,11 @@ class AtlasApp {
       if (isSea && days > (inMed0 ? 48 : 18)) continue;
       if (!isSea && days > 48) continue;
       const empW = this.corrWeights ? (this.corrWeights[String(i)] ?? 0.5) : 0.5;
-      if (!isSea) {
-        const bCost = days * (1.0 - 0.35 * empW);
+      // Include narrow strategic strait crossings (Bosphorus: Constantinople<->Maronea 3.2d, Dardanelles, Messina, Gibraltar)
+      // in Pass 1A/UF as continuous imperial highway bridges so Asia<->Europe is NEVER severed!
+      const isNarrowStrait = isSea && days <= 3.5;
+      if (!isSea || isNarrowStrait) {
+        const bCost = isNarrowStrait ? days * 1.15 : days * (1.0 - 0.35 * empW);
         if (!landAdj.has(u)) landAdj.set(u, []);
         if (!landAdj.has(v)) landAdj.set(v, []);
         landAdj.get(u).push([v, bCost, e, empW]);
@@ -1730,7 +1733,7 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue;
       const e = globalBackbone[bi][0];
-      if (!e[3]) {
+      if (!e[3] || e[2] <= 3.5) { // Overland + narrow highway straits (Bosphorus, Dardanelles, Messina)
         const ru = ufFind(e[0]), rv = ufFind(e[1]);
         if (ru !== rv) ufPar[ru] = rv;
       }
@@ -1740,13 +1743,16 @@ class AtlasApp {
       const onYr = edgeOnYr ? edgeOnYr[bi] : 99999;
       if (onYr > yr) continue;
       const e = globalBackbone[bi][0];
+      if (!e[3] || e[2] <= 3.5) continue; // Narrow highway straits (Constantinople<->Maronea) ALWAYS stay solid!
       const uN = this.world.nodes[e[0]], vN = this.world.nodes[e[1]];
       const inMedE = uN && vN && uN.lon >= -10 && uN.lon <= 42 && uN.lat >= 30 && uN.lat <= 46 && vN.lon >= -10 && vN.lon <= 42 && vN.lat >= 30 && vN.lat <= 46;
       const isCyprusCrete = (e[0] === 929 && e[1] === 926) || (e[0] === 926 && e[1] === 929);
-      // Demote sea-routes once overland connects them, OR once the circum-Mediterranean ring is consolidated (yr >= -100),
-      // OR drop Levant/Cyprus->Knossos once the Aegean (Troy->Mycenae) link is established (yr >= -1200)!
-      // Demoted sea-routes are DROPPED when zoomed out (z < 6x) and appear as faint dashed polity links when zoomed in (z >= 6x)!
-      if (e[3] && (ufFind(e[0]) === ufFind(e[1]) || (inMedE && yr >= -100) || (isCyprusCrete && yr >= -1200))) {
+      const isTroyMyc = (e[0] === 928 && e[1] === 927) || (e[0] === 927 && e[1] === 928);
+      // Maintain Troy<->Mycenae until a solid overland+strait connection bridges them (ufFind ===)!
+      // Drop Cyprus->Knossos once Aegean is established, and hide other consolidated Med sea-routes at macro zoom (<6x)!
+      if (isTroyMyc) {
+        if (ufFind(e[0]) === ufFind(e[1])) seaOverlandRedundant.add(e._idx);
+      } else if (ufFind(e[0]) === ufFind(e[1]) || (inMedE && yr >= -100) || (isCyprusCrete && yr >= -1200)) {
         seaOverlandRedundant.add(e._idx);
       }
     }
