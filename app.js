@@ -3338,9 +3338,9 @@ class AtlasApp {
             if (capN0 && nu && nv) {
               const mx = (nu.lon + nv.lon) * 0.5, my = (nu.lat + nv.lat) * 0.5;
               const dCore = Math.hypot((mx - capLon) * 0.75, my - capLat);
-              proxBoost = Math.exp(-dCore / 14.0); // 1.0 right at imperial center -> ~0.35 at distal frontier
+              proxBoost = Math.exp(-dCore / 26.0); // Smooth gradual empire-wide taper (no abrupt Rome-blob vs hair-thin dropoff!)
             }
-            const effFlow = te.flow * (0.55 + 0.95 * proxBoost);
+            const effFlow = te.flow * (0.62 + 0.78 * proxBoost);
             // Floor established major historic cores (Athens, Sparta, Ephesus, Pergamon, Rome, Alexandria, Antioch, Carthage, Babylon)
             // at branchList so they dim gracefully when imperial gravity shifts elsewhere rather than turning hair-thin!
             const isHistCore = (nu && /^(athenae|sparta|ephesus|pergamum|rome|alexandria|antioch|carthage|babylon|corinth|syracusae|byzantion|constantinople)$/i.test(nu.name || ""))
@@ -3418,11 +3418,11 @@ class AtlasApp {
               }
             }
           };
-          // Scale-adaptive dendritic hierarchy: slender & airy at 1x globe, bold & clear at 4x regional!
-          const mW = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.76 : 0.92);
-          drawTier(minorList, Math.max(0.45, Math.min(1.15, 0.68 * zScale * wBoost * mW)), 0.58, false);
-          drawTier(branchList, Math.max(0.75, Math.min(1.85, 1.15 * zScale * wBoost * mW * Math.min(1.08, effDom))), 0.80, false);
-          drawTier(trunkList, Math.max(1.15, Math.min(2.85, 1.85 * zScale * wBoost * mW * effDom)), 0.94, true);
+          // Balanced, continuous dendritic hierarchy: sleek primary trunks -> clear regional branches -> crisp feeders!
+          const mW = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.78 : 0.92);
+          drawTier(minorList, Math.max(0.60, Math.min(1.25, 0.78 * zScale * wBoost * mW)), 0.66, false);
+          drawTier(branchList, Math.max(0.95, Math.min(1.90, 1.24 * zScale * wBoost * mW * Math.min(1.06, effDom))), 0.84, false);
+          drawTier(trunkList, Math.max(1.30, Math.min(2.60, 1.72 * zScale * wBoost * mW * Math.min(1.20, effDom))), 0.95, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -3643,6 +3643,19 @@ class AtlasApp {
             return [sx, sy, nm, fy];
           });
           ctx.save();
+          // Subtle contiguous Aegean Heartland aura during the Classical Greek era (750-330 BCE) so Mainland Greece,
+          // Aegean Islands, and Ionia visually read as ONE unified co-evolving civilisational basin!
+          if (curYrNet >= -750 && curYrNet <= -330 && z <= 9.0) {
+            const [ax, ay] = this.projToScreen(...this.latLonToProj(37.9, 25.0));
+            const [bx, by] = this.projToScreen(...this.latLonToProj(37.9, 28.2));
+            const aRad = Math.max(24, Math.min(180, Math.hypot(bx - ax, by - ay) * 1.15));
+            const aGrad = ctx.createRadialGradient(ax, ay, aRad * 0.1, ax, ay, aRad);
+            aGrad.addColorStop(0.0, `rgba(${ar}, ${ag}, ${ab}, ${(0.20 * nodeFade).toFixed(3)})`);
+            aGrad.addColorStop(0.6, `rgba(${ar}, ${ag}, ${ab}, ${(0.09 * nodeFade).toFixed(3)})`);
+            aGrad.addColorStop(1.0, `rgba(${ar}, ${ag}, ${ab}, 0.0)`);
+            ctx.fillStyle = aGrad;
+            ctx.beginPath(); ctx.arc(ax, ay, aRad, 0, Math.PI * 2); ctx.fill();
+          }
           if (linkFade > 0.03) {
             ctx.setLineDash([4, 4]);
             ctx.lineWidth = Math.max(0.85, Math.min(1.5, 0.95 * zScale));
@@ -3718,9 +3731,18 @@ class AtlasApp {
         const net = cache.networks[ni];
         if (isCentersMacro && net.nCities < 4 && net.capUrb < 180) continue;
         if (net.nCities < (isUltraWide ? 3 : 1) && net.capUrb < 40) continue;
-        const [lx, ly] = this.gridToScreen(net.cx, net.cy);
+        const isGreekCatchAll = /greek city-states/i.test(net.name || "");
+        // Suppress Cliopatria's stale post-146 BCE "Greek City-States" catch-all remnant label after Rome conquers Greece!
+        if (isGreekCatchAll && curYrLbl > -146) continue;
+        let [lx, ly] = this.gridToScreen(net.cx, net.cy);
+        // Stabilize Classical Aegean/Greek World label right over the Aegean basin (750-330 BCE) so it never jumps around!
+        if (isGreekCatchAll && curYrLbl >= -750 && curYrLbl <= -330) {
+          [lx, ly] = this.projToScreen(...this.latLonToProj(38.1, 24.8));
+        }
         if (lx < 32 || lx > W - 32 || ly < 20 || ly > H - 20) continue;
-        const cleanFull = this.cleanPolityName(net.name || "");
+        const cleanFull = (isGreekCatchAll && curYrLbl >= -750 && curYrLbl <= -330)
+          ? "Aegean / Greek World"
+          : this.cleanPolityName(net.name || "");
         const isSteppe = curYrLbl < 1750 && isSteppeRe.test(net.name || "");
         const label = isUltraWide ? this.abbreviatePolity(cleanFull, true).toUpperCase() : cleanFull;
         const zoomBoost = Math.min(5.5, Math.log2(Math.max(1.0, this.zoom)) * 1.45);
