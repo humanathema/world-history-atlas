@@ -1437,15 +1437,15 @@ class AtlasApp {
       gAdj[v].push([u, cost, idxB]);
     }
 
-    // Pass 2: Greedy 1.55-Spanner Regional Loop Shortcuts (overland + short coastal loops)
+    // Pass 2: Greedy 1.85-Spanner OVERLAND Regional Loop Shortcuts ONLY (zero sea-chord spiderweb!
+    // Keeps ONLY the single historical Enkomi(Cyprus)->Knossos Bronze Age sea bridge beyond Pass 1B MST!)
     const cands = [];
     for (let i = 0; i < E; i++) {
       const e = allEdges[i];
       const u = e[0], v = e[1], days = e[2], isSea = e[3], isRoad = e[4];
       if (!nodes[u] || !nodes[v] || this.isSynth[u] || this.isSynth[v]) continue;
-      const inMedS = nodes[u].lon >= -10 && nodes[u].lon <= 42 && nodes[u].lat >= 30 && nodes[u].lat <= 46
-                  && nodes[v].lon >= -10 && nodes[v].lon <= 42 && nodes[v].lat >= 30 && nodes[v].lat <= 46;
-      if (isSea && !(inMedS && days <= 48)) continue;
+      const isCyprusCrete = isSea && ((u === 929 && v === 926) || (u === 926 && v === 929));
+      if (isSea && !isCyprusCrete) continue;
       if (!isSea && days > (isRoad ? 44 : 24)) continue;
       const ek = edgeKey(u, v);
       if (inG.has(ek)) continue;
@@ -1454,7 +1454,7 @@ class AtlasApp {
       cands.push([cost, u, v, e, empW, ek]);
     }
     cands.sort((a, b) => (a[0] - b[0]) || (a[5] - b[5]));
-    const STRETCH = 1.55;
+    const STRETCH = 1.85;
     const dArr = new Float64Array(N);
     const sArr = new Int32Array(N);
     let stamp = 0;
@@ -3132,7 +3132,8 @@ class AtlasApp {
           targetMap.get(cKey).push(e);
         }
         const estFade = hasRealPhysNet0 ? Math.max(0.48, 0.88 - Math.max(0, (z - 6.0) / 8.0) * 0.35) : 0.94;
-        const lwE = Math.max(1.60, Math.min(2.40, 1.65 * zScale));
+        const macroW = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.76 : 0.92);
+        const lwE = Math.max(0.95, Math.min(1.85, 1.35 * zScale * macroW));
         for (const [cKey, list] of estByCol.entries()) {
           if (!traceSmoothEdges(list)) continue;
           if (baseCaseA * estFade > 0.08) {
@@ -3271,7 +3272,8 @@ class AtlasApp {
             else seaPrimary.push(se);
           }
           if (seaPrimary.length && traceSmoothEdges(seaPrimary)) {
-            const lwSea = Math.max(2.15, Math.min(3.50, 2.25 * zScale * wBoost));
+            const mW = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.76 : 0.92);
+            const lwSea = Math.max(1.15, Math.min(2.60, 1.85 * zScale * wBoost * mW));
             if (caseMul > 0.08) {
               ctx.lineWidth = lwSea + 2.8;
               ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * caseMul).toFixed(2)})`;
@@ -3388,10 +3390,11 @@ class AtlasApp {
               }
             }
           };
-          // Bold dendritic hierarchy: crisp hero trunks -> strong branches -> clean subsidiary twigs!
-          drawTier(minorList, Math.max(0.85, Math.min(1.55, 0.90 * zScale * wBoost)), 0.68, false);
-          drawTier(branchList, Math.max(1.40, Math.min(2.40, 1.48 * zScale * wBoost * Math.min(1.10, effDom))), 0.86, false);
-          drawTier(trunkList, Math.max(2.15, Math.min(3.65, 2.28 * zScale * wBoost * effDom)), 0.96, true);
+          // Scale-adaptive dendritic hierarchy: slender & airy at 1x globe, bold & clear at 4x regional!
+          const mW = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.76 : 0.92);
+          drawTier(minorList, Math.max(0.45, Math.min(1.15, 0.68 * zScale * wBoost * mW)), 0.58, false);
+          drawTier(branchList, Math.max(0.75, Math.min(1.85, 1.15 * zScale * wBoost * mW * Math.min(1.08, effDom))), 0.80, false);
+          drawTier(trunkList, Math.max(1.15, Math.min(2.85, 1.85 * zScale * wBoost * mW * effDom)), 0.94, true);
 
           // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
           if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
@@ -3550,9 +3553,10 @@ class AtlasApp {
           const rgbB = getStyleRgb(pv, rawB, nv.lon, nv.lat) || rawB;
           const isRedCb = Boolean(e[3] && seaRedSet && seaRedSet.has(e._idx));
           if (isRedCb && seaRedFade <= 0.02) continue;
+          const mWC = z <= 1.6 ? 0.56 : (z <= 3.2 ? 0.76 : 0.92);
           const lwC = isRedCb
-            ? Math.max(0.85, Math.min(1.35, 0.92 * zScale))
-            : Math.max(1.85, Math.min(3.4, (1.75 + Math.min(1.5, Math.pow(Math.max(1, grav), 0.30) * 0.48)) * zScale));
+            ? Math.max(0.70, Math.min(1.15, 0.80 * zScale * mWC))
+            : Math.max(1.05, Math.min(2.55, (1.40 + Math.min(1.1, Math.pow(Math.max(1, grav), 0.30) * 0.40)) * zScale * mWC));
           if (traceSmoothEdges([e])) {
             if (isRedCb) {
               ctx.setLineDash([4, 5]);
