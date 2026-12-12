@@ -1035,20 +1035,14 @@
       }
     }
 
-    // True-meter North-up local coordinates rotated to the city's primary street axis
+    // True-meter North-up local coordinates rotated to the city's primary street axis (ZERO squiggly domain warp!)
     vec2 relC = (uMorphCenter.x > -900.0) ? (gPos - uMorphCenter.xy) : gPos;
+    float lonV4 = uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
     float latM = uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
     vec2 relM = vec2(relC.x * max(0.25, cos(latM * 0.01745329)), -relC.y);
     float angV4 = uMorphParams.x;
-    // Slight per-suburb orientation variation outside inner grid so outer suburbs feel organic
-    float gridness = clamp(uMorphParams.y, 0.0, 1.0);
-    if (gridness < 0.55) {
-      angV4 += (fbm1 - 0.5) * 0.45 * (1.0 - gridness);
-    }
     float cA = cos(angV4), sA = sin(angV4);
-    vec2 gRot = vec2(relM.x * cA + relM.y * sA, -relM.x * sA + relM.y * cA);
-    float warpAmt = mix(0.008, 0.0012, gridness);
-    vec2 uvM = gRot + vec2(fbm1 - 0.5, fbm2 - 0.5) * warpAmt;
+    vec2 uvM = vec2(relM.x * cA + relM.y * sA, -relM.x * sA + relM.y * cA);
     float blkM = clamp(uMorphParams.z, 0.72, 1.38);
 
     // True-scale ~12-16m house texel grid (1 grid unit = 22.2 km -> ~1,400 lots/grid unit, ZERO 72m Minecraft blocks!)
@@ -1099,12 +1093,14 @@
 
     if (inHouse) {
       vec3 roofRgb;
-      if (curYear >= 1880.0 && (isAmer || regSt == 1)) {
-        // Exact v4 muted terracotta-red vs warm slate-grey corrugated iron roof mix driven by real local redProb!
+      bool isOceaniaV4 = (lonV4 >= 110.0 && latM <= -10.0);
+      if (curYear >= 1880.0 && isOceaniaV4) {
+        // Palmerston North / NZ / Australia palette strictly gated to Oceania!
         roofRgb = (hCol > (1.0 - redProb)) ? vec3(150.0, 104.0, 90.0) : vec3(118.0, 116.0, 112.0);
         roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 16.0);
       } else {
         roofRgb = subregionalEraRoofColor(gPos, regSt, hCol > 0.52 ? 1 : 0, curYear);
+        roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 14.0);
       }
       col = roofRgb;
       H = 2.4 + hLot * 1.2;
@@ -2138,12 +2134,9 @@
               uCol = mix(rB * 0.86, rA, dNorm);
             }
 
-            // True v4 Trends+Exceptions tapestry for modern metro footprints (Auckland, Sydney, Tokyo, NYC, etc.)!
-            if (uCurYear >= 1880.0 && !isParisCore && uZoom >= 140.0) {
-              float v4Vis = clamp((uZoom - 140.0) / 140.0, 0.0, 1.0);
-              vec3 v4Col = evalV4TrendsCity(vec2(gx, gy), dNorm, regStM, isAmerM, uCurYear, uZoom, fbm1, fbm2, fbm3, uCol);
-              uCol = mix(uCol, v4Col, v4Vis);
-            } else if (uZoom >= 220.0) {
+            // At street/district zoom (z >= 220x), resolve cleanly into oriented NW-lit pixel-art street blocks,
+            // mid-tier district-border avenues, commercial strip flares & street-aligned building footprints!
+            if (uZoom >= 220.0) {
               float blkVis = clamp((uZoom - 220.0) / 280.0, 0.0, 1.0);
               // Crisp macro district cells (ZERO wavy domain warp!)
               vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0, 0.84);
