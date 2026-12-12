@@ -270,7 +270,7 @@ class AtlasApp {
     let pFpot = new Float32Array(planeLen);
     for (let i = 0; i < planeLen; i++) pFpot[i] = pFpotRaw[i];
     const pTmp = new Float32Array(planeLen);
-    for (let pass = 0; pass < 2; pass++) {
+    for (let pass = 0; pass < 1; pass++) {
       for (let y = 0; y < br; y++) {
         const y0 = y > 0 ? y - 1 : 0, y2 = y < br - 1 ? y + 1 : br - 1;
         for (let x = 0; x < bc; x++) {
@@ -4154,7 +4154,7 @@ class AtlasApp {
           const linkFadeEcl = linkFade * (1.0 - 0.88 * _rEcl);
           if (linkFadeEcl > 0.03) {
             ctx.lineCap = "round";
-            for (let pass = 0; pass < 2; pass++) {
+            for (let pass = 0; pass < 1; pass++) {
               const isPrim = pass === 0;
               ctx.beginPath();
               let anyA = false;
@@ -6318,7 +6318,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v318 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v319 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7429,7 +7429,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v318 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v319 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)

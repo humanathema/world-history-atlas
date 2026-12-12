@@ -1432,7 +1432,7 @@
     float gx = g.x, gy = g.y;
     int cols = int(uGridDims.x), rows = int(uGridDims.y);
 
-    if (gx < -500.0 || gy < -500.0 || gx < 0.0 || gx >= uGridDims.x - 1.0 || gy < 0.0 || gy >= uGridDims.y - 1.0) {
+    if (gx < -500.0 || gy < -500.0 || gy < 0.0 || gy >= uGridDims.y - 1.0 || (uIsGlobe == 0 && (gx < 0.0 || gx >= uGridDims.x - 1.0))) {
       if (uIsGlobe == 1 && gx >= 0.0 && gx < uGridDims.x - 1.0 && gy > -500.0) {
         // Real Natural Earth 0.1-deg Polar Caps (Northern Greenland fjords, Ellesmere, Svalbard, Franz Josef Land, Severnaya Zemlya & Antarctica!)
         float latP = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
@@ -1489,6 +1489,8 @@
       return;
     }
 
+    // Wrap longitude seamlessly across the 180-deg antimeridian on 3D Globe (kills the vertical blue stripe east of NZ!)
+    if (uIsGlobe == 1) gx = mod(gx, uGridDims.x - 1.0);
     int ix = int(floor(gx)), iy = int(floor(gy));
     float fx = gx - float(ix), fy = gy - float(iy);
 
@@ -1823,13 +1825,12 @@
       }
     }
 
-    // Warm up dull grey-brown cleared temperate pasture in Europe & NZ so rural countryside looks lush green, NEVER grey!
-    // Exclude arid desert zones (fPot < 0.14 or col.r > col.g + 6.0) so deserts stay warm golden/ochre sand, NEVER greenish!
+    // Gentle natural meadow vibrancy boost (0.24 mix — preserves real satellite forest/pasture/volcanic variation instead of flat lime-green!)
     if (!isForested && elevBi < 88.0 && abs(latHere) > 34.0 && abs(latHere) < 60.0 && col.r < 154.0 && fPot >= 0.14 && !isAusInland) {
       vec3 lushPasture = isNZ
-        ? vec3(82.0 + (fbm3 - 0.5) * 14.0, 124.0 + (fbm3 - 0.5) * 16.0, 48.0 + (fbm3 - 0.5) * 10.0)
+        ? vec3(80.0 + (fbm3 - 0.5) * 14.0, 118.0 + (fbm3 - 0.5) * 16.0, 48.0 + (fbm3 - 0.5) * 10.0)
         : vec3(74.0 + (fbm3 - 0.5) * 14.0, 110.0 + (fbm3 - 0.5) * 16.0, 50.0 + (fbm3 - 0.5) * 10.0);
-      col = mix(col, lushPasture, isNZ ? 0.72 : 0.62);
+      col = mix(col, lushPasture, 0.24);
     }
     // Keep arid deserts warm golden-ochre sand (never greenish!)
     if (!isForested && fPot < 0.12 && elevBi < 72.0 && col.g > col.r - 4.0 && !isNZ) {
