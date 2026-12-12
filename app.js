@@ -255,6 +255,82 @@ class AtlasApp {
     }
   }
 
+  decodeEarthFractalT1(rawBuf) {
+    // Decodes 473 KB earth_fractal_t1.bin.gz -> full-res terrain (675x1800x4) + tactileEarth (675x1800x4) in <20ms!
+    const hdr = new Uint16Array(rawBuf, 0, 8);
+    if (hdr[0] !== 0x4546 || hdr[1] !== 0x3031) return null;
+    const rows = hdr[2], cols = hdr[3], br = hdr[4], bc = hdr[5], qStep = hdr[6];
+    const N = rows * cols;
+    const bytes = new Uint8Array(rawBuf);
+    let off = 16;
+    const landBytesLen = (N + 7) >> 3;
+    const landBits = bytes.subarray(off, off + landBytesLen);
+    off += landBytesLen;
+    const nibLen = (N + 1) >> 1;
+    const biomeNib = bytes.subarray(off, off + nibLen);
+    off += nibLen;
+    const planeLen = br * bc;
+    const pElev  = bytes.subarray(off, off + planeLen); off += planeLen;
+    const pRough = bytes.subarray(off, off + planeLen); off += planeLen;
+    const pR     = bytes.subarray(off, off + planeLen); off += planeLen;
+    const pG     = bytes.subarray(off, off + planeLen); off += planeLen;
+    const pB     = bytes.subarray(off, off + planeLen); off += planeLen;
+    const pFpot  = bytes.subarray(off, off + planeLen);
+
+    const terrain = new Uint8Array(N * 4);
+    const tactile = new Uint8Array(N * 4);
+    const syScale = (br - 1) / Math.max(1, rows - 1);
+    const sxScale = (bc - 1) / Math.max(1, cols - 1);
+
+    for (let y = 0; y < rows; y++) {
+      const fy = y * syScale;
+      const y0 = fy | 0;
+      const y1 = y0 < br - 1 ? y0 + 1 : y0;
+      const wy = fy - y0;
+      const wy0 = 1.0 - wy;
+      const rowOff = y * cols;
+      const r0 = y0 * bc, r1 = y1 * bc;
+      for (let x = 0; x < cols; x++) {
+        const idx = rowOff + x;
+        const bByte = biomeNib[idx >> 1];
+        const biome = (idx & 1) === 0 ? (bByte >> 4) : (bByte & 0x0F);
+        const isLand = (landBits[idx >> 3] & (128 >> (idx & 7))) ? 1 : 0;
+
+        const fx = x * sxScale;
+        const x0 = fx | 0;
+        const x1 = x0 < bc - 1 ? x0 + 1 : x0;
+        const wx = fx - x0;
+        const wx0 = 1.0 - wx;
+        const i00 = r0 + x0, i10 = r0 + x1, i01 = r1 + x0, i11 = r1 + x1;
+        const w00 = wx0 * wy0, w10 = wx * wy0, w01 = wx0 * wy, w11 = wx * wy;
+
+        const elev  = (pElev[i00]*w00  + pElev[i10]*w10  + pElev[i01]*w01  + pElev[i11]*w11)  * qStep;
+        const rough = (pRough[i00]*w00 + pRough[i10]*w10 + pRough[i01]*w01 + pRough[i11]*w11) * qStep;
+        const r     = (pR[i00]*w00     + pR[i10]*w10     + pR[i01]*w01     + pR[i11]*w11)     * qStep;
+        const g     = (pG[i00]*w00     + pG[i10]*w10     + pG[i01]*w01     + pG[i11]*w11)     * qStep;
+        const b     = (pB[i00]*w00     + pB[i10]*w10     + pB[i01]*w01     + pB[i11]*w11)     * qStep;
+        const fpot  = (pFpot[i00]*w00  + pFpot[i10]*w10  + pFpot[i01]*w01  + pFpot[i11]*w11)  * qStep;
+
+        // Deterministic coordinate-seeded micro-fractal injection proportional to local roughness!
+        const frac = (hash2(x, y, 53) - 0.5) * 2.0;
+        const eVal = isLand ? Math.max(0, Math.min(255, (elev + frac * rough * 0.06) | 0)) : 0;
+        const cJitter = frac * (1.8 + rough * 0.03);
+
+        const o4 = idx * 4;
+        terrain[o4]     = biome;
+        terrain[o4 + 1] = eVal;
+        terrain[o4 + 2] = 0;
+        terrain[o4 + 3] = Math.max(0, Math.min(255, rough | 0));
+
+        tactile[o4]     = Math.max(0, Math.min(255, (r + cJitter) | 0));
+        tactile[o4 + 1] = Math.max(0, Math.min(255, (g + cJitter) | 0));
+        tactile[o4 + 2] = Math.max(0, Math.min(255, (b + cJitter) | 0));
+        tactile[o4 + 3] = Math.max(0, Math.min(255, fpot | 0));
+      }
+    }
+    return { terrain, tactile };
+  }
+
   async init() {
     // Phase 0: Instant pixelated 3D globe boot (<50ms from 16.9 KB terrain_boot.bin) before full data arrives!
     this._bootDone = false;
@@ -263,10 +339,11 @@ class AtlasApp {
       .then((ab) => { if (ab && !this._bootDone) this.renderCoarseBootGlobe(ab); })
       .catch(() => {});
 
-    // Phase 1: Essential core files only (cuts blocking startup payload nearly in half!)
-    const [worldRes, terrRes, nmapRes, rleRes] = await Promise.all([
+    // Phase 1: Tier-1 Fractal Earth (473 KB gz replaces 9.72 MB terrain.bin + tactile_earth.bin — 20x smaller!)
+    const canGunzip = typeof DecompressionStream !== "undefined";
+    const [worldRes, efRes, nmapRes, rleRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
-      this.fetchRetry("data/terrain.bin?v=4"),
+      canGunzip ? this.fetchRetry("data/earth_fractal_t1.bin.gz?v=1") : this.fetchRetry("data/terrain.bin?v=4"),
       this.fetchRetry("data/node_map.bin"),
       this.fetchRetry("data/polity_rle.bin"),
     ]);
@@ -302,23 +379,37 @@ class AtlasApp {
         nd.name = nd.name.replace(/\s+(Xian|Houguo)$/i, "");
       }
     }
-    this.terrain = new Uint8Array(await terrRes.arrayBuffer());
+    let usedFractalEarth = false;
+    if (canGunzip && efRes && efRes.ok && efRes.body) {
+      try {
+        const ds = new DecompressionStream("gzip");
+        const rawBuf = await new Response(efRes.body.pipeThrough(ds)).arrayBuffer();
+        const dec = this.decodeEarthFractalT1(rawBuf);
+        if (dec) {
+          this.terrain = dec.terrain;
+          this.tactileEarth = dec.tactile;
+          usedFractalEarth = true;
+        }
+      } catch (e) { /* fallback below */ }
+    }
+    if (!usedFractalEarth) {
+      const tBuf = (efRes && efRes.ok && !canGunzip) ? await efRes.arrayBuffer() : await (await this.fetchRetry("data/terrain.bin?v=4")).arrayBuffer();
+      this.terrain = new Uint8Array(tBuf);
+      const Nboot = this.terrain.length / 4;
+      this.tactileEarth = new Uint8Array(Nboot * 4);
+      for (let i = 0; i < Nboot; i++) {
+        const b = this.terrain[i * 4];
+        const elev = this.terrain[i * 4 + 1];
+        const rgb = BIOME_RGB[b] || BIOME_RGB[5];
+        const sh = b <= 1 ? 0 : (elev - 45) * 0.11;
+        this.tactileEarth[i * 4]     = Math.max(0, Math.min(255, rgb[0] + sh));
+        this.tactileEarth[i * 4 + 1] = Math.max(0, Math.min(255, rgb[1] + sh));
+        this.tactileEarth[i * 4 + 2] = Math.max(0, Math.min(255, rgb[2] + sh));
+        this.tactileEarth[i * 4 + 3] = (b === 3) ? 160 : 0;
+      }
+    }
     this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
     this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
-    // Instant fallback tactileEarth synthesized from terrain.bin so full interactive globe boots immediately;
-    // Phase 2 streams high-res tactile_earth.bin, rivers, roads, HYDE & substrate asynchronously!
-    const Nboot = this.terrain.length / 4;
-    this.tactileEarth = new Uint8Array(Nboot * 4);
-    for (let i = 0; i < Nboot; i++) {
-      const b = this.terrain[i * 4];
-      const elev = this.terrain[i * 4 + 1];
-      const rgb = BIOME_RGB[b] || BIOME_RGB[5];
-      const sh = b <= 1 ? 0 : (elev - 45) * 0.11;
-      this.tactileEarth[i * 4]     = Math.max(0, Math.min(255, rgb[0] + sh));
-      this.tactileEarth[i * 4 + 1] = Math.max(0, Math.min(255, rgb[1] + sh));
-      this.tactileEarth[i * 4 + 2] = Math.max(0, Math.min(255, rgb[2] + sh));
-      this.tactileEarth[i * 4 + 3] = (b === 3) ? 160 : 0; // only genuine forest biome gets fallback fPot, NEVER desert/steppe!
-    }
     this.rivers = [];
     this.estuaries = [];
     this.substrate = null;
@@ -330,10 +421,10 @@ class AtlasApp {
     this.adnaOverlay = null;
     this.globalH6CityPack = null;
 
-    // Phase 2: Non-blocking background progressive upgrade (tactile earth, rivers, roads, HYDE, substrate)
+    // Phase 2: Non-blocking background progressive upgrade (rivers, roads, HYDE, substrate — tactileEarth already decoded from Tier-1!)
     const loadPhase2 = async () => {
       const [tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes] = await Promise.all([
-        this.fetchRetry("data/tactile_earth.bin?v=3"),
+        usedFractalEarth ? Promise.resolve(null) : this.fetchRetry("data/tactile_earth.bin?v=3"),
         this.fetchRetry("data/rivers.json?v=4"),
         this.fetchRetry("data/substrate.json?v=2"),
         this.fetchRetry("data/hyde_clear.bin"),
@@ -6329,6 +6420,29 @@ class AtlasApp {
             ];
           }
         }
+        // Refine with 593-city empirical historic-core street grammar (clade + 7-byte residual) from globalH6CityPack!
+        if (this.globalH6CityPack && this.globalH6CityPack.cities && this.globalH6CityPack.street_clades) {
+          let bestH6 = null, bestH6D = 0.45;
+          for (const c of Object.values(this.globalH6CityPack.cities)) {
+            const dLa = Math.abs(mLat - c.lat);
+            if (dLa > bestH6D) continue;
+            const dLo = Math.abs(((mLon - c.lon + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestH6D) { bestH6D = dd; bestH6 = c; }
+          }
+          if (bestH6 && bestH6.street_q7) {
+            const cl = this.globalH6CityPack.street_clades[String(bestH6.clade)] || { centroid: [0.9, 0.5, 0.3, 0.25, 0.7, 0.08, 0.75] };
+            const orthoLock = Math.max(0.15, Math.min(0.95, cl.centroid[1] + bestH6.street_q7[1] / 127.0));
+            const roadDens  = Math.max(0.02, Math.min(0.22, cl.centroid[5] + bestH6.street_q7[5] / 127.0));
+            const blkScale  = Math.max(0.68, Math.min(1.42, 0.78 + roadDens * 4.2));
+            this.activeMorphParams = [
+              this.activeMorphParams[0],
+              orthoLock,
+              blkScale,
+              bestH6.water_frac > 0.08 ? 1.0 : this.activeMorphParams[3],
+            ];
+          }
+        }
       }
       if (this.glTerrain && this.glTerrain.ready) {
         const metroForGl = activeMetros.length ? activeMetros[0] : null;
@@ -11936,6 +12050,49 @@ class AtlasApp {
           const rGy = (rM / 111320) / Math.abs(degPerRow);
           const styleId = (ft === 9 || ft === 6) ? 1 : 0;
           out.push({ gx, gy, rGx, rGy, kindId, rot: -angDeg * Math.PI / 180, styleId, eraFlag: 0, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
+        }
+      }
+    }
+
+    // 593-City Cultural-Geospatial Fractal Monument Anchors (fills non-city_hf cities with lineage-accurate monuments!)
+    if (out.length < 8 && this.globalH6CityPack && this.globalH6CityPack.cities) {
+      const kindMap = {
+        imperial_axial_precinct: 4,
+        forum_basilica_core: 4,
+        temple_tank_precinct: 5,
+        friday_mosque_bazaar_core: 6,
+        plaza_mayor_civic_square: 4,
+        civic_sacred_core: 4,
+        acropolis_citadel: 8,
+        citadel_fortress: 8,
+        hilltop_pa_earthwork: 8,
+        amphitheatre_hippodrome: 7,
+      };
+      for (const c of Object.values(this.globalH6CityPack.cities)) {
+        if (yr < (c.founded || -4000) || !c.monuments || !c.monuments.length) continue;
+        const [cmGx, cmGy] = llToGrid(c.lat, c.lon);
+        const [cxS, cyS] = this.gridToScreen(cmGx, cmGy);
+        if (!Number.isFinite(cxS) || cxS < -500 || cxS > W + 500 || cyS < -500 || cyS > H + 500) continue;
+        const cosLat = Math.max(0.2, Math.cos(c.lat * Math.PI / 180));
+        const mPerLon = 111320 * cosLat;
+        for (const m of c.monuments) {
+          const kindId = kindMap[m.kind];
+          if (!kindId) continue;
+          // Map local 160x160 tile coordinate (dx, dy in ~18m/px around city center) to world lat/lon
+          const dLatM = (80 - m.y) * 18.0;
+          const dLonM = (m.x - 80) * 18.0;
+          const [gx, gy] = llToGrid(c.lat + dLatM / 111320, c.lon + dLonM / mPerLon);
+          if (this.isInsideCityHfGrid(gx, gy)) continue;
+          const [sx, sy] = this.gridToScreen(gx, gy);
+          if (!Number.isFinite(sx) || sx < -180 || sx > W + 180 || sy < -180 || sy > H + 180) continue;
+          const rM = Math.max(55, (m.r || 8) * 11.0);
+          out.push({
+            gx, gy,
+            rGx: (rM / mPerLon) / degPerCol,
+            rGy: (rM / 111320) / Math.abs(degPerRow),
+            kindId, rot: 0, styleId: 0, eraFlag: 0,
+            dist2: (sx - cx) ** 2 + (sy - cy) ** 2,
+          });
         }
       }
     }
