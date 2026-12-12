@@ -1248,8 +1248,9 @@
       float targetFreq = clamp(zoom / 21.0, 18.0, 96.0 * blkScaleMul);
       float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
-      bool isCommQ = (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
-      vec3 hfCol = shadeProcHeightfield(gPos, dAng, freqS, uPot, regSt, isAmer, false, isCommQ, curYear);
+      bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.115, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.068)) < 1.0);
+      bool isCommQ = !isParisQ && (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
+      vec3 hfCol = shadeProcHeightfield(gPos, isParisQ ? 0.24 : dAng, freqS, uPot, regSt, isAmer, isParisQ, isCommQ, curYear);
       // Soft feather into countryside at town fringes (uPot < 0.28) so regional towns blend organically into pastures!
       float fringeFade = smoothstep(0.02, 0.28, uPot);
       return mix(bgCol, hfCol, (clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis)) * fringeFade);
@@ -2261,6 +2262,18 @@
 
         bool isAmer = (lonHere < -30.0) || isOceania;
         col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+        // Carve iconic Paris grand parks cleanly in the urban_epoch path too (Champ de Mars, Tuileries, Luxembourg, Bois de Boulogne & Vincennes!)
+        if (uCurYear >= 1650.0 && length(vec2((lonHere - 2.345) / 0.125, (latHere - 48.857) / 0.072)) < 1.0) {
+          bool pBoul = length(vec2((lonHere - 2.249) / 0.024, (latHere - 48.862) / 0.017)) < 1.0;
+          bool pVinc = length(vec2((lonHere - 2.433) / 0.028, (latHere - 48.828) / 0.015)) < 1.0;
+          bool pCham = length(vec2((lonHere - 2.298) / 0.0065, (latHere - 48.8555) / 0.0045)) < 1.0;
+          bool pTuil = length(vec2((lonHere - 2.327) / 0.0070, (latHere - 48.8635) / 0.0028)) < 1.0;
+          bool pLux  = length(vec2((lonHere - 2.337) / 0.0045, (latHere - 48.8465) / 0.0032)) < 1.0;
+          if (pBoul || pVinc || pCham || pTuil || pLux) {
+            float pGr = (fbm4 - 0.5) * 18.0 + (fbm5 - 0.5) * 12.0;
+            col = vec3(44.0 + pGr * 0.7, 76.0 + pGr, 38.0 + pGr * 0.6);
+          }
+        }
         // Legacy evalMacroStructure disabled (removed fake programmer-art urban boxes!)
       }
     }
