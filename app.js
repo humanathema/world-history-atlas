@@ -347,6 +347,12 @@ class AtlasApp {
       canGunzip ? this.fetchRetry("data/earth_fractal_t1.bin.gz?v=1") : this.fetchRetry("data/terrain.bin?v=4"),
     ]);
     this.world = await worldRes.json();
+    // Strip trailing dataset disambiguation suffixes like "Apulum (2)" cleanly across all city nodes
+    if (this.world && this.world.nodes) {
+      for (const nd of this.world.nodes) {
+        if (nd.name && /\s*\(\d+\)$/.test(nd.name)) nd.name = nd.name.replace(/\s*\(\d+\)$/, "");
+      }
+    }
     // Fix Qin/Han CHGIS county seats (ending in 'Xian'/'Houguo') that had placeholder fy=-2500,
     // and attach authentic era-updating name timelines for major Chinese cities (Beijing, Nanjing, Shanghai, etc.)!
     const CN_MAJOR_NT = {
@@ -6287,7 +6293,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v314 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v315 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7398,7 +7404,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v314 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v315 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)

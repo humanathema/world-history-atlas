@@ -241,57 +241,72 @@
     return mix(0.66, 0.77, smoothstep(1880.0, 1950.0, yr));
   }
 
-  // Fast O(1) GPU 8-Clade 2.5D Canopy Evaluator (zero nested loops / zero atan/pow -> ~10x faster at high zoom!)
-  float evalFloraCrownFast(vec2 fp, float aspect, float porosity) {
+  // 2-Layer Rotated Organic Fractal Canopy Evaluator (ZERO square-grid alignment, overlapping interlocking crowns, clade-specific foliage!)
+  float evalFloraCrownLayer(vec2 fp, float aspect, float porosity, int seedOff) {
     vec2 cell = floor(fp);
     vec2 f = fract(fp) - 0.5;
-    float occ = hash2(int(cell.x), int(cell.y), 719);
+    float occ = hash2(int(cell.x), int(cell.y), 719 + seedOff);
     if (occ < porosity) return 0.0;
-    vec2 jit = vec2(hash2(int(cell.x), int(cell.y), 701) - 0.5, hash2(int(cell.x), int(cell.y), 709) - 0.5) * 0.42;
-    float r = 0.46 + 0.14 * hash2(int(cell.x), int(cell.y), 727);
-    float u = clamp(1.0 - length(f - jit) / r, 0.0, 1.0);
+    vec2 jit = vec2(hash2(int(cell.x), int(cell.y), 701 + seedOff) - 0.5, hash2(int(cell.x), int(cell.y), 709 + seedOff) - 0.5) * 0.62;
+    float r = 0.44 + 0.18 * hash2(int(cell.x), int(cell.y), 727 + seedOff);
+    vec2 d = f - jit;
+    // Organic lobed crown edge (breaks perfect circles into natural branched foliage!)
+    float ang = atan(d.y, d.x);
+    float lobe = 1.0 + 0.14 * sin(ang * 5.0 + occ * 19.0) + 0.08 * cos(ang * 3.0 - occ * 11.0);
+    float u = clamp(1.0 - length(d) / (r * lobe), 0.0, 1.0);
     return (aspect > 1.3) ? (u * u) : ((aspect < 0.65) ? sqrt(u) : (u * (1.35 - 0.35 * u)));
   }
 
+  float evalFloraCrownFast(vec2 fp, float aspect, float porosity) {
+    // Layer A + 37-deg rotated offset Layer B -> completely eliminates square grid & gaps!
+    float hA = evalFloraCrownLayer(fp, aspect, porosity, 0);
+    vec2 fpB = vec2(fp.x * 0.7986 - fp.y * 0.6018, fp.x * 0.6018 + fp.y * 0.7986) * 1.13 + vec2(3.7, 5.1);
+    float hB = evalFloraCrownLayer(fpB, aspect, porosity * 0.85, 97);
+    return max(hA, hB * 0.94);
+  }
+
   vec3 shadeFloraCanopy25D(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
-    // 1. Macro scale (<45x): preserve 100% of the iconic original vibrant emerald pixel-art forest palette!
+    // 1. Macro scale: preserve vibrant tactile emerald pixel-art forest palette with ZERO 1px aliasing spackle!
     vec3 origFCol = (roughBi > 44.0 || elevBi > 46.0)
-      ? vec3(18.0 + crownN * 0.48 + shade * 0.28, 48.0 + crownN * 0.68 + shade * 0.36, 26.0 + crownN * 0.40 + shade * 0.22)
-      : vec3(38.0 + crownN * 0.70 + shade * 0.32, 68.0 + crownN * 0.88 + shade * 0.42, 34.0 + crownN * 0.50 + shade * 0.25);
-    if (uZoom < 45.0) return clamp(origFCol, 0.0, 255.0);
+      ? vec3(18.0 + crownN * 0.44 + shade * 0.28, 48.0 + crownN * 0.62 + shade * 0.36, 26.0 + crownN * 0.36 + shade * 0.22)
+      : vec3(38.0 + crownN * 0.62 + shade * 0.32, 68.0 + crownN * 0.78 + shade * 0.42, 34.0 + crownN * 0.44 + shade * 0.25);
+    if (uZoom < 140.0) return clamp(origFCol, 0.0, 255.0);
 
     vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
-    float aspect = 0.95, porosity = 0.12, shM = 0.70, cellScale = 1.0;
+    float aspect = 0.95, porosity = 0.08, shM = 0.72, cellScale = 1.0;
     if (lon >= 140.0 && lat <= -22.0) {
       cHi = vec3(56.0, 88.0, 44.0); cLo = vec3(24.0, 50.0, 26.0);
-      aspect = 1.18; porosity = 0.05; shM = 0.66; cellScale = 0.95;
+      aspect = 1.18; porosity = 0.04; shM = 0.68; cellScale = 0.95;
     } else if (lat >= 55.0 || lat <= -50.0 || (elevBi > 62.0 && abs(lat) > 32.0)) {
       cHi = vec3(44.0, 76.0, 46.0); cLo = vec3(20.0, 44.0, 28.0);
-      aspect = 1.85; porosity = 0.18; shM = 0.66; cellScale = 0.72;
+      aspect = 1.85; porosity = 0.14; shM = 0.68; cellScale = 0.72;
     } else if (abs(lat) <= 18.0 && fPot >= 0.45) {
       cHi = vec3(54.0, 98.0, 44.0); cLo = vec3(22.0, 58.0, 26.0);
-      aspect = 0.86; porosity = 0.02; shM = 0.66; cellScale = 1.22;
+      aspect = 0.86; porosity = 0.02; shM = 0.68; cellScale = 1.22;
     } else if (lon >= -12.0 && lon <= 38.0 && lat >= 32.0 && lat <= 44.5) {
       cHi = vec3(74.0, 96.0, 54.0); cLo = vec3(38.0, 60.0, 34.0);
-      aspect = 0.74; porosity = 0.30; shM = 0.74; cellScale = 0.82;
+      aspect = 0.74; porosity = 0.24; shM = 0.76; cellScale = 0.82;
     }
-    float tFreq = (uZoom >= 550.0 ? 340.0 : (uZoom >= 160.0 ? 165.0 : 82.0)) / cellScale;
+    // Scale crown frequency smoothly with zoom (up to 2800 at 32000x!) so trees NEVER blow up into giant flat blobs OR alias into 1px spackle!
+    float tFreq = clamp(uZoom * 0.11, 140.0, 2800.0) / cellScale;
     vec2 fp = vec2(gx, gy) * tFreq;
     float hC  = evalFloraCrownFast(fp, aspect, porosity);
-    float hNW = evalFloraCrownFast(fp - vec2(0.32, 0.32), aspect, porosity);
-    float zoomBlend = smoothstep(45.0, 140.0, uZoom);
+    float hNW = evalFloraCrownFast(fp - vec2(0.26, 0.26), aspect, porosity);
+    float leafN = (sNoise(gx, gy, tFreq * 2.8, 313) - 0.5) * 16.0;
+    float zoomBlend = smoothstep(140.0, 420.0, uZoom);
     vec3 microCol = origFCol;
-    if (hC > 0.08) {
-      vec3 domeCol = mix(cLo, cHi, clamp(hC, 0.0, 1.0));
-      float lit = clamp((hC - hNW) * 26.0, -18.0, 18.0);
+    if (hC > 0.06) {
+      vec3 domeCol = mix(cLo, cHi, clamp(hC, 0.0, 1.0)) + vec3(leafN * 0.7, leafN, leafN * 0.55);
+      float lit = clamp((hC - hNW) * 28.0, -20.0, 20.0);
       domeCol += vec3(lit, lit * 0.96, lit * 0.82);
-      if (hNW > hC + 0.22) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+      if (hNW > hC + 0.20) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
       microCol = domeCol;
     } else {
-      microCol = baseCol;
-      if (hNW > 0.24) microCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+      // Shaded woodland understory (never bright bare-ground square voids!)
+      microCol = mix(baseCol * 0.82, cLo * 0.88, 0.55);
+      if (hNW > 0.20) microCol *= vec3(shM, shM, min(1.0, shM + 0.03));
     }
-    return clamp(mix(origFCol, microCol, zoomBlend * 0.80), 0.0, 255.0);
+    return clamp(mix(origFCol, microCol, zoomBlend * 0.82), 0.0, 255.0);
   }
 
   // Coordinate-seeded fractal desert dune ripples & mountain rock strata at micro zoom (>= 60x)
@@ -315,10 +330,10 @@
     return col;
   }
 
-  // H6-Fauna Micro-Scale 2.5D Herd / Pasture Flock Evaluator (zoom >= 140x, 1-2px scale-honest dots + SE shadow!)
+  // H6-Fauna Micro-Scale 2.5D Herd / Pasture Flock Evaluator (zoom >= 140x, scale-honest 1-2px dots + SE shadow!)
   vec3 applyMicroFauna25D(vec3 col, float gx, float gy, float lon, float lat, float elevBi, float roughBi, bool isForested, float hClear, float yr) {
     if (uZoom < 140.0 || isForested || elevBi > 64.0 || roughBi > 46.0) return col;
-    float fFreq = uZoom >= 600.0 ? 520.0 : 260.0;
+    float fFreq = clamp(uZoom * 0.45, 240.0, 4800.0);
     vec2 fp = vec2(gx, gy) * fFreq;
     ivec2 cell = ivec2(floor(fp / 14.0));
     // Sparse herd centers (~1 in 12 macro-cells) so wildlife reads as genuine localized herds, never uniform noise!
@@ -1683,6 +1698,9 @@
         fy
       ) * 0.5;
 
+      // Gate anisotropic ridge stripes strictly to real mountains (elevBi > 35 && roughBi > 38) -> kills flat-pasture corduroy streaks & smokey forest smears!
+      float mtnAnisoGate = smoothstep(30.0, 52.0, elevBi) * smoothstep(32.0, 56.0, roughBi);
+      anisoBi *= mtnAnisoGate;
       if (anisoBi > 0.04) {
         float cT = cos(strike), sT = sin(strike);
         float stretch = 1.0 + anisoBi * 3.4;
@@ -1783,12 +1801,15 @@
         float depth = smoothstep(0.0, 0.44, fVal - locCut);
         float crown = ((fbm3 - 0.5) * 18.0 + (fbm2 - 0.5) * 12.0 + (fbm4 - 0.5) * 14.0 + (fbm5 - 0.5) * 12.0 + (fbm6 - 0.5) * 10.0) * macroGrain;
         vec3 fCol = shadeFloraCanopy25D(gx, gy, lonHere, latHere, elevBi, roughBi, fPot, crown, shade + microSlope * 0.65, col);
-        if (elevBi > 135.0) {
+        // Smooth fractal alpine treeline & snowline (ZERO hard mustard-yellow polygon edges!)
+        float elevWarp = elevBi + (fbm1 - 0.5) * 18.0 + (fbm2 - 0.5) * 10.0 + (fbm3 - 0.5) * 5.0;
+        if (elevWarp > 92.0) {
+          vec3 subAlp = vec3(92.0 + crown * 0.4 + shade * 0.30, 102.0 + crown * 0.45 + shade * 0.30, 56.0 + crown * 0.25);
           vec3 alpRock = vec3(132.0 + shade * 0.7 + rockCragBoost, 134.0 + shade * 0.7 + rockCragBoost, 130.0 + shade * 0.7 + rockCragBoost);
           vec3 alpSnow = vec3(222.0 + shade * 0.35, 228.0 + shade * 0.35, 236.0 + shade * 0.25);
-          fCol = mix(alpRock, alpSnow, clamp((elevBi - 145.0) / 38.0, 0.0, 1.0));
-        } else if (elevBi > 98.0) {
-          fCol = vec3(114.0 + crown * 0.4 + shade * 0.28, 108.0 + crown * 0.4 + shade * 0.28, 58.0 + crown * 0.25);
+          fCol = mix(fCol, subAlp, smoothstep(92.0, 118.0, elevWarp));
+          fCol = mix(fCol, alpRock, smoothstep(122.0, 148.0, elevWarp));
+          fCol = mix(fCol, alpSnow, smoothstep(144.0, 176.0, elevWarp));
         }
         col = mix(col, fCol, 0.22 + 0.74 * depth);
       } else {
