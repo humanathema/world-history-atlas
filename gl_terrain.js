@@ -1242,9 +1242,9 @@
     vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
                 : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
 
-    // At street-footprint zoom (z >= 115x), switch straight to clean street-aligned heightfield (eliminates jagged Voronoi polygons!)
-    if (zoom >= 115.0) {
-      float fpVis = clamp((zoom - 115.0) / 110.0, 0.0, 1.0);
+    // At regional/city zoom (z >= 65x), switch straight to clean street-aligned heightfield (keeps NZ regional towns crisp instead of fuzzy grey blobs!)
+    if (zoom >= 65.0) {
+      float fpVis = clamp((zoom - 65.0) / 80.0, 0.0, 1.0);
       float targetFreq = clamp(zoom / 21.0, 18.0, 96.0 * blkScaleMul);
       float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
@@ -2248,8 +2248,10 @@
       float ridgeSup = ridgeH * 18.0;
       float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * (11.5 * townScale) + (fbm3 - 0.5) * 2.4;
 
-      if (epBi > 2.0 && epOrg >= eraCut) {
-        float uPot = clamp((epOrg - eraCut) / 16.0, 0.0, 1.0);
+      // Strict real-city threshold (epBi > 16.0 & epOrg >= max(eraCut, 24.0)): eliminates fake grey urbanisation across rural Europe while keeping real cities & NZ towns crisp!
+      float effEraCut = max(eraCut, 24.0);
+      if (epBi > 16.0 && epOrg >= effEraCut) {
+        float uPot = clamp((epOrg - effEraCut) / 16.0, 0.0, 1.0);
         // Core lock so dense downtowns (Manhattan/London/Paris/Rome/Nanchang) stay solid & unmistakable
         if (epBi >= 28.0) uPot = max(uPot, clamp((epBi - 22.0) / 14.0, 0.58, 0.96));
 
