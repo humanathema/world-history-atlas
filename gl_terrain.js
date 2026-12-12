@@ -1342,7 +1342,9 @@
           float coreDistH = length((gc - uMetroPop.zw) / max(mHalfH, vec2(1e-4)));
           float qClH = sNoise(gc.x * 16.0, gc.y * 16.0, 1.0, 811) * 0.14 + sNoise(gc.x * 42.0, gc.y * 42.0, 1.0, 829) * 0.08;
           float histPotH = clamp((1.0 - coreDistH * 0.92) * 0.62 + mdH.r * 0.24 + mdH.g * 0.22 + (qClH - 0.11) * 1.15, 0.0, 1.0);
-          if (mdH.b < 0.48 && mdH.r > 0.20 && curFracH > 0.005 && histPotH >= mdCutH) urbD = clamp((mdH.r - 0.18) / 0.74, 0.0, 1.0);
+          float roadCutH = mix(0.38, 0.56, smoothstep(260.0, 2000.0, uZoom));
+          bool onRoadH = (mdH.g > roadCutH) && (uCurYear >= 1950.0 || coreDistH < 0.30);
+          if (!onRoadH && mdH.b < 0.48 && mdH.r > 0.20 && curFracH > 0.005 && histPotH >= mdCutH) urbD = clamp((mdH.r - 0.18) / 0.74, 0.0, 1.0);
         }
       } else if (uHasUrbanEpoch == 1) {
         uint eb = fetchEpochByte(int(floor(gc.x * 4.0)), int(floor(gc.y * 4.0)), int(uGridDims.x) * 4, int(uGridDims.y) * 4);
@@ -1363,7 +1365,7 @@
         float gridH = clamp(uMorphParams.y, 0.0, 1.0);
         float dAngH = mix(randAH, uMorphParams.x, smoothstep(0.45, 0.85, gridH));
         float blkM = clamp(uMorphParams.z, 0.65, 1.45);
-        vec2 freqH = vec2(110.0 * blkM) * ((gridH > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 0.58) : vec2(1.0, 1.0));
+        vec2 freqH = vec2(270.0 * blkM) * ((gridH > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 0.58) : vec2(1.0, 1.0));
         int mH; float lhH;
         float hfVal = evalProcHfVal(gc, dAngH, freqH, urbD, regStH, isAmerH, isParisH, false, uCurYear, mH, lhH);
         if (hfVal > 0.5) {
@@ -1592,10 +1594,11 @@
       float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
       float wave = (fbm2 - 0.5) * 4.0 + (fbm5 - 0.5) * 3.0;
       vec3 sea = clamp(vec3(22.0 + shelf * 14.0 + wave, 46.0 + shelf * 24.0 + wave, 78.0 + shelf * 20.0 + wave), 0.0, 255.0);
-      if (inMetroDens && mdPx.g > 0.30 && uCurYear >= 1800.0 && uZoom >= 90.0 && mdEdgeFade > 0.1) {
-        float brStr = smoothstep(0.30, 0.56, mdPx.g);
-        vec3 brCol = uCurYear >= 1900.0 ? vec3(198.0, 194.0, 184.0) : vec3(212.0, 200.0, 168.0);
-        sea = mix(sea, brCol, brStr * 0.92 * mdEdgeFade);
+      float brCut = mix(0.32, 0.58, smoothstep(260.0, 2000.0, uZoom));
+      if (inMetroDens && mdPx.g > brCut && uCurYear >= 1800.0 && uZoom >= 90.0 && mdEdgeFade > 0.1) {
+        float brStr = smoothstep(brCut, min(0.95, brCut + 0.18), mdPx.g);
+        vec3 brCol = uCurYear >= 1900.0 ? vec3(186.0, 182.0, 174.0) : vec3(208.0, 196.0, 166.0);
+        sea = mix(sea, brCol, brStr * 0.94 * mdEdgeFade);
       }
       outColor = vec4(sea / 255.0, 1.0);
       return;
@@ -2017,7 +2020,9 @@
                        + sNoise(gx * 42.0, gy * 42.0, 1.0, 829) * 0.08;
         float histPot = clamp((1.0 - coreDist * 0.92) * 0.62 + mdDens * 0.24 + mdRoad * 0.22 + (qCluster - 0.11) * 1.15, 0.0, 1.0);
         // Era-gate 20th-century outer orbital motorways (e.g. Rome GRA, London M25) to >= 1950 CE!
-        bool allowRoad = (mdRoad > 0.34) && (uCurYear >= 1950.0 || coreDist < 0.30);
+        // Tighten road corridor threshold at street zoom so 150m metro_density texels stay crisp avenues without buildings poking through!
+        float roadCut = mix(0.34, 0.56, smoothstep(260.0, 2000.0, uZoom));
+        bool allowRoad = (mdRoad > roadCut) && (uCurYear >= 1950.0 || coreDist < 0.30);
         bool mdIsLiving = (curFrac > 0.005) && (histPot >= mdCut) && (mdDens > 0.14 || allowRoad);
         bool mdIsRuin   = !mdIsLiving && (peakFrac > curFrac + 0.04) && (histPot >= mdPkCut) && (mdDens > 0.18 || allowRoad);
         if (mdEdgeFade > 0.85 && (mdIsLiving || mdIsRuin)) handledByMetroDens = true;
@@ -2150,13 +2155,14 @@
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
-          // Real 190m OSM Horizontal & Radial Corridors (outer orbital motorways era-gated to >= 1950 CE!)
+          // Real OSM Horizontal & Radial Corridors — clean solid road surface with zero buildings poking through!
           if (allowRoad) {
-            float rStr = clamp((mdRoad - 0.34) / 0.62, 0.0, 1.0);
+            float rStr = smoothstep(roadCut, min(0.96, roadCut + 0.16), mdRoad);
             vec3 rCol = (uCurYear >= 1900.0
-              ? mix(vec3(162.0, 158.0, 146.0), vec3(198.0, 192.0, 178.0), rStr)
-              : mix(vec3(184.0, 172.0, 144.0), vec3(212.0, 200.0, 166.0), rStr)) + vec3(gr * 0.4);
-            col = mix(col, rCol, (0.34 + rStr * 0.44) * mdEdgeFade);
+              ? mix(vec3(156.0, 152.0, 142.0), vec3(186.0, 182.0, 172.0), rStr)
+              : mix(vec3(184.0, 172.0, 144.0), vec3(210.0, 198.0, 166.0), rStr)) + vec3(gr * 0.35);
+            float rCov = (uZoom >= 260.0 ? mix(0.65, 0.96, rStr) : (0.34 + rStr * 0.44)) * mdEdgeFade;
+            col = mix(col, rCol, rCov);
           }
         } else if (mdDens < 0.10 && mdRoad < 0.20 && coreDist < 0.45 && mdEdgeFade > 0.80) {
           // Deepen ONLY inner-city parks (Central Park, Hyde Park) — NEVER darken the rural countryside box border!
