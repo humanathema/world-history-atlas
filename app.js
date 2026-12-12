@@ -3351,7 +3351,8 @@ class AtlasApp {
 
       // 0a-2. Stitched Connected Natural Earth 10m Railroads/Highways: SINGLE UNIFIED network from macro (1.0x) -> regional (180x),
       //       so zooming 2x -> 6x -> 10x -> 40x is a continuous topological refinement with ZERO disappearing 8-way overlay!
-      if (this.modernTransport && z >= 0.4 && z < 600.0 && this.netWeight > 0.05) {
+      // Fade out coarse straight-line macro rail/highway spokes before city-street zoom (z < 65x -> never slash across Paris/London!)
+      if (this.modernTransport && z >= 0.4 && z < 65.0 && this.netWeight > 0.05) {
         const curYrM = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
         if (curYrM >= 1845) {
           const polPixM = this.curPolGrid;
@@ -12826,6 +12827,8 @@ class AtlasApp {
   }
 
   drawLivingTowns(ctx, W, H) {
+    // Legacy schematic town plans & fake circling farmland fillRects disabled (replaced by WebGL 2.5D heightfields & Earth fractal!)
+    return;
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
     const tSec = performance.now() * 0.001;
     // Scale town blueprint strictly linearly with map zoom so it matches the exact dispSz urban footprint!

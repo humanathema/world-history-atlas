@@ -1242,9 +1242,9 @@
     vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
                 : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
 
-    // At street-footprint zoom (z >= 210x), lock block frequency to screen-readable octaves (~20-32px per block -> ZERO TV static!)
-    if (zoom >= 210.0) {
-      float fpVis = clamp((zoom - 210.0) / 140.0, 0.0, 1.0);
+    // At street-footprint zoom (z >= 115x), switch straight to clean street-aligned heightfield (eliminates jagged Voronoi polygons!)
+    if (zoom >= 115.0) {
+      float fpVis = clamp((zoom - 115.0) / 110.0, 0.0, 1.0);
       float targetFreq = clamp(zoom / 21.0, 18.0, 96.0 * blkScaleMul);
       float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
@@ -1256,8 +1256,8 @@
       return mix(bgCol, hfCol, (clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis)) * fringeFade);
     }
 
-    // Decisive street layout: either razor-straight orthogonal grid (jit=0.0) OR true irregular Voronoi (jit=0.84), never wobbly middle!
-    float localJitter = (isAmer || gridnessG > 0.62) ? 0.0 : 0.84;
+    // Soft, coherent street blocks (no jagged cracked-mud Voronoi jitter=0.84!)
+    float localJitter = (isAmer || gridnessG > 0.62) ? 0.0 : 0.24;
 
     vec2 bPos = rotG * blkScale * aspect;
     vec4 vMic = voronoiBlock(bPos, localJitter);
