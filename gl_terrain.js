@@ -1050,14 +1050,22 @@
     vec2 qPos = (floor(uvM * qFreq) + 0.5) / qFreq;
     ivec2 qid = ivec2(floor(uvM * qFreq));
 
-    float parkF = clamp(parkTreeF * 1.25 - urbanF * 0.22, 0.0, 1.0);
-    bool isComm = dnaComm || (v4W < 0.10 && curYear >= 1900.0 && urbanF > 0.88 && sNoise(qPos.x * 160.0, qPos.y * 160.0, 1.0, 811) > 0.68 && parkF < 0.20);
+    // 1. Exact v4 base ground medium + real parks (NEVER let urbanF wipe out real OSM parks!)
+    float parkF = clamp(parkTreeF * 1.35, 0.0, 1.0);
+    bool isRealPark = (v4W > 0.10) && (parkTreeF > 0.34) && !dnaComm && !dnaArt && !dnaRail;
+    bool isComm = dnaComm || (v4W < 0.10 && curYear >= 1900.0 && urbanF > 0.90 && sNoise(qPos.x * 160.0, qPos.y * 160.0, 1.0, 811) > 0.72 && parkF < 0.20);
 
-    // 1. Exact v4 base ground medium: soft olive grass <-> warm grey concrete + macro variation
-    float urbConc = clamp(urbanF * 0.54 + (isComm ? 0.58 : 0.0) - parkF * 1.35, 0.0, 0.90);
-    vec3 grassRgb = vec3(74.0, 90.0, 52.0);
-    vec3 concRgb  = vec3(134.0, 134.0, 132.0);
-    vec3 col = mix(grassRgb, concRgb, urbConc) + vec3((fbm2 - 0.5) * 18.0);
+    // Anti-aliased micro-detail blend: at 150x-450x (1 px = 30-90m), show cohesive tapestry (ZERO salt-and-pepper static!);
+    // resolve individual 17m house roofs & tree tufts smoothly as zoom increases past 450x!
+    float microVis = smoothstep(260.0, 720.0, zoom);
+
+    // Cohesive regional/v4 base residential tone (exact mean of v4 slate + muted-red roofs + dark-olive canopy!)
+    bool isOceaniaV4 = (lonV4 >= 110.0 && latM <= -10.0);
+    vec3 resMean = (curYear >= 1880.0 && isOceaniaV4)
+      ? mix(vec3(112.0, 112.0, 106.0), vec3(136.0, 106.0, 94.0), clamp(redProb, 0.15, 0.65))
+      : mix(subregionalEraRoofColor(gPos, regSt, 0, curYear), subregionalEraRoofColor(gPos, regSt, 1, curYear), 0.5);
+    vec3 parkCol = vec3(52.0, 80.0, 40.0) + vec3((fbm2 - 0.5) * 18.0);
+    vec3 col = isRealPark ? parkCol : mix(parkCol, resMean + vec3((fbm2 - 0.5) * 16.0), clamp(urbanF * 0.92 - parkF * 0.65 + 0.18, 0.0, 1.0));
 
     // 2. Braided river shingle / pale sand gravel bars from real v4 mask
     if (dnaShingle) {
@@ -1065,84 +1073,81 @@
       return mix(bgCol, clamp(col, 0.0, 255.0), 0.92);
     }
 
-    // 3. Real OSM major streets, railway & subdued true-scale hairline residential lanes (~100m blocks!)
+    // 3. Real OSM major streets, railway & subdued residential lanes
     vec2 t2P = qPos * (58.0 * blkM);
     vec2 t2F = fract(t2P);
-    float t2W = clamp(0.75 * uPixStep / max(zoom / (58.0 * blkM), 1.0), 0.014, 0.040);
-    bool onT2 = (v4W < 0.25) && (t2F.x < t2W || t2F.y < t2W) && (urbanF > 0.36) && (parkF < 0.42);
+    float t2W = clamp(0.70 * uPixStep / max(zoom / (58.0 * blkM), 1.0), 0.012, 0.036);
+    bool onT2 = (v4W < 0.25) && (t2F.x < t2W || t2F.y < t2W) && (urbanF > 0.36) && !isRealPark;
 
     vec2 t3P = qPos * (220.0 * blkM);
     vec2 t3F = fract(t3P);
-    float t3W = clamp(0.60 * uPixStep / max(zoom / (220.0 * blkM), 1.0), 0.032, 0.075);
-    bool onT3 = dnaLocalSt || ((t3F.x < t3W || t3F.y < t3W) && (urbanF > 0.42) && (parkF < 0.35) && !isComm);
+    float t3W = clamp(0.55 * uPixStep / max(zoom / (220.0 * blkM), 1.0), 0.028, 0.068);
+    bool onT3 = dnaLocalSt || ((microVis > 0.15) && (t3F.x < t3W || t3F.y < t3W) && (urbanF > 0.42) && !isRealPark && !isComm);
 
-    if (onT3)   col = mix(col, vec3(112.0, 114.0, 110.0), 0.42);
-    if (onT2)   col = mix(col, vec3(124.0, 124.0, 120.0), 0.55);
-    if (dnaArt) col = mix(col, vec3(144.0, 142.0, 138.0), 0.72);
-    if (dnaRail) col = vec3(86.0, 80.0, 74.0);
+    if (onT3)    col = mix(col, vec3(106.0, 108.0, 104.0), dnaLocalSt ? 0.52 : (0.38 * microVis));
+    if (onT2)    col = mix(col, vec3(122.0, 122.0, 118.0), 0.52);
+    if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
+    if (dnaRail) col = vec3(88.0, 78.0, 68.0);
 
-    // 4. True-scale tightly packed v4 residential house footprints (~17m lots!)
+    // 4. Crisp solid CBD / commercial / industrial warehouse silver-white footprints (clean & cohesive at ALL zooms!)
     float H = 0.0;
-    vec2 lotP = qPos * (1250.0 * blkM);
-    vec2 lf = fract(lotP);
-    ivec2 lid = ivec2(floor(lotP));
-    float hLot = hash2(lid.x, lid.y, 613);
-    float hCol = hash2(lid.x, lid.y, 983);
-    bool inHouse = (lf.x > 0.14 && lf.x < 0.88 && lf.y > 0.16 && lf.y < 0.86)
-                && !dnaArt && !dnaRail && !onT2 && !onT3 && !isComm && (parkF < 0.42) && (urbanF > 0.22) && (hLot > 0.14);
-
-    if (inHouse) {
-      vec3 roofRgb;
-      bool isOceaniaV4 = (lonV4 >= 110.0 && latM <= -10.0);
-      if (curYear >= 1880.0 && isOceaniaV4) {
-        // Palmerston North / NZ / Australia palette strictly gated to Oceania!
-        roofRgb = (hCol > (1.0 - redProb)) ? vec3(150.0, 104.0, 90.0) : vec3(118.0, 116.0, 112.0);
-        roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 16.0);
-      } else {
-        roofRgb = subregionalEraRoofColor(gPos, regSt, hCol > 0.52 ? 1 : 0, curYear);
-        roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 14.0);
-      }
-      col = roofRgb;
-      H = 2.4 + hLot * 1.2;
-    }
-
-    // 5. Real CBD / commercial / industrial warehouse silver-white roofs (soft low relief!)
     if (isComm && !dnaArt && !dnaRail) {
-      vec2 cLotP = qPos * (480.0 * blkM);
-      vec2 clf = fract(cLotP);
-      ivec2 clid = ivec2(floor(cLotP));
-      float chId = hash2(clid.x, clid.y, 1129);
-      if (clf.x > 0.10 && clf.x < 0.92 && clf.y > 0.10 && clf.y < 0.92 && chId > 0.16) {
-        col = (chId > 0.48) ? vec3(208.0, 210.0, 208.0) : vec3(190.0, 192.0, 190.0);
-        H = 3.1;
+      vec3 cBase = vec3(198.0, 200.0, 198.0) + vec3((fbm3 - 0.5) * 16.0);
+      if (microVis > 0.10) {
+        vec2 cLotP = qPos * (480.0 * blkM);
+        vec2 clf = fract(cLotP);
+        ivec2 clid = ivec2(floor(cLotP));
+        float chId = hash2(clid.x, clid.y, 1129);
+        vec3 cMic = (clf.x > 0.08 && clf.x < 0.94 && clf.y > 0.08 && clf.y < 0.94)
+          ? ((chId > 0.48) ? vec3(212.0, 214.0, 212.0) : vec3(190.0, 192.0, 190.0))
+          : vec3(132.0, 134.0, 130.0);
+        cBase = mix(cBase, cMic, microVis);
+      }
+      col = cBase;
+      H = 3.1;
+    }
+
+    // 5. Fine-grained 17m residential house roofs & 14m dark-olive tree canopies (smoothly resolved as zoom >= 260x -> ZERO static!)
+    if (!isComm && !dnaArt && !dnaRail && microVis > 0.02) {
+      vec2 lotP = qPos * (1250.0 * blkM);
+      vec2 lf = fract(lotP);
+      ivec2 lid = ivec2(floor(lotP));
+      float hLot = hash2(lid.x, lid.y, 613);
+      float hCol = hash2(lid.x, lid.y, 983);
+      bool inHouse = !isRealPark && (lf.x > 0.14 && lf.x < 0.88 && lf.y > 0.16 && lf.y < 0.86)
+                  && !onT2 && !onT3 && (urbanF > 0.22) && (hLot > 0.14);
+
+      if (inHouse) {
+        vec3 roofRgb;
+        if (curYear >= 1880.0 && isOceaniaV4) {
+          roofRgb = (hCol > (1.0 - redProb)) ? vec3(150.0, 104.0, 90.0) : vec3(118.0, 116.0, 112.0);
+          roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 14.0);
+        } else {
+          roofRgb = subregionalEraRoofColor(gPos, regSt, hCol > 0.52 ? 1 : 0, curYear);
+          roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 12.0);
+        }
+        float litH = (lf.x < 0.34 || lf.y < 0.34) ? 9.0 : ((lf.x > 0.76 || lf.y > 0.76) ? -11.0 : 0.0);
+        roofRgb += vec3(litH, litH * 0.96, litH * 0.88);
+        col = mix(col, roofRgb, microVis);
+        H = 2.4 + hLot * 1.2;
+      } else {
+        vec2 trP = qPos * (1500.0 * blkM);
+        vec2 trF = fract(trP) - 0.5;
+        ivec2 trId = ivec2(floor(trP));
+        float tOcc = hash2(trId.x, trId.y, 719);
+        float tVar = hash2(trId.x, trId.y, 751);
+        float tThresh = clamp(parkTreeF * 1.65 + (isRealPark ? 0.45 : 0.12), 0.0, 0.94);
+        if (length(trF) < 0.49 && tOcc < tThresh) {
+          vec3 trCol = vec3(38.0, 56.0, 30.0) + vec3(tVar * 22.0);
+          col = mix(col, trCol, microVis);
+          H = 2.6 + 0.7 * tVar;
+        }
       }
     }
 
-    // 6. True-scale coordinate-seeded 2.5D tree canopies (~14m dark-olive tufts concentrated in real parks!)
-    vec2 trP = qPos * (1500.0 * blkM);
-    vec2 trF = fract(trP) - 0.5;
-    ivec2 trId = ivec2(floor(trP));
-    float tOcc = hash2(trId.x, trId.y, 719);
-    float tVar = hash2(trId.x, trId.y, 751);
-    float tThresh = clamp(parkTreeF * 1.55 + parkF * 0.55 + 0.12, 0.0, 0.94);
-    bool inTree = (length(trF) < 0.49) && (tOcc < tThresh) && !dnaArt && !dnaRail && !isComm && !inHouse;
-    if (inTree) {
-      col = vec3(38.0, 56.0, 30.0) + vec3(tVar * 24.0);
-      H = 2.6 + 0.7 * tVar;
-    }
-
-    // 7. Soft NW/SE 2.5D micro-relief & subtle shadow (exact v4 finish!)
-    float gr = (hash2(qid.x, qid.y, 19) - 0.5) * 12.0;
-    float lit = 0.0;
-    if (inHouse) {
-      lit = (lf.x < 0.34 || lf.y < 0.34) ? 9.0 : ((lf.x > 0.76 || lf.y > 0.76) ? -11.0 : 0.0);
-    } else if (inTree) {
-      lit = (trF.x + trF.y < -0.1) ? 7.0 : -7.0;
-    }
-    col += vec3(gr + lit, gr + lit * 0.96, gr * 0.85 + lit * 0.88);
-    if (H < 0.5 && !dnaArt && !dnaRail) {
-      col *= vec3(0.92, 0.92, 0.94);
-    }
+    // 6. Subtle grain (scaled down at mid-zoom so it never looks like TV static!)
+    float gr = (hash2(qid.x, qid.y, 19) - 0.5) * mix(5.0, 11.0, microVis);
+    col += vec3(gr, gr * 0.96, gr * 0.88);
     float cov = clamp(0.86 + uPot * 0.12, 0.0, 0.96) * smoothstep(0.02, 0.24, uPot);
     return mix(bgCol, clamp(col, 0.0, 255.0), cov);
   }
