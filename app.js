@@ -632,22 +632,21 @@ class AtlasApp {
       if (this._researchLoaded) return;
       this._researchLoaded = true;
       Promise.all([
-        optJson("data/houses_overlay.json?v=2"),
-        optJson("data/hinge_battles.json?v=2"),
+        optJson("data/houses_overlay.json?v=3"),
+        optJson("data/hinge_battles.json?v=3"),
         optJson("data/historical_layers.json?v=1"),
         optJson("data/live_posterior.json?v=1"),
         optJson("data/settlement_profiles.json?v=1"),
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
-        optJson("data/dark_window_battles.json?v=1"),
-        optJson("data/deep_genealogy_abc_posterior.json?v=1"),
+        optJson("data/dark_window_battles.json?v=2"),
         optJson("data/ancient_civilizations_inference.json?v=1"),
         optJson("data/global_settlement_morphology_dna.json?v=2"),
         optJson("data/transport_economy_network.json?v=1"),
         optJson("data/adna_constraints_overlay.json?v=1"),
         optJson("data/fauna_guilds_overlay.json?v=1"),
-      ]).then(([ho, hb, hl, lp, sp, cg, tp, pr, dwb, dga, aci, gmd, ten, adna, fau]) => {
+      ]).then(([ho, hb, hl, lp, sp, cg, tp, pr, dwb, aci, gmd, ten, adna, fau]) => {
         if (ho) this.housesOverlay = ho;
         if (hb) this.hingeBattles = hb.hinges;
         if (hl) this.historicalLayers = hl;
@@ -657,7 +656,6 @@ class AtlasApp {
         if (tp) this.textualPriors = tp;
         if (pr) this.prosopography = pr;
         if (dwb) this.darkBattles = dwb;
-        if (dga) this.deepGenealogyABC = dga;
         if (aci) this.ancientCivs = aci;
         if (gmd) {
           this.morphDNA = gmd;
@@ -6337,7 +6335,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v323 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v324 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7298,22 +7296,26 @@ class AtlasApp {
         ctx.fillStyle = "#fef08a";
         ctx.fillText(tag, sx + 7, sy - 5);
       }
-      // 5. High-Impact Hinge Battles (bottom-up discovered 200-yr butterfly hinges!)
+      // 5. Real Dated Wikidata Battles (2,085 deduplicated QIDs)
       if (this.hingeBattles) {
+        let drawnB = 0;
         for (const hb of this.hingeBattles) {
-          if (Math.abs(yrShow - hb.year) > 55) continue;
+          if (Math.abs(yrShow - hb.year) > 15) continue;
           const [sx, sy] = this.gridToScreen(hb.gx, hb.gy);
           if (!Number.isFinite(sx) || sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
-          ctx.strokeStyle = "rgba(244, 63, 94, 0.92)";
-          ctx.lineWidth = 1.8;
-          ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = "rgba(244, 63, 94, 0.88)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(sx, sy, 5.2, 0, Math.PI * 2); ctx.stroke();
           ctx.fillStyle = "rgba(244, 63, 94, 0.95)";
-          ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.fill();
-          const btag = `⚔ ${hb.node} (${hb.year}) · d200=${hb.d200}`;
-          ctx.fillStyle = "rgba(10, 12, 20, 0.88)";
-          ctx.fillText(btag, sx + 10, sy + 4);
-          ctx.fillStyle = "#fda4af";
-          ctx.fillText(btag, sx + 9, sy + 3);
+          ctx.beginPath(); ctx.arc(sx, sy, 2.4, 0, Math.PI * 2); ctx.fill();
+          if (this.zoom >= 2.8 && drawnB < 35) {
+            const btag = `⚔ ${hb.name || hb.node} (${hb.year < 0 ? Math.abs(hb.year) + " BCE" : hb.year})`;
+            ctx.fillStyle = "rgba(10, 12, 20, 0.88)";
+            ctx.fillText(btag, sx + 8, sy + 4);
+            ctx.fillStyle = "#fda4af";
+            ctx.fillText(btag, sx + 7, sy + 3);
+            drawnB++;
+          }
         }
       }
       ctx.restore();
@@ -7448,7 +7450,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v323 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v324 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -9907,21 +9909,8 @@ class AtlasApp {
       );
       if (nearDb) {
         html += `<div class="insp-badge">⚔ Dark-Window Inpainted Clash (~${formatYear(nearDb.year)})</div>`;
-        html += `<div class="insp-row"><span class="insp-k">Belligerents</span><span class="insp-v">${nearDb.belligerents}</span></div>`;
-        html += `<div class="insp-row"><span class="insp-k">Forces (90% CI)</span><span class="insp-v">${nearDb.forces_k}k (${nearDb.forces_ci90[0]}–${nearDb.forces_ci90[1]}k) · ${nearDb.chokepoint.replace(/_/g, " ")}</span></div>`;
-        html += `<div class="insp-row"><span class="insp-k">Chronicle Filter</span><span class="insp-v">P(occurred) ${Math.round(nearDb.p_occurred*100)}% · P(recorded) ${Math.round(nearDb.p_recorded*100)}%</span></div>`;
-      }
-    }
-    if (this.deepGenealogyABC && this.opts.meso) {
-      const hr = this.deepGenealogyABC.hierarchical_regional_abc;
-      if (hr) {
-        html += `<div class="insp-badge">🧬 Hierarchical Regional ABC (log BF = +${hr.log_bayes_factor_regional_vs_universal})</div>`;
-        html += `<div class="insp-row"><span class="insp-k">Model Test</span><span class="insp-v">Region-specific mechanisms decisively beat a universal model</span></div>`;
-        const rKey = lonNum > 95 ? "China_Imperial_CHGIS" : (lonNum > 52 ? "Steppe_CentralAsia" : (latNum < 15 && lonNum > -18 && lonNum < 52 ? "Africa_Bantu_Expansion" : "Europe_LateAntique"));
-        const rg = hr.regimes && hr.regimes[rKey];
-        if (rg) {
-          html += `<div class="insp-row"><span class="insp-k">${rg.label}</span><span class="insp-v">${rg.inferred_mode.replace(/_/g, " ")} · Mig ${rg.params.migration_mult.mean}× · Elite ${Math.round(rg.params.elite_dominance.mean*100)}% · Sub ${Math.round(rg.params.substrate_inertia.mean*100)}%</span></div>`;
-        }
+        html += `<div class="insp-row"><span class="insp-k">Provenance</span><span class="insp-v">${nearDb.provenance || nearDb.source_tier} · P(conflict) ${Math.round((nearDb.p_conflict || 0) * 100)}%</span></div>`;
+        html += `<div class="insp-row"><span class="insp-k">Cliopatria Turnover</span><span class="insp-v">${Math.round((nearDb.polity_turnover || 0) * 100)}% · Border Grad ${Math.round((nearDb.border_grad || 0) * 100)}%</span></div>`;
       }
     }
 
