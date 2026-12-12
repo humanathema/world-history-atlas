@@ -579,7 +579,7 @@ class AtlasApp {
       this._detailLoaded = true;
       Promise.all([
         fetchBinGz("data/coast_hires_8x.bin.gz?v=3", "data/coast_hires_8x.bin?v=3"),
-        fetchBinGz("data/urban_epoch.bin.gz?v=7", "data/urban_epoch.bin?v=7"),
+        Promise.resolve(null),
         fetchBinGz("data/terrain_struct.bin.gz?v=1", "data/terrain_struct.bin?v=1"),
         fetchBinGz("data/urban_fabric_atlas.bin.gz?v=2", "data/urban_fabric_atlas.bin?v=2"),
         optJson("data/city_hf/index.json?v=5"),
