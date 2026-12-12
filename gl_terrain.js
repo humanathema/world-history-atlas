@@ -267,61 +267,77 @@
   }
 
   vec3 shadeFloraCanopy25D(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
-    // Select one of 8 calibrated phylogenetic growth-form clades from (lon, lat, elev, fPot)
-    vec3 cHi = vec3(62.0, 82.0, 54.0), cLo = vec3(34.0, 52.0, 36.0);
-    float aspect = 0.95, porosity = 0.14, emergP = 0.10, shM = 0.72, cellScale = 1.0;
+    // 1. Macro scale (<45x): preserve 100% of the iconic original vibrant emerald pixel-art forest palette!
+    vec3 origFCol = (roughBi > 44.0 || elevBi > 46.0)
+      ? vec3(18.0 + crownN * 0.48 + shade * 0.28, 48.0 + crownN * 0.68 + shade * 0.36, 26.0 + crownN * 0.40 + shade * 0.22)
+      : vec3(38.0 + crownN * 0.70 + shade * 0.32, 68.0 + crownN * 0.88 + shade * 0.42, 34.0 + crownN * 0.50 + shade * 0.25);
+    if (uZoom < 45.0) return clamp(origFCol, 0.0, 255.0);
+
+    // 2. Zoom-progressive (>=45x): unfold coordinate-seeded fractal canopy domes harmonized with the macro palette!
+    vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
+    float aspect = 0.95, porosity = 0.12, emergP = 0.10, shM = 0.70, cellScale = 1.0;
     if (lon >= 140.0 && lat <= -22.0) {
-      // 4. Gondwanan Podocarp (NZ Kauri/Rimu/Beech — L1=1.7 calibrated!)
-      cHi = vec3(64.0, 78.0, 44.0); cLo = vec3(32.0, 46.0, 26.0);
-      aspect = 1.18; porosity = 0.06; emergP = 0.20; shM = 0.68; cellScale = 0.95;
+      // Gondwanan Podocarp (NZ Kauri/Rimu/Beech)
+      cHi = vec3(56.0, 88.0, 44.0); cLo = vec3(24.0, 50.0, 26.0);
+      aspect = 1.18; porosity = 0.05; emergP = 0.22; shM = 0.66; cellScale = 0.95;
     } else if (lat >= 55.0 || lat <= -50.0 || (elevBi > 62.0 && abs(lat) > 32.0)) {
-      // 1. Boreal / Alpine Conifer (Taiga spires)
-      cHi = vec3(66.0, 80.0, 54.0); cLo = vec3(38.0, 52.0, 36.0);
-      aspect = 1.85; porosity = 0.24; emergP = 0.08; shM = 0.68; cellScale = 0.72;
-    } else if (abs(lat) <= 18.0 && fPot >= 0.50) {
-      // 5. Tropical Rainforest (Amazon / Congo / Sundaland multi-tier canopy — L1=4.1!)
-      cHi = vec3(66.0, 92.0, 54.0); cLo = vec3(36.0, 60.0, 36.0);
-      aspect = 0.86; porosity = 0.02; emergP = 0.16; shM = 0.68; cellScale = 1.25;
-    } else if (elevBi < 5.0 && abs(lat) <= 28.0 && fPot >= 0.35) {
-      // 8. Wetland / Mangrove (Sundarbans intertidal — L1=4.6!)
-      cHi = vec3(72.0, 88.0, 56.0); cLo = vec3(46.0, 62.0, 40.0);
-      aspect = 0.66; porosity = 0.16; emergP = 0.04; shM = 0.76; cellScale = 0.85;
-    } else if (abs(lat) <= 24.0 && fPot < 0.50) {
-      // 6. Tropical Savanna (Acacia umbrellas over ochre grassland)
-      cHi = vec3(74.0, 78.0, 48.0); cLo = vec3(46.0, 52.0, 32.0);
-      aspect = 0.48; porosity = 0.58; emergP = 0.04; shM = 0.78; cellScale = 0.85;
+      // Boreal / Alpine Conifer (spruce/pine spires)
+      cHi = vec3(44.0, 76.0, 46.0); cLo = vec3(20.0, 44.0, 28.0);
+      aspect = 1.85; porosity = 0.18; emergP = 0.08; shM = 0.66; cellScale = 0.72;
+    } else if (abs(lat) <= 18.0 && fPot >= 0.45) {
+      // Tropical Rainforest (multi-tier cauliflower canopy)
+      cHi = vec3(54.0, 98.0, 44.0); cLo = vec3(22.0, 58.0, 26.0);
+      aspect = 0.86; porosity = 0.02; emergP = 0.18; shM = 0.66; cellScale = 1.22;
     } else if (lon >= -12.0 && lon <= 38.0 && lat >= 32.0 && lat <= 44.5) {
-      // 3. Mediterranean Sclerophyll (Olive / Holm Oak / Cypress)
-      cHi = vec3(84.0, 96.0, 62.0); cLo = vec3(46.0, 58.0, 38.0);
-      aspect = 0.72; porosity = 0.40; emergP = 0.06; shM = 0.74; cellScale = 0.82;
-    } else if (lon >= -15.0 && lon <= 62.0 && lat >= 16.0 && lat <= 34.0) {
-      // 7. Arid Oasis Palm & Wadi Scrub (L1=2.5!)
-      cHi = vec3(78.0, 88.0, 54.0); cLo = vec3(44.0, 54.0, 34.0);
-      aspect = 1.30; porosity = 0.48; emergP = 0.10; shM = 0.80; cellScale = 0.72;
+      // Mediterranean Sclerophyll (olive / holm oak / cypress)
+      cHi = vec3(74.0, 96.0, 54.0); cLo = vec3(38.0, 60.0, 34.0);
+      aspect = 0.74; porosity = 0.32; emergP = 0.08; shM = 0.74; cellScale = 0.82;
     }
-    vec3 fCol = mix(cLo, cHi, clamp(0.45 + crownN * 0.014, 0.0, 1.0)) + vec3(shade * 0.30, shade * 0.38, shade * 0.24);
-    if (uZoom >= 35.0) {
-      float tFreq = (uZoom >= 550.0 ? 380.0 : (uZoom >= 160.0 ? 175.0 : 82.0)) / cellScale;
-      vec2 fp = vec2(gx, gy) * tFreq;
-      float cT;
-      float hC  = evalFloraCrownH(fp, 1.35, aspect, porosity, emergP, cT);
-      float cTmp;
-      float hNW = evalFloraCrownH(fp - vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
-      float hSE = evalFloraCrownH(fp + vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
-      float zoomBlend = smoothstep(35.0, 110.0, uZoom);
-      if (hC > 0.08) {
-        vec3 domeCol = mix(cLo, cHi, clamp(0.30 * cT + 0.70 * hC, 0.0, 1.0));
-        float lit = clamp((hC - hNW) * 24.0 - (hSE - hC) * 14.0, -22.0, 22.0);
-        domeCol += vec3(lit, lit * 0.96, lit * 0.82);
-        if (hNW > hC + 0.22) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
-        fCol = mix(fCol, domeCol, zoomBlend * 0.85);
-      } else {
-        vec3 gapCol = baseCol;
-        if (hNW > 0.24) gapCol *= vec3(shM, shM, min(1.0, shM + 0.03));
-        fCol = mix(fCol, gapCol, zoomBlend * 0.75);
-      }
+    float tFreq = (uZoom >= 550.0 ? 380.0 : (uZoom >= 160.0 ? 175.0 : 88.0)) / cellScale;
+    vec2 fp = vec2(gx, gy) * tFreq;
+    float cT, cTmp;
+    float hC  = evalFloraCrownH(fp, 1.35, aspect, porosity, emergP, cT);
+    float hNW = evalFloraCrownH(fp - vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
+    float hSE = evalFloraCrownH(fp + vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
+    // Micro sub-branch fractal detail when zoomed deep (>= 350x) so every crown is unique!
+    if (uZoom >= 350.0 && hC > 0.12) {
+      float subH = evalFloraCrownH(fp * 2.7 + vec2(17.3, 9.1), 1.35, aspect, 0.18, 0.0, cTmp);
+      hC = hC * 0.78 + subH * 0.28;
     }
-    return clamp(fCol, 0.0, 255.0);
+    float zoomBlend = smoothstep(45.0, 140.0, uZoom);
+    vec3 microCol = origFCol;
+    if (hC > 0.08) {
+      vec3 domeCol = mix(cLo, cHi, clamp(0.30 * cT + 0.70 * hC, 0.0, 1.0));
+      float lit = clamp((hC - hNW) * 22.0 - (hSE - hC) * 12.0, -20.0, 20.0);
+      domeCol += vec3(lit, lit * 0.96, lit * 0.82);
+      if (hNW > hC + 0.22) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+      microCol = domeCol;
+    } else {
+      microCol = baseCol;
+      if (hNW > 0.24) microCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+    }
+    return clamp(mix(origFCol, microCol, zoomBlend * 0.82), 0.0, 255.0);
+  }
+
+  // Coordinate-seeded fractal desert dune ripples & mountain rock strata at micro zoom (>= 60x)
+  vec3 applyMicroDesertAndRockFractal(vec3 col, float gx, float gy, float elevBi, float roughBi, float fPot, bool isForested) {
+    if (uZoom < 60.0 || isForested) return col;
+    float zFade = smoothstep(60.0, 180.0, uZoom);
+    if (fPot < 0.08 && elevBi < 62.0 && roughBi < 36.0) {
+      // Wind-sculpted barchan/transverse desert dune ripples (preserves warm golden sand, NEVER brown scrub!)
+      float dFreq = uZoom >= 350.0 ? 220.0 : 90.0;
+      float warp = sNoise(gx, gy, dFreq * 0.25, 911) * 4.5;
+      float ripple = sin((gx * 0.82 + gy * 0.57) * dFreq + warp);
+      float duneShade = ripple * 9.5 * zFade;
+      return clamp(col + vec3(duneShade, duneShade * 0.90, duneShade * 0.68), 0.0, 255.0);
+    }
+    if (roughBi > 46.0 || elevBi > 95.0) {
+      // Coordinate-seeded fractal rock strata & scree crags
+      float rFreq = uZoom >= 350.0 ? 280.0 : 110.0;
+      float strata = (sNoise(gx, gy, rFreq, 929) - 0.5) * 18.0 * zFade;
+      return clamp(col + vec3(strata, strata * 0.96, strata * 0.92), 0.0, 255.0);
+    }
+    return col;
   }
 
   // H6-Fauna Micro-Scale 2.5D Herd / Pasture Flock Evaluator (zoom >= 140x, 1-2px scale-honest dots + SE shadow!)
@@ -1819,6 +1835,7 @@
 
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+    col = applyMicroDesertAndRockFractal(col, gx, gy, elevBi, roughBi, fPot, isForested);
     col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
 
     // Stage 2: LGM Continental Ice Sheets (Laurentide, Fennoscandian, Patagonian) & African Humid Period (Green Sahara!)

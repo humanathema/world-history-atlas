@@ -317,7 +317,7 @@ class AtlasApp {
       this.tactileEarth[i * 4]     = Math.max(0, Math.min(255, rgb[0] + sh));
       this.tactileEarth[i * 4 + 1] = Math.max(0, Math.min(255, rgb[1] + sh));
       this.tactileEarth[i * 4 + 2] = Math.max(0, Math.min(255, rgb[2] + sh));
-      this.tactileEarth[i * 4 + 3] = (b === 3 || b === 4) ? 180 : 0;
+      this.tactileEarth[i * 4 + 3] = (b === 3) ? 160 : 0; // only genuine forest biome gets fallback fPot, NEVER desert/steppe!
     }
     this.rivers = [];
     this.estuaries = [];
@@ -343,7 +343,10 @@ class AtlasApp {
         this.fetchRetry("data/modern_transport.json?v=2"),
         this.fetchRetry("data/estuary_mouths.json?v=1"),
       ]);
-      if (tactRes && tactRes.ok) this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
+      if (tactRes && tactRes.ok) {
+        this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
+        if (this.glTerrain) this.glTerrain.uploadedBase = false; // force GPU re-upload of real tactile_earth.bin!
+      }
       if (rivRes && rivRes.ok) this.rivers = await rivRes.json();
       if (subRes && subRes.ok) this.substrate = await subRes.json();
       if (hydeBinRes && hydeBinRes.ok) this.hydeClear = new Uint8Array(await hydeBinRes.arrayBuffer());
