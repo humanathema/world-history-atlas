@@ -6240,10 +6240,8 @@ class AtlasApp {
     const o = this.opts;
     const staticKey = `${W}x${H}|${this.projection}|${Math.round(this.tiltDeg)}|${Math.round(this.globeRoll || 0)}|${Math.round(this.mapRoll || 0)}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.resourceFlows?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
-      // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only optional physical resource flows & conquest tendrils!
+      // Ultra-fast 60fps playback path (<1ms!): staticFrameCanvas already has ShiftingCenters & Hinterland baked in -> ZERO double-draw flicker!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
-      this.drawShiftingCenters(this.ctx, W, H);
-      this.drawHinterlandAndNomadClusters(this.ctx, W, H);
       if (o.resourceFlows) this.drawPhysicalResourceFlows(this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
@@ -6288,7 +6286,7 @@ class AtlasApp {
     if (isFastMove) {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v306 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v307 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7399,7 +7397,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v306 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v307 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -10471,8 +10469,16 @@ class AtlasApp {
     const key = `${this.mode}:${this.timeIdx}`;
     if (this._actKey === key && this._actMult != null) return this._actMult;
     this.updateOrganismState();
-    const yr = this.world.decades[Math.min(this.timeIdx, this.world.decades.length - 1)] || 0;
-    const yrNext = this.world.decades[Math.min(this.timeIdx + 1, this.world.decades.length - 1)] || yr + 10;
+    const yrs = this.getAtlasYears();
+    const yr = yrs[Math.min(this.timeIdx, yrs.length - 1)] || 0;
+    const yrNext = yrs[Math.min(this.timeIdx + 1, yrs.length - 1)] || yr + 10;
+    const stepSpan = Math.max(1, yrNext - yr);
+    // For 1-year modern steps (1900-2020), keep pacing crisp & steady so playback never stalls on a decade!
+    if (stepSpan <= 2) {
+      this._actKey = key;
+      this._actMult = 0.34;
+      return 0.34;
+    }
     const nodes = this.world.nodes;
     let flips = 0, urbGain = 0;
     for (let i = 0; i < nodes.length; i++) {
@@ -10486,11 +10492,10 @@ class AtlasApp {
         if (u1 > u0) urbGain += (u1 - u0);
       }
     }
-    // Combine political flips + log-scaled urban/rail expansion into a smooth [0.28x .. 6.0x] dwell multiplier
-    const polTerm = Math.min(2.6, Math.sqrt(flips) * 0.28);
-    const urbTerm = Math.min(3.4, Math.log1p(urbGain * 0.04) * 0.62);
-    const modInfra = yr >= 1840 ? Math.min(1.6, (yr - 1830) / 110.0) : 0.0;
-    const mult = Math.max(0.28, Math.min(6.2, 0.22 + polTerm + urbTerm + modInfra));
+    // Combine political flips + log-scaled urban/rail expansion into a smooth [0.28x .. 3.6x] dwell multiplier
+    const polTerm = Math.min(1.8, Math.sqrt(flips) * 0.24);
+    const urbTerm = Math.min(1.6, Math.log1p(urbGain * 0.04) * 0.45);
+    const mult = Math.max(0.28, Math.min(3.6, 0.22 + polTerm + urbTerm));
     this._actKey = key;
     this._actMult = mult;
     return mult;
@@ -10498,15 +10503,18 @@ class AtlasApp {
 
   loop(ts) {
     if (this.playing) {
-      let interval = 600 / this.speed;
+      const yrsL = this.mode === "polities" ? this.getAtlasYears() : null;
+      const curYrL = yrsL ? yrsL[Math.min(this.timeIdx, yrsL.length - 1)] : 0;
+      const nxtYrL = yrsL ? yrsL[Math.min(this.timeIdx + 1, yrsL.length - 1)] : 10;
+      const isFineStep = yrsL && (nxtYrL - curYrL) <= 2;
+      let interval = (isFineStep ? 320 : 600) / this.speed;
       if (this.logTime && this.mode === "polities" && this.world?.decades) {
         interval *= this.getDecadeActivityMult();
       }
-      // Guarantee every decade that grows new network edges gets a full, clearly visible 60fps growth window
-      // (fixes early BCE ticks like Byblos/Akkad flashing past in 168ms so edges looked like they popped in!)
+      // Guarantee decade steps with new conquests get a visible growth window (never stall 1-year modern steps!)
       const cLen = (this.polNetCache && this.polNetCache.conquests) ? this.polNetCache.conquests.length : 0;
-      if (this.mode === "polities" && (cLen > 0 || this.timeIdx === this.prehistCount - 1)) {
-        const minGrowMs = (cLen >= 12 ? 1250 : 900) / Math.max(0.25, this.speed);
+      if (!isFineStep && this.mode === "polities" && (cLen > 0 || this.timeIdx === this.prehistCount - 1)) {
+        const minGrowMs = (cLen >= 12 ? 950 : 720) / Math.max(0.25, this.speed);
         if (interval < minGrowMs) interval = minGrowMs;
       }
       const elapsed = ts - this.lastTick;
