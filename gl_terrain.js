@@ -2708,9 +2708,10 @@
       // Adaptive pixel-art resolution while zooming/panning (0.30x = 11x fewer GPU pixels -> instant 60fps on laptop & phone!)
       // Resize canvas directly to (rW, rH) so WebGL (0,0)..(rW,rH) maps 100% 1:1 to screen (0,0)..(W,H) with ZERO overlay drift!
       const isFastMove = !!(app._isZoomingOrPanning || app.dragging);
-      const rScale = isFastMove ? 0.30 : 1.0;
-      const rW = Math.max(240, Math.round(W * rScale));
-      const rH = Math.max(160, Math.round(H * rScale));
+      const minDim = Math.max(1, Math.min(W, H));
+      const rScale = isFastMove ? Math.min(1.0, Math.max(0.30, 180 / minDim)) : 1.0;
+      const rW = Math.max(1, Math.round(W * rScale));
+      const rH = Math.max(1, Math.round(H * rScale));
       if (this.canvas.width !== rW || this.canvas.height !== rH) {
         this.canvas.width = rW;
         this.canvas.height = rH;
@@ -2733,8 +2734,9 @@
       if (isGlobe) {
         const [gcx, gcy] = app.projToScreen(cols * 0.5, rows * 0.5);
         const latR = app.globeLat * Math.PI / 180;
-        gl.uniform2f(u.uGlobeCenter, gcx * rScale, gcy * rScale);
-        gl.uniform1f(u.uGlobeRad, rows * 0.46 * app.zoom * rScale);
+        const sx = rW / Math.max(1, W), sy = rH / Math.max(1, H);
+        gl.uniform2f(u.uGlobeCenter, gcx * sx, gcy * sy);
+        gl.uniform1f(u.uGlobeRad, rows * 0.46 * app.zoom * Math.min(sx, sy));
         gl.uniform3f(u.uGlobeAngles, app.globeLon * Math.PI / 180, Math.cos(latR), Math.sin(latR));
         gl.uniform1f(u.uGlobeRoll, (app.globeRoll || 0) * Math.PI / 180);
       }
