@@ -64,13 +64,13 @@ function computeDist(mask, N) {
 // Calibrated 5-tone cohesive regional palettes (distinct per region — NZ, Australia, Rome/Med, Paris, London, Marrakech, Damascus, Tokyo, Nordic, SE Asia!)
 function getRegionalPalette(lat, lon) {
   if (lon >= 164.0 && lat <= -30.0) {
-    // Aotearoa NZ (1:1 palmerston_north_real_hf.py!)
+    // Aotearoa NZ (neutral-cool corrugated iron grey + warm ochre-brown accents — zero pink tint!)
     return {
-      ground: [108, 110, 96], conc: [118, 116, 114], grass: [86, 102, 58], grassHi: [108, 118, 68],
-      forest: [44, 60, 34], darkSlate: [92, 90, 88], midGrey: [126, 124, 120],
-      warmRoof: [128, 114, 106], silverGrey: [164, 166, 166], whitePeak: [204, 206, 204],
-      apron: [142, 142, 140], road: [134, 134, 132], majorRoad: [152, 148, 140], railBed: [148, 134, 114],
-      warmBias: 0.0,
+      ground: [106, 110, 98], conc: [116, 118, 118], grass: [82, 100, 56], grassHi: [104, 116, 66],
+      forest: [42, 60, 34], darkSlate: [88, 92, 92], midGrey: [122, 124, 124],
+      warmRoof: [130, 116, 94], silverGrey: [164, 168, 168], whitePeak: [208, 210, 208],
+      apron: [142, 144, 144], road: [132, 134, 134], majorRoad: [152, 150, 144], railBed: [150, 134, 108],
+      warmBias: -0.04,
     };
   }
   if (lon >= 112.0 && lon < 164.0 && lat <= -10.0) {
@@ -187,8 +187,9 @@ function evalIrregularParcel(rx, ry, rowPitch, minW, maxW, gapFrac, seed) {
 }
 
 function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
-  const N = 512;
+  const N = 768;
   const NN = N * N;
+  const coordS = 512.0 / N; // Keep physical block/tree/noise sizes identical while rendering 2.25x sharper at 768x768!
   const pal = getRegionalPalette(lat, lon);
 
   const urbanF   = new Float32Array(NN);
@@ -272,7 +273,8 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
 
       const edgeX = Math.min(x, N - 1 - x) / (N * 0.12);
       const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
-      const mN = fbm2(x * 0.022, y * 0.022, seed + 401) - 0.5;
+      const sxC = x * coordS, syC = y * coordS;
+      const mN = fbm2(sxC * 0.022, syC * 0.022, seed + 401) - 0.5;
       const densityMask = Math.max(uF, pF * 0.85, isArt ? 0.9 : 0.0, isRail ? 0.9 : 0.0, isShing ? 0.85 : 0.0);
       const eFade = Math.max(0.0, Math.min(1.0, edgeW + mN * 0.30));
       const dSmooth = Math.max(0.0, Math.min(1.0, (densityMask - 0.06) / 0.24));
@@ -281,13 +283,13 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
       alphaOut[idx] = aVal;
       if (aVal === 0) { H[idx] = 0.20; continue; }
 
-      const isRip = (!isWat) && dw <= 5.5;
+      const isRip = (!isWat) && dw <= 8.0;
       const isTruePark = (pF > 0.38) && (pF > uF + 0.10 || uF < 0.32);
 
       // Gentle smooth local rotation bend (no colliding seam lines!)
-      const bend = (vNoise(x * 0.008, y * 0.008, seed + 99) - 0.5) * (isPN ? 0.10 : (gridness > 0.62 ? 0.12 : 0.34));
-      const rx = (x * cosB - y * sinB) + bend * y * 0.15;
-      const ry = (x * sinB + y * cosB) - bend * x * 0.15;
+      const bend = (vNoise(sxC * 0.008, syC * 0.008, seed + 99) - 0.5) * (isPN ? 0.10 : (gridness > 0.62 ? 0.12 : 0.34));
+      const rx = (sxC * cosB - syC * sinB) + bend * syC * 0.15;
+      const ry = (sxC * sinB + syC * cosB) - bend * sxC * 0.15;
 
       // Base warm-neutral ground / concrete underlay (palmerston_north_real_hf.py lines 112-116!)
       let R = pal.ground[0], G = pal.ground[1], B = pal.ground[2], h = 0.20;
@@ -303,9 +305,9 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
         B = pal.ground[2] * (1 - cMix) + pal.conc[2] * cMix;
       }
 
-      // Organic multi-scale fBm forest / tree canopy clusters (NOT 3.4px polka dots! H = 2.2..3.2!)
-      const canN = fbm2(x * 0.18, y * 0.18, seed + 211);
-      const canFine = vNoise(x * 0.42, y * 0.42, seed + 251);
+      // Organic multi-scale fBm forest / tree canopy clusters (NOT polka dots! H = 2.2..3.2!)
+      const canN = fbm2(sxC * 0.18, syC * 0.18, seed + 211);
+      const canFine = vNoise(sxC * 0.42, syC * 0.42, seed + 251);
       const treeThresh = isTruePark
         ? Math.max(0.28, 0.72 - pF * 0.55)
         : (isRip ? 0.46 : Math.min(0.84, 0.74 - Math.max(0.0, pF - uF * 0.55) * 0.45));
@@ -447,7 +449,7 @@ if (typeof self !== "undefined" && typeof self.postMessage === "function") {
   self.onmessage = (e) => {
     const { id, rgba, dim, lat, lon, axisRad, gridness, seed } = e.data;
     const out = synthesizeV4City(new Uint8Array(rgba), dim || 160, lat || 0, lon || 0, axisRad || 0.42, gridness || 0.5, seed || 42);
-    self.postMessage({ id, out, size: 512 }, [out.buffer]);
+    self.postMessage({ id, out, size: 768 }, [out.buffer]);
   };
 }
 
