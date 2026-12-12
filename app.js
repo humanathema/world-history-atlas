@@ -6318,7 +6318,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v319 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v320 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7429,7 +7429,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v319 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v320 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -8632,8 +8632,9 @@ class AtlasApp {
       for (const wv of this.bayesMig.waves) {
         const isHist = wv.era === "historical";
         const isDeepPrehist = wv.id === "ooa_south" || wv.id === "beringia_amer" || wv.id === "trans_new_guinea";
-        const seedPersistYrs = isHist ? 380 : (wv.id === "ooa_south" ? 58000 : (isDeepPrehist ? 18000 : 3400));
+        const seedPersistYrs = isHist ? 250 : (wv.id === "ooa_south" ? 58000 : (isDeepPrehist ? 18000 : 600));
         if (skipEmpireDup.has(wv.id) || yr < wv.y0 || yr > wv.y1 + seedPersistYrs) continue;
+        if (yr >= 1800 && wv.y1 < 1700) continue;
         const inWave = yr <= wv.y1;
         const prog = Math.max(0.12, Math.min(1.0, (yr - wv.y0) / Math.max(100, wv.y1 - wv.y0)));
         const postFade = inWave ? 1.0 : Math.max(0.0, 1.0 - (yr - wv.y1) / seedPersistYrs);
@@ -8749,6 +8750,7 @@ class AtlasApp {
             if (!Number.isFinite(sx) || sx < -15 || sx > W + 15 || sy < -15 || sy > H + 15) continue;
             const gxI = Math.max(0, Math.min(this.cols - 1, Math.round(sdGx)));
             const gyI = Math.max(0, Math.min(this.rows - 1, Math.round(sdGy)));
+            if (this.terrain && this.terrain[(gyI * this.cols + gxI) * 4] <= 1) continue;
             const cellPid = polPixM ? polPixM[gyI * this.cols + gxI] : 0;
             const rSeed = Math.max(1.7, Math.min(3.8, (1.7 + Math.log10(Math.max(1, sdPop)) * 0.85) * Math.min(1.45, 0.78 + this.zoom * 0.12)));
             const ageSeed = inWave ? Math.max(0, prog - sdT0) : 1.0;
