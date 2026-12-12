@@ -586,7 +586,7 @@ class AtlasApp {
         optJson("data/city_features.json?v=1"),
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
-        optJson("data/v4_webp/index.json?v=1"),
+        optJson("data/v4_dna/index.json?v=2"),
         optJson("data/city_heights/index.json?v=2"),
         fetchBinGz("data/terrain_fractal_params.bin.gz?v=1", null),
         fetchBinGz("data/flora_lsystem_atlas.bin.gz?v=1", null),
@@ -6058,12 +6058,13 @@ class AtlasApp {
           }
           if (bestV4Id && bestV4Meta) {
             const cached = this._v4FieldCache.get(bestV4Id);
-            if (cached && cached.bitmap) {
+            if (cached && cached.rgba) {
               this.activeV4Field = cached;
             } else if (!cached) {
               this._v4FieldCache.set(bestV4Id, { loading: true });
               // Exact Slippy Map Web Mercator z (13 or 14), radius=1 (3x3 tile) bounds projected onto the LIVE gGrid!
               const zV4 = bestV4Meta.z || 14;
+              const dimV4 = bestV4Meta.w || 160;
               const nZ = 1 << zV4;
               const latRad = bestV4Meta.lat * Math.PI / 180;
               const tx = Math.floor((bestV4Meta.lon + 180) / 360 * nZ);
@@ -6077,12 +6078,18 @@ class AtlasApp {
               const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
-              fetch(`data/v4_webp/${bestV4Id}.webp?v=1`).then((r) => {
+              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=2`).then((r) => {
                 if (!r.ok) throw new Error("404");
-                return r.blob();
-              }).then((blob) => createImageBitmap(blob)).then((bitmap) => {
-                this._v4FieldCache.set(bestV4Id, { id: bestV4Id, bitmap, fy: bestV4Meta.fy ?? -500, gx0, gx1, gy0, gy1 });
-                this.render();
+                return r.arrayBuffer();
+              }).then((gzBuf) => {
+                const ds = new DecompressionStream("gzip");
+                return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+              }).then((buf) => {
+                const rgba = new Uint8Array(buf);
+                if (rgba.length === dimV4 * dimV4 * 4) {
+                  this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, dim: dimV4, fy: bestV4Meta.fy ?? -500, gx0, gx1, gy0, gy1 });
+                  this.render();
+                }
               }).catch(() => {});
             }
           }
@@ -9197,7 +9204,7 @@ class AtlasApp {
       this._regTownsList = list;
     }
 
-    const v4f = (this.activeV4Field && this.activeV4Field.bitmap && this.zoom >= 35) ? this.activeV4Field : null;
+    const v4f = (this.activeV4Field && this.activeV4Field.rgba && this.zoom >= 40) ? this.activeV4Field : null;
     const cx = W * 0.5, cy = H * 0.5;
     const out = [];
     const list = this._regTownsList;

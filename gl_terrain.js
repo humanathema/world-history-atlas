@@ -1109,9 +1109,20 @@
       vec2 uv4 = (gPos - uV4FieldBounds.xy) * uV4FieldBounds.zw;
       if (uv4.x > 0.0 && uv4.x < 1.0 && uv4.y > 0.0 && uv4.y < 1.0) {
         float edge4 = min(min(uv4.x, 1.0 - uv4.x), min(uv4.y, 1.0 - uv4.y));
-        v4W = smoothstep(0.0, 0.10, edge4);
+        v4W = smoothstep(0.0, 0.12, edge4);
         float dDim = max(16.0, uV4Dim);
-        ivec2 txy = clamp(ivec2(floor(uv4 * dDim)), ivec2(0), ivec2(int(dDim) - 1));
+        int iDim = int(dDim);
+        vec2 fxy = uv4 * dDim - 0.5;
+        ivec2 t0 = clamp(ivec2(floor(fxy)), ivec2(0), ivec2(iDim - 2));
+        vec2 tf = clamp(fxy - vec2(t0), 0.0, 1.0);
+        // Bilinearly smooth continuous channels (urban, park, redProb) -> zero 44m stair-step blocks!
+        vec4 c00 = texelFetch(uV4FieldTex, t0, 0);
+        vec4 c10 = texelFetch(uV4FieldTex, t0 + ivec2(1, 0), 0);
+        vec4 c01 = texelFetch(uV4FieldTex, t0 + ivec2(0, 1), 0);
+        vec4 c11 = texelFetch(uV4FieldTex, t0 + ivec2(1, 1), 0);
+        vec4 dSmooth = mix(mix(c00, c10, tf.x), mix(c01, c11, tf.x), tf.y);
+        // Exact NEAREST integer bitmask B so road/rail/water/comm flags never corrupt!
+        ivec2 txy = clamp(ivec2(floor(uv4 * dDim)), ivec2(0), ivec2(iDim - 1));
         vec4 d4 = texelFetch(uV4FieldTex, txy, 0);
         int bits = int(d4.b * 255.0 + 0.5);
         dnaWater   = ((bits & 16) != 0) && (v4W > 0.15);
@@ -1121,9 +1132,9 @@
         dnaComm    = ((bits & 4)  != 0) && (v4W > 0.10);
         dnaShingle = ((bits & 8)  != 0) && (v4W > 0.10);
         dnaLocalSt = ((bits & 32) != 0) && (v4W > 0.10);
-        urbanF    = d4.r;
-        parkTreeF = d4.g;
-        redProb   = clamp(d4.a, 0.12, 0.72);
+        urbanF    = dSmooth.r;
+        parkTreeF = dSmooth.g;
+        redProb   = clamp(dSmooth.a, 0.12, 0.72);
       }
     }
 
@@ -1147,9 +1158,8 @@
     bool isRealPark = (v4W > 0.10) && (parkTreeF > 0.34) && !dnaComm && !dnaArt && !dnaRail;
     bool isComm = dnaComm;
 
-    // Anti-aliased micro-detail blend: at 150x-450x (1 px = 30-90m), show cohesive tapestry (ZERO salt-and-pepper static!);
-    // resolve individual 17m house roofs & tree tufts smoothly as zoom increases past 450x!
-    float microVis = smoothstep(260.0, 720.0, zoom);
+    // Anti-aliased micro-detail blend: cohesive regional tapestry at 40x-160x, resolving crisp ~14m street blocks & roofs by 520x!
+    float microVis = smoothstep(160.0, 520.0, zoom);
 
     // Cohesive regional/v4 base residential tone (exact mean of v4 slate + muted-red roofs + dark-olive canopy!)
     bool isOceaniaV4 = (lonV4 >= 110.0 && latM <= -10.0);
@@ -1176,18 +1186,25 @@
     if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
     if (dnaRail) col = vec3(88.0, 78.0, 68.0);
 
-    // 4. Subtle calibrated CBD / commercial roofs (toned down from glaring 212 white blobs!)
+    // 4. Subdued subdivided CBD / commercial roofs (warm slate-grey concrete with dark alleys & NW/SE relief — ZERO glaring white blobs!)
     float H = 0.0;
     if (isComm && !dnaArt && !dnaRail) {
-      vec3 cBase = vec3(166.0, 168.0, 166.0) + vec3((fbm3 - 0.5) * 14.0);
-      if (microVis > 0.10) {
-        vec2 cLotP = qPos * (480.0 * blkM);
+      vec3 cBase = vec3(138.0, 140.0, 138.0) + vec3((fbm3 - 0.5) * 14.0);
+      if (microVis > 0.06) {
+        vec2 cLotP = qPos * (560.0 * blkM);
         vec2 clf = fract(cLotP);
         ivec2 clid = ivec2(floor(cLotP));
         float chId = hash2(clid.x, clid.y, 1129);
-        vec3 cMic = (clf.x > 0.08 && clf.x < 0.94 && clf.y > 0.08 && clf.y < 0.94)
-          ? ((chId > 0.48) ? vec3(178.0, 180.0, 178.0) : vec3(156.0, 158.0, 156.0))
-          : vec3(124.0, 126.0, 122.0);
+        bool inCommBldg = (clf.x > 0.10 && clf.x < 0.90 && clf.y > 0.10 && clf.y < 0.90);
+        vec3 cMic;
+        if (inCommBldg) {
+          cMic = (chId > 0.62) ? vec3(158.0, 160.0, 158.0)
+               : ((chId > 0.25) ? vec3(136.0, 138.0, 136.0) : vec3(122.0, 124.0, 122.0));
+          float litC = (clf.x < 0.28 || clf.y < 0.28) ? 11.0 : ((clf.x > 0.76 || clf.y > 0.76) ? -14.0 : 0.0);
+          cMic += vec3(litC, litC * 0.96, litC * 0.92);
+        } else {
+          cMic = vec3(102.0, 104.0, 102.0);
+        }
         cBase = mix(cBase, cMic, microVis);
       }
       col = cBase;
@@ -2144,26 +2161,20 @@
       }
     }
 
-    // Standalone 593-city Calibrated 256x256 RGBA WebP 2.5D HF renderer (exact real urban shape, zero white blobs, zero square border!)
+    // Standalone 593-city real v4 DNA procedural 2.5D heightfield renderer (crisp street blocks & roofs at 40x..18500x — ZERO blurry WebP blobs!)
     bool handledByV4 = false;
-    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 35.0) {
+    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 40.0) {
       vec2 uv4S = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
       if (uv4S.x > 0.0 && uv4S.x < 1.0 && uv4S.y > 0.0 && uv4S.y < 1.0) {
-        vec4 w4 = texture(uV4FieldTex, uv4S);
-        if (w4.a > 0.02) {
-          handledByV4 = true;
-          vec3 cityRgb = w4.rgb * 255.0;
-          // Smooth historical hindcast: shrink toward center & warm patina before 1950
-          float rCenter = length((uv4S - 0.5) * 2.0);
-          float eraFrac = clamp((uCurYear - uV4Dim) / max(1.0, 1980.0 - uV4Dim), 0.0, 1.0);
-          float eraMask = (uCurYear >= 1960.0) ? 1.0 : smoothstep(eraFrac * 1.25 + 0.12, eraFrac * 1.25 - 0.15, rCenter);
-          if (uCurYear < 1900.0) {
-            float lumC = dot(cityRgb, vec3(0.299, 0.587, 0.114));
-            cityRgb = mix(cityRgb, vec3(lumC * 1.08, lumC * 0.96, lumC * 0.80), clamp((1900.0 - uCurYear) / 400.0, 0.0, 0.45));
-          }
-          float zVis = smoothstep(35.0, 75.0, uZoom);
-          col = mix(col, cityRgb, w4.a * eraMask * zVis);
-        }
+        handledByV4 = true;
+        bool isOceaniaV = (latHere < -10.0 && lonHere > 110.0);
+        int regStV = isOceaniaV ? 1
+          : ((lonHere >= 98.0 && latHere < 45.0) ? 2
+          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
+          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
+          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
+        bool isAmerV = (lonHere < -30.0) || isOceaniaV;
+        col = evalV4TrendsCity(vec2(gx, gy), 0.85, regStV, isAmerV, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
       }
     }
 
@@ -2447,7 +2458,7 @@
       this.texCoreHf = this._mkTex(gl.NEAREST);
       this.texMetroDens = this._mkTex(gl.LINEAR);
       this.texPolar = this._mkTex(gl.LINEAR);
-      this.texV4Field = this._mkTex(gl.LINEAR);
+      this.texV4Field = this._mkTex(gl.NEAREST);
       this.texSkyline = this._mkTex(gl.NEAREST);
       this.texProjMesh = this._mkTex(gl.NEAREST);
       this.uploadedPolar = false;
@@ -2752,16 +2763,17 @@
       gl.uniform1i(u.uHasPolar, this.uploadedPolar ? 1 : 0);
 
       const v4f = app.activeV4Field;
-      if (v4f && v4f.bitmap && v4f.id !== this.uploadedV4FieldId) {
+      if (v4f && v4f.rgba && v4f.id !== this.uploadedV4FieldId) {
+        const dV4 = v4f.dim || 160;
         gl.bindTexture(gl.TEXTURE_2D, this.texV4Field);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v4f.bitmap);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, dV4, dV4, 0, gl.RGBA, gl.UNSIGNED_BYTE, v4f.rgba);
         this.uploadedV4FieldId = v4f.id;
       }
       bind2D(14, this.texV4Field, u.uV4FieldTex);
-      gl.uniform1i(u.uHasV4Field, (v4f && v4f.bitmap) ? 1 : 0);
-      if (v4f && v4f.bitmap) {
+      gl.uniform1i(u.uHasV4Field, (v4f && v4f.rgba) ? 1 : 0);
+      if (v4f && v4f.rgba) {
         gl.uniform4f(u.uV4FieldBounds, v4f.gx0, v4f.gy0, 1.0 / Math.max(1e-6, v4f.gx1 - v4f.gx0), 1.0 / Math.max(1e-6, v4f.gy1 - v4f.gy0));
-        gl.uniform1f(u.uV4Dim, v4f.fy ?? -500);
+        gl.uniform1f(u.uV4Dim, v4f.dim || 160);
       }
 
       const sky = app.activeSkyline;
