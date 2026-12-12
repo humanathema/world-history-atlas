@@ -541,7 +541,7 @@ class AtlasApp {
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
-        optJson("data/city_hf/index.json?v=3"),
+        optJson("data/city_hf/index.json?v=4"),
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
         optJson("data/region_hf/index.json?v=1"),
@@ -5896,11 +5896,14 @@ class AtlasApp {
             if (coreVis <= 0.01) continue;
             let popK = 0;
             let peakPopK = 0;
-            let fyCity = FLAGSHIP_FY[ckey] !== undefined ? FLAGSHIP_FY[ckey] : -3000;
+            let fyCity = FLAGSHIP_FY[ckey] !== undefined ? FLAGSHIP_FY[ckey] : (meta.fy !== undefined ? meta.fy : -3000);
+            const ckeySp = ckey.replace(/_/g, " ");
+            let matchedNode = false;
             for (let ni = 0; ni < this.world.nodes.length; ni++) {
               const nd = this.world.nodes[ni];
               const nmL = nd.name.toLowerCase();
-              if (nmL === ckey || (this.cityHfIndex.aliases && this.cityHfIndex.aliases[nmL] === ckey)) {
+              if (nmL === ckey || nmL === ckeySp || (this.cityHfIndex.aliases && this.cityHfIndex.aliases[nmL] === ckey)) {
+                matchedNode = true;
                 if (nd.fy !== undefined && nd.fy !== null) fyCity = Math.max(fyCity, nd.fy);
                 popK = this.getCityUrbanK(nd.id, curYear);
                 peakPopK = popK;
@@ -5914,17 +5917,33 @@ class AtlasApp {
                 break;
               }
             }
-            // Strictly respect founding year: ZERO London in 3000 BCE!
+            // For the 577 v4 Trends+Exceptions cities not in world.nodes, derive smooth era growth from meta.fy!
+            if (!matchedNode && meta.gz) {
+              if (curYear >= fyCity) {
+                const ageFrac = Math.min(1.0, Math.max(0.08, (curYear - fyCity) / Math.max(40, 2020 - fyCity)));
+                popK = 15 + ageFrac * 180;
+                peakPopK = popK;
+              }
+            }
+            // Strictly respect founding year: ZERO London in 3000 BCE or Palmerston North before 1870!
             if (curYear < fyCity || peakPopK < 1.5) continue;
             const eraCut = curYear >= 1930 ? 28
               : Math.max(45, Math.min(220, Math.round(252 - Math.log1p(Math.max(2, popK)) * 18.2)));
             const peakCut = curYear >= 1930 ? 28
               : Math.max(45, Math.min(220, Math.round(252 - Math.log1p(Math.max(2, peakPopK)) * 18.2)));
             activeHfs.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, peakCut, popK, peakPopK });
-          } else if (!this.cityHfLoading.has(ckey)) {
+          } else if (!this.cityHfLoading.has(ckey) && this.cityHfLoading.size < 6) {
             this.cityHfLoading.add(ckey);
-            this.fetchRetry(`data/city_hf/${encodeURIComponent(ckey)}.bin?v=3`, 2)
-              .then((res) => res && res.ok ? res.arrayBuffer() : null)
+            const hfUrl = meta.gz ? `data/city_hf/${encodeURIComponent(ckey)}.bin.gz?v=1` : `data/city_hf/${encodeURIComponent(ckey)}.bin?v=3`;
+            this.fetchRetry(hfUrl, 2)
+              .then(async (res) => {
+                if (!res || !res.ok) return null;
+                if (meta.gz && typeof DecompressionStream !== "undefined" && res.body) {
+                  const ds = new DecompressionStream("gzip");
+                  return await new Response(res.body.pipeThrough(ds)).arrayBuffer();
+                }
+                return await res.arrayBuffer();
+              })
               .then((ab) => {
                 this.cityHfLoading.delete(ckey);
                 if (ab) { this.cityHfData.set(ckey, new Uint8Array(ab)); scheduleHfRedraw(); }
@@ -6318,7 +6337,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v320 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v321 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7429,7 +7448,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v320 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v321 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
