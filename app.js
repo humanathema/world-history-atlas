@@ -575,6 +575,14 @@ class AtlasApp {
           this.render();
         }
       }).catch(() => {});
+      // Load 12-Guild 72,020-Year Fauna & Livestock overlay (3.0 KB gz)
+      optJson("data/fauna_guilds_overlay.json?v=1").then((fau) => {
+        if (fau) {
+          this.faunaOverlay = fau;
+          this.staticFrameKey = null;
+          this.render();
+        }
+      }).catch(() => {});
       // Load Global H6 Compressed City Pack (108-600 cities in <1.6 MB gz, native DecompressionStream)
       this.fetchRetry("data/global_h6_city_pack.json.gz?v=1", 1)
         .then(async (res) => {
@@ -11416,6 +11424,56 @@ class AtlasApp {
       }
     }
 
+    // 0c. H6-Fauna: 12-Guild 72,020-Year Wildlife, Megafauna & Livestock Corridors (antimeridian-safe)
+    if (this.opts.faunaOverlay && this.faunaOverlay && this.faunaOverlay.guilds) {
+      for (const g of this.faunaOverlay.guilds) {
+        const [a0, a1] = g.active_range || [-70000, 2020];
+        if (yr < a0 || yr > a1) continue;
+        // Compute era retention from rupture chronology
+        let ret = 1.0;
+        for (const r of (g.ruptures || [])) {
+          if (yr >= r.year) ret = Math.min(ret, r.retention);
+        }
+        if (ret <= 0.01) continue;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.28, Math.min(0.85, 0.35 + ret * 0.55));
+        ctx.strokeStyle = g.color || "#d4b45a";
+        ctx.lineWidth = g.category === "wild_megafauna" ? 2.4 : 1.7;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.setLineDash(g.category === "avian_flyway" ? [4, 4] : (g.category === "marine_fauna" ? [6, 3] : []));
+        for (const cor of (g.corridors || [])) {
+          if (cor.y0 != null && (yr < cor.y0 || yr > cor.y1)) continue;
+          const pts = cor.pts || [];
+          if (pts.length < 2) continue;
+          let midPt = null;
+          ctx.beginPath();
+          let started = false;
+          for (let k = 0; k < pts.length; k++) {
+            const [lon, lat] = pts[k];
+            if (k > 0 && Math.abs(lon - pts[k - 1][0]) > 160) {
+              started = false;
+            }
+            const gxF = ((lon + 180) / 360) * this.cols;
+            const gyF = ((80 - lat) / 135) * this.rows;
+            const sp = this.gridToScreen(gxF, gyF);
+            if (!sp || !Number.isFinite(sp[0])) { started = false; continue; }
+            if (!started) { ctx.moveTo(sp[0], sp[1]); started = true; }
+            else ctx.lineTo(sp[0], sp[1]);
+            if (k === Math.floor(pts.length / 2)) midPt = sp;
+          }
+          ctx.stroke();
+          if (midPt && midPt[0] > 20 && midPt[0] < this.canvas.width - 40 && midPt[1] > 20 && midPt[1] < this.canvas.height - 40) {
+            ctx.setLineDash([]);
+            ctx.font = "600 9.5px -apple-system, BlinkMacSystemFont, monospace";
+            ctx.fillStyle = g.color || "#e6d8ad";
+            ctx.fillText(cor.name, midPt[0] + 6, midPt[1] - 4);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
     // 1. Dendritic Migration Waves Breaking Up Into Persistent Seeded Settlements:
     //    - Main trunk fades FIRST from the rear as the wavefront advances;
     //    - Dendritic branches fade from the trunk outward toward their tips, visibly breaking up into seeded settlements;
@@ -13633,6 +13691,7 @@ class AtlasApp {
     bindChk("chkCAInpaint", "caInpaint", true);
     bindChk("chkBayesMig", "bayesMig", false);
     if (document.getElementById("chkAdnaOverlay")) bindChk("chkAdnaOverlay", "adnaOverlay", false);
+    if (document.getElementById("chkFaunaOverlay")) bindChk("chkFaunaOverlay", "faunaOverlay", false);
     bindChk("chkGlobalInpaint", "globalInpaint", false);
     bindChk("chkDarkBattles", "darkBattles", false);
     bindChk("chkAncientCivs", "ancientCivs", false);

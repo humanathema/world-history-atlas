@@ -324,6 +324,37 @@
     return clamp(fCol, 0.0, 255.0);
   }
 
+  // H6-Fauna Micro-Scale 2.5D Herd / Pasture Flock Evaluator (zoom >= 140x, 1-2px scale-honest dots + SE shadow!)
+  vec3 applyMicroFauna25D(vec3 col, float gx, float gy, float lon, float lat, float elevBi, float roughBi, bool isForested, float hClear, float yr) {
+    if (uZoom < 140.0 || isForested || elevBi > 64.0 || roughBi > 46.0) return col;
+    float fFreq = uZoom >= 600.0 ? 520.0 : 260.0;
+    vec2 fp = vec2(gx, gy) * fFreq;
+    ivec2 cell = ivec2(floor(fp / 14.0));
+    // Sparse herd centers (~1 in 12 macro-cells) so wildlife reads as genuine localized herds, never uniform noise!
+    float hGate = hash2(cell.x, cell.y, 821);
+    if (hGate < 0.90) return col;
+    vec2 local = fract(fp / 14.0) - vec2(0.5);
+    if (length(local) > 0.36) return col;
+    ivec2 px = ivec2(floor(fp));
+    float dC  = hash2(px.x, px.y, 839);
+    float dNW = hash2(px.x - 1, px.y - 1, 839);
+    // Era-gated guild selection: domestic pale sheep/cattle flocks on cleared pastures vs wild dark grazers
+    bool isNZPasture = (lon >= 165.0 && lat <= -34.0 && yr >= 1850.0);
+    bool isPasture = isNZPasture || (hClear > 0.28 && yr >= -5000.0 && !(lon < -30.0 && yr < 1520.0));
+    bool isWildPlains = (!isPasture) && (
+      (abs(lat) <= 24.0 && lon >= -18.0 && lon <= 50.0) ||                         // African savanna grazers
+      (lon >= -114.0 && lon <= -94.0 && lat >= 30.0 && lat <= 54.0 && yr < 1875.0) || // N. American bison
+      (lon >= 28.0 && lon <= 112.0 && lat >= 44.0 && lat <= 56.0) ||              // Eurasian steppe equids
+      (lat >= 52.0 && yr < -9500.0)                                               // LGM mammoth steppe
+    );
+    if (!isPasture && !isWildPlains) return col;
+    float fade = smoothstep(140.0, 260.0, uZoom);
+    vec3 dotCol = isPasture ? vec3(220.0, 215.0, 200.0) : vec3(76.0, 60.0, 46.0);
+    if (dC > 0.915) return mix(col, dotCol, 0.85 * fade);
+    if (dNW > 0.915) return mix(col, col * vec3(0.70, 0.70, 0.72), 0.75 * fade);
+    return col;
+  }
+
   float eraEpochCutoff6(float yr) {
     if (yr <= -1000.0) return 61.0; // Bronze Age: only oldest cradles
     if (yr <= 500.0)   return mix(61.0, 54.0, (yr + 1000.0) / 1500.0);
@@ -1788,6 +1819,7 @@
 
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+    col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
 
     // Stage 2: LGM Continental Ice Sheets (Laurentide, Fennoscandian, Patagonian) & African Humid Period (Green Sahara!)
     if (iceAgeL > 0.02) {
