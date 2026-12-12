@@ -513,7 +513,7 @@ class AtlasApp {
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
-        optJson("data/city_hf/index.json?v=1"),
+        optJson("data/city_hf/index.json?v=3"),
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
         optJson("data/region_hf/index.json?v=1"),
@@ -6292,7 +6292,7 @@ class AtlasApp {
             activeHfs.push({ key: ckey, meta, buf, w: meta.w || 320, h: meta.h || 220, style: meta.style || "mediterranean", eraCut, peakCut, popK, peakPopK });
           } else if (!this.cityHfLoading.has(ckey)) {
             this.cityHfLoading.add(ckey);
-            this.fetchRetry(`data/city_hf/${encodeURIComponent(ckey)}.bin?v=1`, 2)
+            this.fetchRetry(`data/city_hf/${encodeURIComponent(ckey)}.bin?v=3`, 2)
               .then((res) => res && res.ok ? res.arrayBuffer() : null)
               .then((ab) => {
                 this.cityHfLoading.delete(ckey);
@@ -13539,6 +13539,13 @@ class AtlasApp {
       const factor = Math.exp(-clampedDy * (e.ctrlKey ? 0.0085 : 0.0028));
       const nextZoom = Math.max(0.85, Math.min(950, this.zoom * factor));
       if (!Number.isFinite(nextZoom) || nextZoom === this.zoom) return;
+      this._isZoomingOrPanning = true;
+      clearTimeout(this._zoomSettleTmr);
+      this._zoomSettleTmr = setTimeout(() => {
+        this._isZoomingOrPanning = false;
+        this.staticFrameKey = null;
+        this.render();
+      }, 150);
       if (this.projection === "globe") {
         // Google Earth-style centered-globe zoom: keep the sphere ALWAYS dead-center on screen (camX=cols/2, camY=rows/2)
         // and rotate (globeLon, globeLat) gently toward the cursor's lat/lon so zooming in/out NEVER snaps or drifts off-center!
