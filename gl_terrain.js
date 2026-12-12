@@ -101,6 +101,9 @@
   uniform int uFeatCount;                   // Genuine non-clashing pixel-art monuments & outer-city features (0..8)
   uniform vec4 uFeatPos[8];                 // (gx, gy, rGridX, rGridY)
   uniform vec4 uFeatMeta[8];                // (kindId, rotRad, styleId, eraFlag)
+  uniform int uRegTownCount;                // Visible regional towns from global_3370_trends_exceptions (0..24)
+  uniform vec4 uRegTownPos[24];             // (gx, gy, rGx, rGy)
+  uniform vec4 uRegTownMeta[24];            // (axisRad, gridness, blkScale, eraFrac)
 
   float hash2(int x, int y, int s) {
     uint h = uint(x) * 374761393u ^ uint(y) * 668265263u ^ uint(s) * 1442695041u;
@@ -2142,11 +2145,13 @@
     }
 
     // Standalone 593-city Calibrated 256x256 RGBA WebP 2.5D HF renderer (exact real urban shape, zero white blobs, zero square border!)
+    bool handledByV4 = false;
     if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 35.0) {
       vec2 uv4S = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
       if (uv4S.x > 0.0 && uv4S.x < 1.0 && uv4S.y > 0.0 && uv4S.y < 1.0) {
         vec4 w4 = texture(uV4FieldTex, uv4S);
         if (w4.a > 0.02) {
+          handledByV4 = true;
           vec3 cityRgb = w4.rgb * 255.0;
           // Smooth historical hindcast: shrink toward center & warm patina before 1950
           float rCenter = length((uv4S - 0.5) * 2.0);
@@ -2159,6 +2164,83 @@
           float zVis = smoothstep(35.0, 75.0, uZoom);
           col = mix(col, cityRgb, w4.a * eraMask * zVis);
         }
+      }
+    }
+
+    // 3,370 Global Regional Towns (from global_3370_trends_exceptions.json.gz — zero rural smear, organic footprint, calibrated subregional palettes!)
+    if (!handledByMetroDens && !handledByV4 && uRegTownCount > 0 && uZoom >= 10.0) {
+      float zRt = smoothstep(10.0, 24.0, uZoom);
+      float microRt = smoothstep(40.0, 160.0, uZoom);
+      for (int i = 0; i < 24; i++) {
+        if (i >= uRegTownCount) break;
+        vec4 tp = uRegTownPos[i];
+        vec4 tm = uRegTownMeta[i];
+        float eraScale = mix(0.28, 1.0, tm.w);
+        vec2 radG = max(tp.zw * eraScale, vec2(1e-5));
+        vec2 dG = vec2(gx, gy) - tp.xy;
+        if (abs(dG.x) > radG.x * 1.45 || abs(dG.y) > radG.y * 1.45) continue;
+        vec2 p = dG / radG;
+        float ang = atan(p.y, p.x);
+        float starArm = 0.14 * sin(ang * 3.0 + tm.x * 2.0) + 0.10 * cos(ang * 5.0 - tm.x * 1.7);
+        float nWarp = (sNoise(gx * 26.0, gy * 26.0, 1.0, 811 + i * 7) - 0.5) * 0.40
+                    + (sNoise(gx * 64.0, gy * 64.0, 1.0, 919 + i * 11) - 0.5) * 0.20;
+        float rOrg = length(p) + starArm + nWarp;
+        if (rOrg >= 1.0) continue;
+
+        float edgeFade = smoothstep(1.0, 0.38, rOrg);
+        float cA = cos(tm.x), sA = sin(tm.x);
+        vec2 rotP = mat2(cA, -sA, sA, cA) * (p * (2.2 * eraScale));
+        float blkF = 16.0 / max(0.65, tm.z);
+        vec2 warpR = rotP + (1.0 - tm.y) * 0.14 * vec2(
+          sNoise(rotP.x * 3.2, rotP.y * 3.2, 1.0, 503 + i * 5) - 0.5,
+          sNoise(rotP.x * 3.2, rotP.y * 3.2, 1.0, 607 + i * 5) - 0.5
+        );
+        vec2 bCell = warpR * blkF;
+        vec2 bFrac = fract(bCell);
+        ivec2 bId = ivec2(floor(bCell));
+        float hBlk = hash2(bId.x, bId.y, 419 + i * 3);
+        float hCol = hash2(bId.x, bId.y, 733 + i * 3);
+
+        // Arterial avenues & residential street grid
+        float artW = 0.045;
+        bool onArt = (abs(rotP.x) < artW || abs(rotP.y) < artW) && (rOrg < 0.92);
+        bool onSt  = (bFrac.x < 0.13 || bFrac.y < 0.13);
+        bool isPark = (rOrg > 0.35 && hBlk < 0.14) || (rOrg > 0.72 && hBlk < 0.36);
+
+        vec3 roof0 = subregionalEraRoofColor(vec2(gx, gy), 0, 0, uCurYear);
+        vec3 roof1 = subregionalEraRoofColor(vec2(gx, gy), 0, 1, uCurYear);
+        vec3 stCol = uCurYear >= 1900.0 ? vec3(122.0, 122.0, 118.0) : vec3(156.0, 146.0, 126.0);
+        vec3 pkCol = vec3(54.0, 82.0, 42.0) + vec3((hCol - 0.5) * 14.0);
+
+        // Macro cohesive tapestry (10x..60x) -> crisp pixel-art street blocks & NW/SE shadows (60x+)
+        vec3 macroC = mix(roof0, roof1, 0.5) + vec3((fbm4 - 0.5) * 20.0);
+        macroC = mix(macroC, stCol, onArt ? 0.45 : 0.14);
+
+        vec3 microC;
+        if (onArt) {
+          microC = stCol * 1.08;
+        } else if (isPark) {
+          microC = pkCol;
+        } else if (onSt) {
+          microC = stCol * 0.92;
+        } else {
+          // Individual subdivided house lots inside each block
+          vec2 lotP = bFrac * 3.0;
+          vec2 lf = fract(lotP);
+          ivec2 lid = bId * 3 + ivec2(floor(lotP));
+          float hl = hash2(lid.x, lid.y, 991);
+          float hc = hash2(lid.x, lid.y, 613);
+          if (hl < 0.14 && rOrg > 0.35) {
+            microC = pkCol;
+          } else {
+            microC = mix(roof0, roof1, hc > 0.52 ? 1.0 : 0.0) + vec3((hl - 0.5) * 18.0);
+            float lit = (lf.x < 0.30 || lf.y < 0.30) ? 12.0 : ((lf.x > 0.76 || lf.y > 0.76) ? -14.0 : 0.0);
+            microC += vec3(lit, lit * 0.95, lit * 0.88);
+          }
+        }
+        vec3 townCol = mix(macroC, microC, microRt);
+        col = mix(col, clamp(townCol, 0.0, 255.0), edgeFade * zRt * 0.90);
+        break;
       }
     }
 
@@ -2347,7 +2429,8 @@
         "uPolarTex", "uHasPolar",
         "uV4FieldTex", "uHasV4Field", "uV4FieldBounds", "uV4Dim",
         "uSkylineTex", "uHasSkyline", "uSkylineBounds", "uSkylineScale",
-        "uFeatCount", "uFeatPos", "uFeatMeta"
+        "uFeatCount", "uFeatPos", "uFeatMeta",
+        "uRegTownCount", "uRegTownPos", "uRegTownMeta"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
 
@@ -2759,6 +2842,27 @@
         }
         gl.uniform4fv(u.uFeatPos, posArr);
         gl.uniform4fv(u.uFeatMeta, metaArr);
+      }
+
+      const rTowns = (!isPrehist && app.getVisibleRegionalTowns) ? app.getVisibleRegionalTowns(curYear, W, H) : [];
+      const rtCount = Math.min(24, rTowns.length);
+      gl.uniform1i(u.uRegTownCount, rtCount);
+      if (rtCount > 0) {
+        const rtPos = new Float32Array(96);
+        const rtMeta = new Float32Array(96);
+        for (let i = 0; i < rtCount; i++) {
+          const rt = rTowns[i];
+          rtPos[i * 4 + 0] = rt.gx;
+          rtPos[i * 4 + 1] = rt.gy;
+          rtPos[i * 4 + 2] = rt.rGx;
+          rtPos[i * 4 + 3] = rt.rGy;
+          rtMeta[i * 4 + 0] = rt.axisRad;
+          rtMeta[i * 4 + 1] = rt.gridness;
+          rtMeta[i * 4 + 2] = rt.blkScale;
+          rtMeta[i * 4 + 3] = rt.eraFrac;
+        }
+        gl.uniform4fv(u.uRegTownPos, rtPos);
+        gl.uniform4fv(u.uRegTownMeta, rtMeta);
       }
 
       gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -9166,6 +9166,61 @@ class AtlasApp {
     return out;
   }
 
+  getVisibleRegionalTowns(yr, W, H) {
+    if (this.zoom < 10 || !this.global3370Pack || !this.global3370Pack.s || !this.world || !this.world.grid) return [];
+    const g = this.world.grid;
+    const degPerCol = (g.lon1 - g.lon0) / (g.cols - 1);
+    const degPerRow = (g.lat1 - g.lat0) / (g.rows - 1);
+    if (!this._regTownsList) {
+      const list = [];
+      const rows = this.global3370Pack.s;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const lat = r[1], lon = r[2];
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const fy = typeof r[3] === "number" ? r[3] : 0;
+        const axisRad = ((typeof r[7] === "number" ? r[7] : 0) * Math.PI) / 180.0;
+        const gridness = Math.max(0.15, Math.min(0.95, typeof r[8] === "number" ? r[8] : 0.45));
+        const blkM = typeof r[9] === "number" ? r[9] : 85;
+        const blkScale = Math.max(0.68, Math.min(1.42, blkM / 85.0));
+        // Deterministic realistic town radius (1.8..3.4 km; compact, zero countryside smear!)
+        const h = Math.abs(Math.sin(lat * 127.1 + lon * 311.7) * 43758.5453) % 1;
+        const ageBonus = fy < 500 ? 0.55 : (fy < 1500 ? 0.30 : 0.0);
+        const rKm = 1.75 + h * 1.15 + ageBonus;
+        const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180.0));
+        const gx = (lon - g.lon0) / degPerCol;
+        const gy = (lat - g.lat0) / degPerRow;
+        const rGx = (rKm * 1000.0 / (111320.0 * cosLat)) / degPerCol;
+        const rGy = (rKm * 1000.0 / 111320.0) / Math.abs(degPerRow);
+        list.push({ gx, gy, rGx, rGy, fy, axisRad, gridness, blkScale });
+      }
+      this._regTownsList = list;
+    }
+
+    const v4f = (this.activeV4Field && this.activeV4Field.bitmap && this.zoom >= 35) ? this.activeV4Field : null;
+    const cx = W * 0.5, cy = H * 0.5;
+    const out = [];
+    const list = this._regTownsList;
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      if (yr < t.fy) continue;
+      if (v4f && t.gx >= v4f.gx0 && t.gx <= v4f.gx1 && t.gy >= v4f.gy0 && t.gy <= v4f.gy1) continue;
+      const [sx, sy] = this.gridToScreen(t.gx, t.gy);
+      if (!Number.isFinite(sx) || sx < -180 || sx > W + 180 || sy < -180 || sy > H + 180) continue;
+      const eraFrac = Math.max(0.20, Math.min(1.0, (yr - t.fy) / Math.max(80.0, 1960.0 - t.fy)));
+      out.push({
+        gx: t.gx, gy: t.gy, rGx: t.rGx, rGy: t.rGy,
+        axisRad: t.axisRad, gridness: t.gridness, blkScale: t.blkScale, eraFrac,
+        dist2: (sx - cx) ** 2 + (sy - cy) ** 2,
+      });
+    }
+    if (out.length > 24) {
+      out.sort((a, b) => a.dist2 - b.dist2);
+      return out.slice(0, 24);
+    }
+    return out;
+  }
+
   drawGreatMonuments(ctx, W, H, drawShapes = false) {
     const yr = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : 1500);
     const g = this.world.grid;
