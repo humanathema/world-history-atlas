@@ -265,7 +265,25 @@ class AtlasApp {
     const pR     = bytes.subarray(off, off + planeLen); off += planeLen;
     const pG     = bytes.subarray(off, off + planeLen); off += planeLen;
     const pB     = bytes.subarray(off, off + planeLen); off += planeLen;
-    const pFpot  = bytes.subarray(off, off + planeLen);
+    const pFpotRaw = bytes.subarray(off, off + planeLen);
+    // 2-pass 3x3 box blur on coarse fPot plane (<1ms!) -> eliminates all rectangular biome/forest seams in Africa, Siberia & Australia!
+    let pFpot = new Float32Array(planeLen);
+    for (let i = 0; i < planeLen; i++) pFpot[i] = pFpotRaw[i];
+    const pTmp = new Float32Array(planeLen);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < br; y++) {
+        const y0 = y > 0 ? y - 1 : 0, y2 = y < br - 1 ? y + 1 : br - 1;
+        for (let x = 0; x < bc; x++) {
+          const x0 = x > 0 ? x - 1 : 0, x2 = x < bc - 1 ? x + 1 : bc - 1;
+          pTmp[y * bc + x] = (
+            pFpot[y0 * bc + x0] + pFpot[y0 * bc + x] + pFpot[y0 * bc + x2] +
+            pFpot[y  * bc + x0] + pFpot[y  * bc + x] + pFpot[y  * bc + x2] +
+            pFpot[y2 * bc + x0] + pFpot[y2 * bc + x] + pFpot[y2 * bc + x2]
+          ) / 9.0;
+        }
+      }
+      pFpot.set(pTmp);
+    }
 
     const terrain = new Uint8Array(N * 4);
     const tactile = new Uint8Array(N * 4);
@@ -1113,11 +1131,34 @@ class AtlasApp {
     }
   }
 
+  getAtlasYears() {
+    if (this._atlasYears) return this._atlasYears;
+    const decs = (this.world && this.world.decades) ? this.world.decades : [];
+    const yrs = [...this.prehistYears];
+    for (const d of decs) {
+      if (d < 1900) yrs.push(d);
+    }
+    for (let y = 1900; y <= 2020; y++) yrs.push(y);
+    this._atlasYears = yrs;
+    return yrs;
+  }
+
+  yearToDecadeIdx(yr) {
+    const decs = (this.world && this.world.decades) ? this.world.decades : [];
+    if (!decs.length) return 0;
+    let bestI = 0, bestD = 1e9;
+    for (let i = 0; i < decs.length; i++) {
+      const d = Math.abs(decs[i] - yr);
+      if (d < bestD) { bestD = d; bestI = i; }
+    }
+    return bestI;
+  }
+
   getCurrentYear() {
     if (this.mode === "sim") return this.sim.year;
     if (this.mode === "plague") return this.world.plague.years[Math.min(this.timeIdx, this.world.plague.years.length - 1)];
-    if (this.timeIdx < this.prehistCount) return this.prehistYears[this.timeIdx];
-    return this.world.decades[Math.min(this.world.decades.length - 1, this.timeIdx - this.prehistCount)];
+    const yrs = this.getAtlasYears();
+    return yrs[Math.max(0, Math.min(yrs.length - 1, this.timeIdx))];
   }
 
   isPrehistActive() {
@@ -1160,9 +1201,9 @@ class AtlasApp {
 
   decodePolityFrame(tIdx) {
     const isPre = tIdx < this.prehistCount;
-    const cacheKey = isPre ? (-1000 - tIdx) : Math.max(0, Math.min(this.world.decades.length - 1, tIdx - this.prehistCount));
+    const yr = isPre ? this.prehistYears[tIdx] : this.getAtlasYears()[Math.min(this.getAtlasYears().length - 1, tIdx)];
+    const cacheKey = isPre ? (-1000 - tIdx) : this.yearToDecadeIdx(yr);
     if (this.decodedPolIdx === cacheKey) return;
-    const yr = isPre ? this.prehistYears[tIdx] : this.world.decades[cacheKey];
     if (isPre) {
       this.curPolGrid.fill(0);
       this.nextPolGrid.fill(0);
@@ -7643,7 +7684,8 @@ class AtlasApp {
     const eIslam = wIslam.env, eCaroling = wCaroling.env, eRenaiss = wRenaiss.env;
     const eCape = wCape.env, eFrench = wFrench.env, eBritish = wBritish.env, eScramble = wScramble.env;
     const eAtlantic = relayEnv(curYrNet,  1935,  1955,  2025,  2060);
-    const eIsrael   = relayEnv(curYrNet,  1945,  1958,  2025,  2060);
+    // Post-WWII Aliyah era ONLY (1945-1962) — NEVER dominates 2020 CE!
+    const eIsrael   = relayEnv(curYrNet,  1945,  1949,  1956,  1962);
     const eHeartlnd = relayEnv(curYrNet,  1946,  1955,  1985,  1993);
 
     const wUmayyad  = waveProg(curYrNet,   670,   770); // Umayyad Damascus early administrative & medical translation wave
@@ -8645,7 +8687,7 @@ class AtlasApp {
     if (isFastMove) {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v302 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v303 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -9757,7 +9799,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v302 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v303 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   drawNadirLandscapeTiles(ctx, W, H) {
@@ -13428,7 +13470,7 @@ class AtlasApp {
   }
 
   setTime(idx) {
-    const maxIdx = this.mode === "polities" ? (this.prehistCount + this.world.decades.length - 1) : this.world.plague.years.length - 1;
+    const maxIdx = this.mode === "polities" ? (this.getAtlasYears().length - 1) : this.world.plague.years.length - 1;
     this.timeIdx = Math.max(0, Math.min(maxIdx, idx));
     document.getElementById("timeSlider").max = String(maxIdx);
     document.getElementById("timeSlider").value = String(this.timeIdx);
@@ -13981,7 +14023,7 @@ class AtlasApp {
           if (this.mode === "sim") {
             this.stepSimulation();
           } else {
-            const maxIdx = this.mode === "polities" ? (this.prehistCount + this.world.decades.length - 1) : this.world.plague.years.length - 1;
+            const maxIdx = this.mode === "polities" ? (this.getAtlasYears().length - 1) : this.world.plague.years.length - 1;
             this.setTime(this.timeIdx >= maxIdx ? 0 : this.timeIdx + 1);
           }
         } catch (err) {

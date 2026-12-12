@@ -1542,9 +1542,9 @@
       ((gx - uCoreBounds.x) * uCoreBounds.z >= 0.0 && (gx - uCoreBounds.x) * uCoreBounds.z <= 1.0 &&
        (gy - uCoreBounds.y) * uCoreBounds.w >= 0.0 && (gy - uCoreBounds.y) * uCoreBounds.w <= 1.0);
 
-    // Suppress isolated 1-texel dark salt-lake speckles on high snowy mountain plateaus (Himalayas/Tibet)
+    // Suppress isolated 1-texel dark salt-lake speckles on high snowy mountain plateaus (Himalayas/Tibet) & arid Outback interiors!
     float elevBi = mix(mix(t00.g, t10.g, fx), mix(t01.g, t11.g, fx), fy);
-    if (elevBi > 105.0 && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
+    if ((elevBi > 105.0 || (elevBi > 6.0 && t00.r > 2.5 && t00.r < 6.5)) && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
 
     if (coastVal < 0.48 && !inCoreBox) {
       // Crisp Google-Earth deep coastal navy/slate water (tightened 1-2px dark-teal littoral edge, ZERO glowing cyan aura!)
@@ -1754,11 +1754,12 @@
       }
     }
 
-    // NW-lit fractal micro-relief + 1.5-level anisotropic ridge hillshading
-    float slopeX = mix(t10.g - t00.g, t11.g - t01.g, fy) + (fbm2 - 0.5) * (1.8 + roughBi * 0.09);
-    float slopeY = mix(t01.g - t00.g, t11.g - t10.g, fx) + (fbm1 - 0.5) * (1.8 + roughBi * 0.09);
-    float microD = (fbm4 - 0.5) * 10.0 + (fbm5 - 0.5) * 9.0 + (fbm6 - 0.5) * 8.5 + (fbm7 - 0.5) * 7.5;
-    float shade = clamp((-slopeX - slopeY) * 0.52 + ridgeShade + (fbm3 - 0.5) * (6.0 + roughBi * 0.08) + microD, -34.0, 34.0);
+    // NW-lit fractal micro-relief + 1.5-level anisotropic ridge hillshading (smooth at macro zoom -> ZERO grainy speckle!)
+    float macroGrain = smoothstep(3.5, 16.0, uZoom);
+    float slopeX = mix(t10.g - t00.g, t11.g - t01.g, fy) + (fbm2 - 0.5) * (1.2 + roughBi * 0.06) * macroGrain;
+    float slopeY = mix(t01.g - t00.g, t11.g - t10.g, fx) + (fbm1 - 0.5) * (1.2 + roughBi * 0.06) * macroGrain;
+    float microD = ((fbm4 - 0.5) * 9.0 + (fbm5 - 0.5) * 8.0 + (fbm6 - 0.5) * 7.5 + (fbm7 - 0.5) * 6.5) * macroGrain;
+    float shade = clamp((-slopeX - slopeY) * 0.48 + ridgeShade + (fbm3 - 0.5) * (4.5 + roughBi * 0.05) * macroGrain + microD, -30.0, 30.0);
     col += vec3(shade, shade * 0.96, shade * 0.84);
     // Warm sunlit cleared valley floors vs cool shaded forested crests on folded belts!
     if (anisoBi > 0.22) {
@@ -1781,59 +1782,82 @@
       }
     }
 
-    // Fractal Micro-Elevation: rolling hills, shallow valleys, depressions & rocky mountain crags (ZERO extra textures!)
+    float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
+    float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+
+    // Authentic post-1840 New Zealand lowland pasture clearance (Waikato, Manawatu, Taranaki, Hawke's Bay, Canterbury Plains)
+    // while keeping Tararua/Ruahine/Southern Alps/Fiordland/Urewera mountains cloaked in native podocarp bush!
+    bool isNZ = (lonHere >= 165.0 && latHere <= -34.0 && latHere >= -48.0);
+    if (isNZ && uCurYear >= 1840.0 && roughBi < 44.0 && elevBi < 54.0) {
+      float nzProg = smoothstep(1840.0, 1930.0, uCurYear);
+      float nzLow = (1.0 - smoothstep(24.0, 44.0, roughBi)) * (1.0 - smoothstep(28.0, 54.0, elevBi));
+      hClear = max(hClear, nzProg * nzLow * 0.92);
+    }
+
+    // Australia arid Outback / Kimberley / Arnhem savanna: suppress excess dark forest & keep true red-ochre desert!
+    bool isAusInland = (lonHere >= 112.0 && lonHere <= 148.5 && latHere >= -34.5 && latHere <= -10.5);
+    if (isAusInland) {
+      float eastWet = smoothstep(144.5, 151.0, lonHere) * (1.0 - smoothstep(-16.0, -10.0, latHere));
+      float swWet = (1.0 - smoothstep(114.5, 118.0, lonHere)) * smoothstep(-32.0, -35.0, latHere);
+      float ausDry = clamp(1.0 - max(eastWet, swWet), 0.0, 1.0);
+      fPot *= mix(1.0, 0.22, ausDry);
+      if (fPot < 0.22) {
+        vec3 ausOchre = vec3(190.0 + (fbm2 - 0.5) * 18.0, 152.0 + (fbm2 - 0.5) * 14.0, 102.0 + (fbm2 - 0.5) * 10.0);
+        col = mix(col, ausOchre, ausDry * 0.42);
+      }
+    }
+
+    // Fractal Micro-Elevation: rolling hills, shallow valleys, depressions & rocky mountain crags (ZERO macro speckle!)
     float microElev = (fbm1 - 0.5) * 0.48 + (fbm2 - 0.5) * 0.30 + (fbm3 - 0.5) * 0.16 + (fbm4 - 0.5) * 0.08;
     float ridgedCrag = 1.0 - abs(fbm3 * 2.0 - 1.0);
     float microNW = (sNoise(gx - 0.035, gy - 0.035, 3.0, 41) - 0.5) * 0.48 + (sNoise(gx - 0.015, gy - 0.015, 11.0, 73) - 0.5) * 0.30;
-    float microSlope = clamp((microElev - microNW) * (28.0 + roughBi * 0.45), -18.0, 18.0);
-    // Modulate bare grassland/desert/mountain terrain with natural hill-valley relief & rocky protrusions!
-    float rockCragBoost = (roughBi > 38.0 || elevBi > 85.0) ? ((ridgedCrag - 0.5) * 16.0) : 0.0;
-    float valleyTint = -microElev * 14.0; // valleys slightly moister/richer; hillcrests slightly sun-warmed!
+    float microSlope = clamp((microElev - microNW) * (24.0 + roughBi * 0.38), -16.0, 16.0) * macroGrain;
+    float rockCragBoost = ((roughBi > 38.0 || elevBi > 85.0) ? ((ridgedCrag - 0.5) * 14.0) : 0.0) * macroGrain;
+    float valleyTint = -microElev * 10.0 * macroGrain;
     col = clamp(col + vec3(microSlope * 0.95 + rockCragBoost - valleyTint * 0.35, microSlope * 1.0 + rockCragBoost + valleyTint * 0.55, microSlope * 0.78 + rockCragBoost * 0.9 - valleyTint * 0.25), 0.0, 255.0);
 
-    // Woodland Canopy + Multi-Variant Vegetation with Natural Fractal Ecotones (valleys denser, hillcrests & edges break into glades/copses!)
+    // Woodland Canopy + Multi-Variant Vegetation with Natural Fractal Ecotones
     bool isForested = false;
-    if (fPot > 0.06) {
-      float clearMul = (uCurYear >= 1820.0 && roughBi < 55.0) ? 0.94 : 0.56;
-      float locCut = 0.24 + hClear * clearMul;
-      // Multi-scale fractal ecotone warp + valley-moisture bias -> kills sharp vector-like forest edges!
-      float ecotoneWarp = (fbm1 - 0.5) * 0.34 + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.16
-                        + (fbm4 - 0.5) * 0.12 + (fbm5 - 0.5) * 0.09 + (fbm6 - 0.5) * 0.07;
-      float valleyMoist = -microElev * 0.26;
-      float mtnBushBoost = clamp((roughBi - 32.0) / 55.0, 0.0, 0.42);
-      float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.58) : 0.0;
+    if (fPot > 0.10) {
+      float clearMul = (uCurYear >= 1820.0 && roughBi < 55.0) ? 0.96 : 0.56;
+      float locCut = 0.26 + hClear * clearMul;
+      float ecotoneWarp = (fbm1 - 0.5) * 0.36 + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.16
+                        + ((fbm4 - 0.5) * 0.12 + (fbm5 - 0.5) * 0.09 + (fbm6 - 0.5) * 0.07) * macroGrain;
+      float valleyMoist = -microElev * 0.22;
+      float mtnBushBoost = clamp((roughBi - 34.0) / 55.0, 0.0, 0.38) * (isAusInland ? 0.15 : 1.0);
+      float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.52) : 0.0;
       float fVal = fPot + mtnBushBoost + ridgeForestBias + valleyMoist + ecotoneWarp;
       if (fVal > locCut) {
         isForested = true;
-        // Wide organic ecotone (0..0.42): sparse outlier copses at edge -> glades -> dense unbroken canopy interior!
-        float depth = smoothstep(0.0, 0.42, fVal - locCut);
-        float crown = (fbm3 - 0.5) * 20.0 + (fbm2 - 0.5) * 14.0 + (fbm4 - 0.5) * 16.0 + (fbm5 - 0.5) * 14.0 + (fbm6 - 0.5) * 12.0;
-        float lonF = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
-        float latF = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
-        vec3 fCol = shadeFloraCanopy25D(gx, gy, lonF, latF, elevBi, roughBi, fPot, crown, shade + microSlope * 0.65, col);
-        // Distinct elevation & slope-driven alpine/subalpine transitions above treeline:
+        float depth = smoothstep(0.0, 0.44, fVal - locCut);
+        float crown = ((fbm3 - 0.5) * 18.0 + (fbm2 - 0.5) * 12.0 + (fbm4 - 0.5) * 14.0 + (fbm5 - 0.5) * 12.0 + (fbm6 - 0.5) * 10.0) * macroGrain;
+        vec3 fCol = shadeFloraCanopy25D(gx, gy, lonHere, latHere, elevBi, roughBi, fPot, crown, shade + microSlope * 0.65, col);
         if (elevBi > 135.0) {
-          vec3 alpRock = vec3(132.0 + shade * 0.8 + rockCragBoost, 134.0 + shade * 0.8 + rockCragBoost, 130.0 + shade * 0.8 + rockCragBoost);
-          vec3 alpSnow = vec3(222.0 + shade * 0.4, 228.0 + shade * 0.4, 236.0 + shade * 0.3);
+          vec3 alpRock = vec3(132.0 + shade * 0.7 + rockCragBoost, 134.0 + shade * 0.7 + rockCragBoost, 130.0 + shade * 0.7 + rockCragBoost);
+          vec3 alpSnow = vec3(222.0 + shade * 0.35, 228.0 + shade * 0.35, 236.0 + shade * 0.25);
           fCol = mix(alpRock, alpSnow, clamp((elevBi - 145.0) / 38.0, 0.0, 1.0));
         } else if (elevBi > 98.0) {
-          fCol = vec3(114.0 + crown * 0.45 + shade * 0.3, 108.0 + crown * 0.45 + shade * 0.3, 58.0 + crown * 0.3);
+          fCol = vec3(114.0 + crown * 0.4 + shade * 0.28, 108.0 + crown * 0.4 + shade * 0.28, 58.0 + crown * 0.25);
         }
-        // Gradual ecotone blending so forest borders dissolve naturally into scattered trees instead of a hard line!
         col = mix(col, fCol, 0.22 + 0.74 * depth);
       } else {
         float nwStep = uZoom >= 38.0 ? 0.018 : 0.065;
         float fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.34 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.20 + valleyMoist;
-        if (fValNW > locCut) col *= vec3(0.78, 0.80, 0.78);
+        if (fValNW > locCut) col *= vec3(0.80, 0.82, 0.80);
       }
     }
 
-    float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
-    float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
-    // Warm up dull grey-brown cleared temperate pasture in Europe/global plains so rural countryside looks lush green, NEVER grey!
-    if (!isForested && elevBi < 88.0 && abs(latHere) > 35.0 && abs(latHere) < 60.0 && col.r < 158.0) {
-      vec3 lushPasture = vec3(74.0 + (fbm3 - 0.5) * 14.0, 110.0 + (fbm3 - 0.5) * 16.0, 50.0 + (fbm3 - 0.5) * 10.0);
-      col = mix(col, lushPasture, 0.62);
+    // Warm up dull grey-brown cleared temperate pasture in Europe & NZ so rural countryside looks lush green, NEVER grey!
+    // Exclude arid desert zones (fPot < 0.14 or col.r > col.g + 6.0) so deserts stay warm golden/ochre sand, NEVER greenish!
+    if (!isForested && elevBi < 88.0 && abs(latHere) > 34.0 && abs(latHere) < 60.0 && col.r < 154.0 && fPot >= 0.14 && !isAusInland) {
+      vec3 lushPasture = isNZ
+        ? vec3(82.0 + (fbm3 - 0.5) * 14.0, 124.0 + (fbm3 - 0.5) * 16.0, 48.0 + (fbm3 - 0.5) * 10.0)
+        : vec3(74.0 + (fbm3 - 0.5) * 14.0, 110.0 + (fbm3 - 0.5) * 16.0, 50.0 + (fbm3 - 0.5) * 10.0);
+      col = mix(col, lushPasture, isNZ ? 0.72 : 0.62);
+    }
+    // Keep arid deserts warm golden-ochre sand (never greenish!)
+    if (!isForested && fPot < 0.12 && elevBi < 72.0 && col.g > col.r - 4.0 && !isNZ) {
+      col = mix(col, vec3(198.0, 174.0, 124.0), 0.36);
     }
     col = applyMicroDesertAndRockFractal(col, gx, gy, elevBi, roughBi, fPot, isForested);
     col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
@@ -2046,21 +2070,22 @@
           float gr = (fbm4 - 0.5) * 12.0 + (fbm5 - 0.5) * 8.0;
           if (mdDens > 0.18) {
             float dNorm = clamp((mdDens - 0.18) / 0.74, 0.0, 1.0);
-            bool isParisCore = (uCurYear >= 1853.0) && (length(vec2((lonHere - 2.345) / 0.22, (latHere - 48.857) / 0.14)) < 1.0);
+            float parisDist = length(vec2((lonHere - 2.345) / 0.20, (latHere - 48.857) / 0.13)) + (fbm2 - 0.5) * 0.48 + (fbm3 - 0.5) * 0.18;
+            float parisBlend = (uCurYear >= 1853.0) ? smoothstep(1.15, 0.35, parisDist) : 0.0;
+            bool isParisCore = parisBlend > 0.45;
             bool isEuroM = (!isAmerM) && (regStM == 0 || regStM == 1);
             vec3 uCol;
-            if (isParisCore) {
-              // Iconic Haussmann Paris: cool zinc-blue Mansard slate roofs + warm creamy limestone facades!
-              vec3 subP  = vec3(118.0, 122.0, 126.0);
-              vec3 midP  = vec3(132.0, 140.0, 150.0);
-              vec3 coreP = vec3(166.0, 170.0, 174.0);
-              uCol = dNorm < 0.50 ? mix(subP, midP, dNorm / 0.50) : mix(midP, coreP, (dNorm - 0.50) / 0.50);
-            } else if (isEuroM) {
-              // Authentic European clay-terracotta urban core & warm terracotta-brown suburbs (Prague, Rome, London, Paris banlieue)
+            if (isEuroM) {
+              // Authentic European clay-terracotta urban core & warm terracotta-brown suburbs, smoothly feathered into Haussmann Paris slate!
               vec3 subE  = vec3(114.0, 98.0, 82.0);
               vec3 midE  = vec3(154.0, 102.0, 82.0);
               vec3 coreE = vec3(178.0, 112.0, 86.0);
-              uCol = dNorm < 0.50 ? mix(subE, midE, dNorm / 0.50) : mix(midE, coreE, (dNorm - 0.50) / 0.50);
+              vec3 eurCol = dNorm < 0.50 ? mix(subE, midE, dNorm / 0.50) : mix(midE, coreE, (dNorm - 0.50) / 0.50);
+              vec3 subP  = vec3(118.0, 122.0, 126.0);
+              vec3 midP  = vec3(132.0, 140.0, 150.0);
+              vec3 coreP = vec3(166.0, 170.0, 174.0);
+              vec3 parCol = dNorm < 0.50 ? mix(subP, midP, dNorm / 0.50) : mix(midP, coreP, (dNorm - 0.50) / 0.50);
+              uCol = mix(eurCol, parCol, parisBlend);
             } else if (uCurYear >= 1900.0 && (isAmerM || regStM == 2)) {
               // Warm Google-Earth stone-taupe urban core & darker olive-taupe residential suburbs!
               vec3 subCol  = vec3(102.0, 106.0, 90.0);
@@ -2107,8 +2132,8 @@
                 // Crisp mid-tier boulevard / avenue dividing angled neighborhoods
                 micCol = uCurYear >= 1900.0 ? vec3(192.0, 188.0, 176.0) : vec3(214.0, 202.0, 168.0);
               } else if (uZoom >= 260.0) {
-                // True procedural city_hf heightfield matched 1:1 to historic core building scale (460 matches paris.bin exact density!)
-                vec2 freqS = vec2(460.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
+                // True procedural city_hf heightfield matched cleanly to historic core building scale (270 avoids noisy TV-static grain!)
+                vec2 freqS = vec2(270.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
                 bool isCommM = (uCurYear >= 1915.0) && (commFlare > 0.42) && !isParisCore;
                 micCol = shadeProcHeightfield(vec2(gx, gy), dAng, freqS, dNorm, regStM, isAmerM, isParisCore, isCommM, uCurYear);
               } else if (dE < 0.095) {
@@ -2143,18 +2168,7 @@
             }
 
             uCol += vec3(gr, gr * 0.96, gr * 0.88);
-            // Iconic Paris grand parks (Bois de Boulogne, Bois de Vincennes, Champ de Mars, Tuileries, Luxembourg)
-            if (isParisCore) {
-              bool inBoulogne  = length(vec2((lonHere - 2.249) / 0.024, (latHere - 48.862) / 0.017)) < 1.0;
-              bool inVincennes = length(vec2((lonHere - 2.433) / 0.028, (latHere - 48.828) / 0.015)) < 1.0;
-              bool inChampMars = length(vec2((lonHere - 2.298) / 0.0065, (latHere - 48.8555) / 0.0045)) < 1.0;
-              bool inTuileries = length(vec2((lonHere - 2.327) / 0.0070, (latHere - 48.8635) / 0.0028)) < 1.0;
-              bool inLuxemb    = length(vec2((lonHere - 2.337) / 0.0045, (latHere - 48.8465) / 0.0032)) < 1.0;
-              if (inBoulogne || inVincennes || inChampMars || inTuileries || inLuxemb) {
-                float pGr = (fbm4 - 0.5) * 18.0;
-                uCol = vec3(46.0 + pGr * 0.7, 78.0 + pGr, 38.0 + pGr * 0.6);
-              }
-            }
+            // Removed hardcoded circular Paris park discs (real Bois de Boulogne/Vincennes open organically from metro_density mdDens!)
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
@@ -2246,20 +2260,10 @@
           : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
 
         bool isAmer = (lonHere < -30.0) || isOceania;
-        col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
-        // Carve iconic Paris grand parks cleanly in the urban_epoch path too (Champ de Mars, Tuileries, Luxembourg, Bois de Boulogne & Vincennes!)
-        if (uCurYear >= 1650.0 && length(vec2((lonHere - 2.345) / 0.125, (latHere - 48.857) / 0.072)) < 1.0) {
-          bool pBoul = length(vec2((lonHere - 2.249) / 0.024, (latHere - 48.862) / 0.017)) < 1.0;
-          bool pVinc = length(vec2((lonHere - 2.433) / 0.028, (latHere - 48.828) / 0.015)) < 1.0;
-          bool pCham = length(vec2((lonHere - 2.298) / 0.0065, (latHere - 48.8555) / 0.0045)) < 1.0;
-          bool pTuil = length(vec2((lonHere - 2.327) / 0.0070, (latHere - 48.8635) / 0.0028)) < 1.0;
-          bool pLux  = length(vec2((lonHere - 2.337) / 0.0045, (latHere - 48.8465) / 0.0032)) < 1.0;
-          if (pBoul || pVinc || pCham || pTuil || pLux) {
-            float pGr = (fbm4 - 0.5) * 18.0 + (fbm5 - 0.5) * 12.0;
-            col = vec3(44.0 + pGr * 0.7, 76.0 + pGr, 38.0 + pGr * 0.6);
-          }
-        }
-        // Legacy evalMacroStructure disabled (removed fake programmer-art urban boxes!)
+        // Clear dark forest understory inside urban footprints so regional towns (e.g. Palmerston North) aren't swallowed by trees!
+        vec3 urbBg = isForested ? mix(col, vec3(92.0, 122.0, 62.0), clamp(uPot * 1.4, 0.0, 0.88)) : col;
+        col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, urbBg);
+        // Removed hardcoded circular Paris park discs & legacy evalMacroStructure!
       }
     }
 
@@ -2729,7 +2733,8 @@
       const u = this.u;
       gl.uniform2f(u.uRes, rW, rH);
       gl.uniform1f(u.uPixStep, isFastMove ? 1.0 : (W > 2200 ? 3.0 : 2.0));
-      gl.uniform1f(u.uZoom, app.zoom * rScale);
+      // Keep uZoom at true app.zoom during fast motion so detail tier NEVER pops/flashes to low-zoom grey blobs while panning!
+      gl.uniform1f(u.uZoom, app.zoom);
       gl.uniform1f(u.uCurYear, curYear);
       gl.uniform2f(u.uGridDims, cols, rows);
       gl.uniform4f(u.uGridBounds, gGrid.lon0, gGrid.lon1, gGrid.lat0, gGrid.lat1);
