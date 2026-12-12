@@ -278,7 +278,7 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed, cityPal)
   // Pass 1: Build contiguous 5-tone heightfield (exact palmerston_north_real_hf.py material hierarchy!)
   for (let y = 0; y < N; y++) {
     const row = y * N;
-    const edgeY = Math.min(y, N - 1 - y) / (N * 0.03);
+    const edgeY = Math.min(y, N - 1 - y) / (N * 0.08);
     for (let x = 0; x < N; x++) {
       const idx = row + x;
       const isWat = water[idx] === 1;
@@ -293,7 +293,7 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed, cityPal)
       const rF = redF[idx];
 
       const isBridge = isArt && dw <= 1.6;
-      const edgeX = Math.min(x, N - 1 - x) / (N * 0.03);
+      const edgeX = Math.min(x, N - 1 - x) / (N * 0.08);
       const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
       if (isWat && !isBridge) {
         // Draw real harbour/bay/river water (e.g. Wellington Harbour, Sydney Harbour) instead of transparent green land!

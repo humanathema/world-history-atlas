@@ -125,7 +125,8 @@
 
   vec2 sampleGridCoords(vec2 sxTop) {
     if (uIsGlobe == 1) {
-      float syFlat = (uTiltDeg < 89.0) ? (uRes.y * 0.5 + (sxTop.y - uRes.y * 0.5) / sin(uTiltDeg * 0.01745329)) : sxTop.y;
+      float effTilt = mix(90.0, uTiltDeg, smoothstep(8.0, 24.0, uZoom));
+      float syFlat = (effTilt < 89.0) ? (uRes.y * 0.5 + (sxTop.y - uRes.y * 0.5) / sin(effTilt * 0.01745329)) : sxTop.y;
       float dx = (sxTop.x - uGlobeCenter.x) / uGlobeRad;
       float dy = -(syFlat - uGlobeCenter.y) / uGlobeRad;
       float cR = cos(uGlobeRoll), sR = sin(uGlobeRoll);
@@ -871,12 +872,13 @@
     bool isTiltFacade = false;
     float tiltSlopeShade = 0.0;
     float tiltCos = 0.0;
-    if (uTiltDeg < 89.0) {
-      tiltCos = cos(uTiltDeg * 0.01745329);
-      // Match 2.5D vertical lift identically across 0.30x motion (uPixStep=1) and 1.0x settle (uPixStep>=2) so buildings NEVER shrink/disappear when you stop rotating!
+    float effTiltM = (uIsGlobe == 1) ? mix(90.0, uTiltDeg, smoothstep(8.0, 24.0, uZoom)) : uTiltDeg;
+    if (effTiltM < 89.0) {
+      tiltCos = cos(effTiltM * 0.01745329);
+      // Scale 2.5D vertical lift proportionally with uZoom (so mountains/buildings NEVER grow taller when zooming out!)
       float liftScale = (uPixStep <= 1.01) ? 0.30 : 1.0;
-      float mtnLiftPx = clamp((uZoom - 2.0) * 0.48, 0.0, 38.0) * tiltCos * liftScale;
-      float bldgLiftPx = (uZoom >= 120.0) ? clamp((uZoom - 120.0) * 0.022, 0.0, 22.0) * tiltCos * liftScale : 0.0;
+      float mtnLiftPx = clamp((uZoom - 8.0) * 0.14, 0.0, 56.0) * tiltCos * liftScale;
+      float bldgLiftPx = (uZoom >= 140.0) ? clamp((uZoom - 140.0) * 0.0085, 0.0, 34.0) * tiltCos * liftScale : 0.0;
       float maxLiftPx = max(mtnLiftPx, bldgLiftPx);
       if (maxLiftPx >= 1.5) {
         float stepPx = max(uPixStep, maxLiftPx / 28.0);
