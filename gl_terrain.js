@@ -1543,6 +1543,7 @@
        (gy - uCoreBounds.y) * uCoreBounds.w >= 0.0 && (gy - uCoreBounds.y) * uCoreBounds.w <= 1.0);
 
     // Suppress isolated 1-texel dark salt-lake speckles on high snowy mountain plateaus (Himalayas/Tibet)
+    float elevBi = mix(mix(t00.g, t10.g, fx), mix(t01.g, t11.g, fx), fy);
     if (elevBi > 105.0 && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
 
     if (coastVal < 0.48 && !inCoreBox) {
@@ -1631,7 +1632,6 @@
     float wSum = w00 + w10 + w01 + w11;
     vec3 col;
     float fPot;
-    float elevBi = mix(mix(t00.g, t10.g, fx), mix(t01.g, t11.g, fx), fy);
     float roughBi = mix(mix(t00.a, t10.a, fx), mix(t01.a, t11.a, fx), fy);
 
     if (wSum > 0.001) {
