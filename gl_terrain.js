@@ -2247,19 +2247,7 @@
       }
     }
 
-    // Terrain-integrated road network baked directly into the tactile GPU landscape (stays visible even while panning at 60fps!)
-    if (uHasRoadSdf == 1 && uZoom >= 3.5 && uZoom <= 85.0 && uCurYear >= -300.0) {
-      float rdZoomFade = smoothstep(3.5, 8.0, uZoom) * (uZoom <= 48.0 ? 1.0 : clamp(1.0 - (uZoom - 48.0) / 37.0, 0.0, 1.0));
-      vec2 rUv = clamp((vec2(gx, gy) + 0.5) / uGridDims, 0.0, 1.0);
-      vec2 rSdf = texture(uRoadSdfTex, rUv).rg * 6.0;
-      float dRoad = uCurYear >= 1845.0 ? min(rSdf.g, rSdf.r + 1.8) : rSdf.r;
-      float halfW = clamp(0.92 / max(uZoom * 0.30, 1.0), 0.032, 0.16);
-      if (dRoad < halfW * 1.55) {
-        vec3 baseRd = uCurYear >= 1900.0 ? vec3(172.0, 170.0, 162.0) : vec3(188.0, 174.0, 144.0);
-        if (dRoad < halfW) col = mix(col, baseRd, 0.56 * rdZoomFade);
-        else col = mix(col, vec3(28.0, 32.0, 28.0), 0.24 * rdZoomFade);
-      }
-    }
+    // Coarse 10km uRoadSdfTex raster permanently removed (produced 90-deg rectilinear staircase lines at 66x; smooth vector roads live in app.js!)
     if (false && uHasRoadSdf == 1 && uZoom >= 7.5 && uZoom <= 92.0 && uCurYear >= -300.0) {
       float rdZoomFade = uZoom <= 48.0 ? 1.0 : clamp(1.0 - (uZoom - 48.0) / 44.0, 0.0, 1.0);
       vec2 rUv = clamp((vec2(gx, gy) + 0.5) / uGridDims, 0.0, 1.0);
