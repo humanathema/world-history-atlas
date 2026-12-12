@@ -376,7 +376,6 @@
     float hC  = evalFloraCrownFast(fp, aspect, porosity);
     float hNW = evalFloraCrownFast(fp - vec2(0.26, 0.26), aspect, porosity);
     float leafN = (sNoise(gx, gy, tFreq * 2.8, 313) - 0.5) * 16.0;
-    float zoomBlend = smoothstep(140.0, 420.0, uZoom);
     vec3 microCol = origFCol;
     if (hC > 0.06) {
       vec3 domeCol = mix(cLo, cHi, clamp(hC, 0.0, 1.0)) + vec3(leafN * 0.7, leafN, leafN * 0.55);

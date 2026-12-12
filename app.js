@@ -588,9 +588,13 @@ class AtlasApp {
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
         optJson("data/v4_webp/index.json?v=1"),
         optJson("data/city_heights/index.json?v=2"),
-      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i, skyi]) => {
+        fetchBinGz("data/terrain_fractal_params.bin.gz?v=1", null),
+        fetchBinGz("data/flora_lsystem_atlas.bin.gz?v=1", null),
+      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i, skyi, tfpBuf, flaBuf]) => {
         if (v4i) this.v4DnaIndex = v4i;
         if (skyi) this.cityHeightsIndex = skyi;
+        if (tfpBuf) this.terrainFractalParams = new Uint8Array(tfpBuf);
+        if (flaBuf) this.floraLSystemAtlas = new Uint8Array(flaBuf);
         if (c8Buf) this.coastHiRes8x = new Uint8Array(c8Buf);
         if (ueBuf) this.urbanEpoch = new Uint8Array(ueBuf);
         if (tsBuf) this.terrainStruct = new Uint8Array(tsBuf);
@@ -6354,7 +6358,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v326 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v327 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7469,7 +7473,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v326 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v327 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
