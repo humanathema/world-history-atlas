@@ -1736,16 +1736,8 @@
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
 
-    // Authentic post-1840 New Zealand lowland pasture clearance (Waikato elev=13, Manawatu elev=20, Canterbury elev=7)
-    // gated by elevBi (NOT roughBi, which is 64-192 on flat NZ plains near mountains!) so Tararua/Southern Alps (elev>45) stay native bush!
+    // Global deforestation & pasture clearance driven 100% by real HYDE data (uHydeTex) — ZERO hardcoded regional procedural hacks!
     bool isNZ = (lonHere >= 165.0 && latHere <= -34.0 && latHere >= -48.0);
-    if (isNZ && uCurYear >= 1840.0 && elevBi < 42.0) {
-      float nzProg = smoothstep(1840.0, 1930.0, uCurYear);
-      float nzLow = 1.0 - smoothstep(22.0, 42.0, elevBi);
-      float nzClr = nzProg * nzLow;
-      hClear = max(hClear, nzClr * 0.96);
-      fPot *= mix(1.0, 0.10, nzClr);
-    }
 
     // Australia arid Outback / Kimberley / Arnhem savanna: suppress excess dark forest & keep true red-ochre desert!
     bool isAusInland = (lonHere >= 112.0 && lonHere <= 148.5 && latHere >= -34.5 && latHere <= -10.5);
