@@ -541,7 +541,7 @@ class AtlasApp {
         optJson("data/city_graphs.json?v=1"),
         optJson("data/textual_milieu_priors.json?v=1"),
         optJson("data/prosopography.json?v=1"),
-        optJson("data/city_hf/index.json?v=4"),
+        optJson("data/city_hf/index.json?v=5"),
         optJson("data/metro_hf/index.json?v=3"),
         optJson("data/city_mini_hf/index.json?v=2"),
         optJson("data/region_hf/index.json?v=1"),

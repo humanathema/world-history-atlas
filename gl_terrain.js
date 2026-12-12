@@ -434,7 +434,14 @@
       ivec2 bid = ivec2(floor(stP));
       float blkSeed = hash2(bid.x, bid.y, 613);
 
-      float stW = mix(0.088, 0.072, dNorm);
+      float stW = mix(0.068, 0.056, dNorm);
+      // Organic neighborhood parks & leafy reserves in outer/mid suburbs
+      float parkN = sNoise(qg.x * 26.0, qg.y * 26.0, 1.0, 761);
+      if (parkN > 0.72 && dNorm < 0.78 && !isComm) {
+        mat = 6;
+        float tH = hash2(qid.x, qid.y, 719);
+        return tH > 0.50 ? 1.55 : 0.28;
+      }
       // Clean unified residential lanes (no unconstrained fat white dBvd streaks that chop off at Voronoi district seams!
       // Real arterial boulevards are supplied continuously by osm_regional_roads.json & metro_density!)
       if (dSt < stW) {
@@ -496,10 +503,16 @@
     }
 
     // Modern / Surveyed Grid City Blocks (orthogonal streets, crisp lots, commercial cores & Haussmann courtyards)
+    float parkNG = sNoise(qg.x * 26.0, qg.y * 26.0, 1.0, 761);
+    if (parkNG > 0.73 && dNorm < 0.78 && !isComm && !isParis) {
+      mat = 6;
+      float tH = hash2(qid.x, qid.y, 719);
+      return tH > 0.48 ? 1.55 : 0.26;
+    }
     vec2 bf = fract(bp);
     ivec2 bid = ivec2(floor(bp));
     float blkSeed = hash2(bid.x, bid.y, 613);
-    float stW = isParis ? 0.105 : (isComm ? 0.125 : 0.14);
+    float stW = isParis ? 0.095 : (isComm ? 0.092 : 0.088);
     if (bf.x < stW || bf.y < stW) {
       mat = 3;
       return 0.0;
@@ -560,11 +573,11 @@
       cCol = curYear >= 1900.0 ? vec3(222.0, 218.0, 208.0)
            : (curYear < -400.0 ? vec3(212.0, 196.0, 158.0) : vec3(226.0, 214.0, 182.0));
     } else if (mat == 3) {
-      // Quieter secondary residential street / lane (distinctly softer than primary boulevards!)
-      cCol = curYear >= 1900.0 ? vec3(178.0, 174.0, 164.0)
-           : (curYear < -400.0 ? vec3(186.0, 170.0, 136.0) : vec3(204.0, 192.0, 162.0));
+      // Quieter secondary residential street / lane (muted asphalt in modern era so streets don't scream as bright grey grids!)
+      cCol = curYear >= 1900.0 ? vec3(134.0, 136.0, 130.0)
+           : (curYear < -400.0 ? vec3(186.0, 170.0, 136.0) : vec3(198.0, 186.0, 156.0));
     } else if (mat == 6) {
-      cCol = (hVal > 0.8) ? vec3(52.0, 86.0, 40.0) : vec3(84.0, 116.0, 62.0);
+      cCol = (hVal > 0.8) ? vec3(44.0, 78.0, 38.0) : vec3(74.0, 108.0, 56.0);
     } else {
       bool isEuro = (!isAmer) && (effSt == 0 || effSt == 1);
       if (isParis && curYear >= 1853.0) {
@@ -572,7 +585,7 @@
           ? mix(vec3(198.0, 192.0, 176.0), vec3(218.0, 212.0, 196.0), (lH - 0.72) / 0.28)
           : mix(vec3(112.0, 124.0, 138.0), vec3(158.0, 166.0, 174.0), lH / 0.72);
       } else if (isComm && curYear >= 1915.0) {
-        cCol = mix(vec3(182.0, 182.0, 176.0), vec3(226.0, 224.0, 216.0), lH);
+        cCol = mix(vec3(172.0, 174.0, 170.0), vec3(214.0, 212.0, 206.0), lH);
       } else if (curYear < -400.0) {
         // Bronze / Iron Age material culture: sun-dried ochre mudbrick (Near East/Med/Indus) vs warm straw-thatch & timber
         cCol = (effSt == 3 || effSt == 0 || effSt == 4)
@@ -593,7 +606,16 @@
         cCol = lH > 0.52 ? mix(vec3(146.0, 108.0, 74.0), vec3(178.0, 134.0, 92.0), (lH - 0.52) / 0.48)
                          : mix(vec3(96.0, 92.0, 84.0), vec3(128.0, 112.0, 92.0), lH / 0.52);
       } else if (curYear >= 1905.0 && (isAmer || effSt == 2)) {
-        cCol = mix(subregionalEraRoofColor(gPos, effSt, 0, curYear), subregionalEraRoofColor(gPos, effSt, 1, curYear), lH);
+        // Modern v4 Trends+Exceptions multi-tone roof mix: cool slate, warm grey, charcoal & muted terracotta/iron-red accents
+        if (lH < 0.24) {
+          cCol = mix(vec3(86.0, 90.0, 92.0), vec3(112.0, 114.0, 112.0), lH / 0.24);
+        } else if (lH < 0.68) {
+          cCol = mix(vec3(118.0, 120.0, 116.0), vec3(154.0, 152.0, 146.0), (lH - 0.24) / 0.44);
+        } else if (lH < 0.86) {
+          cCol = mix(vec3(142.0, 98.0, 84.0), vec3(166.0, 114.0, 94.0), (lH - 0.68) / 0.18);
+        } else {
+          cCol = mix(vec3(164.0, 166.0, 162.0), vec3(196.0, 194.0, 188.0), (lH - 0.86) / 0.14);
+        }
       } else {
         cCol = subregionalEraRoofColor(gPos, effSt, mat == 8 ? 1 : 0, curYear);
       }
@@ -1049,56 +1071,76 @@
         return mix(bgCol, vec3(126.0, 128.0, 122.0), 0.84);
       }
 
-      // Major arterial avenues (~500 m spacing) & secondary cross-streets (~110 m spacing)
-      vec2 aveP = gGrid * 20.0;
+      // v4 Trends+Exceptions: inner historic survey core stays orthogonal; outer suburbs break into organic neighborhood sub-grids + parks!
+      vec2 subGrid = gGrid;
+      float outerBlend = smoothstep(0.065, 0.145, distC);
+      if (outerBlend > 0.01) {
+        vec4 vSub = voronoiBlock(gGrid * 10.5, 0.72);
+        ivec2 sCid = ivec2(floor(vSub.z + 0.5), floor(vSub.w + 0.5));
+        float subTilt = (hash2(sCid.x, sCid.y, 743) - 0.5) * 0.78 * outerBlend;
+        float cS = cos(subTilt), sS = sin(subTilt);
+        vec2 warpG = vec2((fbm1 - 0.5), (fbm2 - 0.5)) * 0.018 * outerBlend;
+        subGrid = vec2(gGrid.x * cS - gGrid.y * sS, gGrid.x * sS + gGrid.y * cS) + warpG;
+      }
+
+      // Organic green parks, sports reserves & leafy riparian edges (no wall-to-wall rectilinear concrete!)
+      float parkField = sNoise(gGrid.x * 28.0, gGrid.y * 28.0, 1.0, 761);
+      if (!inCbdCore && (parkField > 0.69 || (uPot < 0.34 && parkField > 0.52))) {
+        float trP = hash2(int(floor(gGrid.x * 1350.0)), int(floor(gGrid.y * 1350.0)), 719);
+        vec3 pkC = trP > 0.48 ? vec3(44.0, 82.0, 40.0) : vec3(74.0, 110.0, 56.0);
+        return mix(bgCol, pkC, 0.84);
+      }
+
+      // Major arterial avenues (~550 m spacing, thinner & lower-contrast so they don't form a glaring checkerboard!)
+      vec2 aveP = subGrid * 18.0;
       vec2 aveF = fract(aveP);
-      float aveW = clamp(1.4 * uPixStep / max(zoom / 20.0, 1.0), 0.032, 0.11);
+      float aveW = clamp(0.95 * uPixStep / max(zoom / 18.0, 1.0), 0.018, 0.056);
       bool onAve = (aveF.x < aveW || aveF.y < aveW);
       if (onAve) {
-        vec3 aveCol = inCbdCore ? vec3(198.0, 194.0, 184.0) : vec3(166.0, 166.0, 158.0);
-        return mix(bgCol, aveCol, 0.84);
+        vec3 aveCol = inCbdCore ? vec3(172.0, 170.0, 162.0) : vec3(132.0, 136.0, 130.0);
+        return mix(bgCol, aveCol, 0.74);
       }
-      // Secondary street grid (~110 m blocks) with screen-space minimum street width (>= 1.2 px)
-      float stFreq = 92.0 * blkM;
-      vec2 stP = gGrid * stFreq;
+      // Secondary street grid (~120 m blocks) with subtle muted asphalt streets
+      float stFreq = 86.0 * blkM;
+      vec2 stP = subGrid * stFreq;
       vec2 stF = fract(stP);
       ivec2 stId = ivec2(floor(stP));
       float blkH = hash2(stId.x, stId.y, 907);
-      float stW = clamp(1.25 * uPixStep / max(zoom / stFreq, 1.0), 0.11, 0.22);
+      float stW = clamp(0.85 * uPixStep / max(zoom / stFreq, 1.0), 0.055, 0.115);
       bool onSt = (stF.x < stW || stF.y < stW);
       if (onSt) {
-        vec3 stCol = inCbdCore ? vec3(168.0, 168.0, 162.0) : vec3(132.0, 136.0, 128.0);
-        return mix(bgCol, stCol, 0.78);
+        vec3 stCol = inCbdCore ? vec3(148.0, 150.0, 144.0) : vec3(114.0, 120.0, 112.0);
+        return mix(bgCol, stCol, 0.68);
       }
-      // Block interior: occasional green sports park / school oval (~11%)!
-      if (blkH < 0.11 && !inCbdCore) {
-        vec3 pkCol = blkH < 0.05 ? vec3(166.0, 134.0, 74.0) : vec3(52.0, 96.0, 46.0); // Sports turf / dry summer park
-        return mix(bgCol, pkCol, 0.82);
+      // Block interior: occasional green sports park / school oval (~14%)!
+      if (blkH < 0.14 && !inCbdCore) {
+        vec3 pkCol = blkH < 0.04 ? vec3(124.0, 128.0, 74.0) : vec3(52.0, 92.0, 44.0);
+        return mix(bgCol, pkCol, 0.84);
       }
-      // 80%+ Fine-Grain NZ/Oceania Residential vs Bright Commercial CBD Cluster (warm grey-red roofs + concrete yards, NOT swallowed by forest!)
+      // v4 Residential vs CBD Cluster: lush leafy gardens + cool slate/grey roofs + muted red-iron accents!
       bool isCbd = inCbdCore || (!isCrucifix && uPot > 0.82);
-      bool isCourt = (!isCbd) && (stF.x > 0.44 && stF.x < 0.68 && stF.y > 0.44 && stF.y < 0.68);
+      bool isCourt = (!isCbd) && (stF.x > 0.36 && stF.x < 0.72 && stF.y > 0.36 && stF.y < 0.72);
       if (isCourt) {
         float gH = hash2(stId.x * 3, stId.y * 3, 719);
-        return mix(bgCol, gH > 0.45 ? vec3(74.0, 104.0, 52.0) : vec3(92.0, 118.0, 62.0), 0.78);
+        return mix(bgCol, gH > 0.42 ? vec3(48.0, 84.0, 42.0) : vec3(78.0, 110.0, 56.0), 0.82);
       }
       // Individual street-facing building footprints (4x3 residential house lots vs 2x2 large commercial buildings!)
       vec2 lotP = stP * (isCbd ? vec2(2.0, 2.0) : vec2(4.0, 3.0));
       vec2 lf = fract(lotP);
       ivec2 lid = ivec2(floor(lotP));
       float lH = hash2(lid.x, lid.y, 983);
-      if (lf.x < 0.09 || lf.y < 0.09) {
-        // Subtle grey concrete driveways & lawn margins (no dark forest swallow!)
-        return mix(bgCol, isCbd ? vec3(132.0, 134.0, 130.0) : vec3(104.0, 114.0, 94.0), 0.80);
+      if (lf.x < 0.16 || lf.y < 0.16) {
+        // Leafy suburban lawns & driveway margins (natural green-grey mix!)
+        return mix(bgCol, isCbd ? vec3(128.0, 130.0, 126.0) : vec3(74.0, 100.0, 58.0), 0.78);
       }
       vec3 rCol = isCbd
-        ? mix(vec3(194.0, 194.0, 188.0), vec3(232.0, 230.0, 224.0), lH)
-        : (lH > 0.66 ? mix(vec3(148.0, 98.0, 82.0), vec3(172.0, 116.0, 92.0), (lH - 0.66) / 0.34)
-                     : (lH < 0.32 ? mix(vec3(102.0, 106.0, 104.0), vec3(128.0, 130.0, 126.0), lH / 0.32)
-                                  : mix(vec3(132.0, 132.0, 126.0), vec3(162.0, 158.0, 150.0), (lH - 0.32) / 0.34)));
-      if (lf.x < 0.28 || lf.y < 0.28) rCol += vec3(10.0, 9.0, 8.0);
+        ? mix(vec3(178.0, 180.0, 176.0), vec3(214.0, 212.0, 206.0), lH)
+        : (lH > 0.78 ? mix(vec3(144.0, 96.0, 82.0), vec3(166.0, 112.0, 92.0), (lH - 0.78) / 0.22)
+                     : (lH < 0.28 ? mix(vec3(86.0, 92.0, 92.0), vec3(114.0, 118.0, 116.0), lH / 0.28)
+                                  : mix(vec3(118.0, 122.0, 118.0), vec3(152.0, 152.0, 146.0), (lH - 0.28) / 0.50)));
+      if (lf.x < 0.30 || lf.y < 0.30) rCol += vec3(9.0, 9.0, 8.0);
       else if (lf.x > 0.82 || lf.y > 0.82) rCol *= vec3(0.84, 0.84, 0.86);
-      return mix(bgCol, rCol, clamp(0.86 + uPot * 0.12, 0.0, 0.96));
+      return mix(bgCol, rCol, clamp(0.84 + uPot * 0.12, 0.0, 0.94));
     }
 
     // 1. COHERENT CITY SKELETON AXIS (coarse 10km uRoadSdfTex blobs completely removed!)
@@ -2155,13 +2197,13 @@
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
-          // Real OSM Horizontal & Radial Corridors — clean solid road surface with zero buildings poking through!
+          // Real OSM Horizontal & Radial Corridors — crisp dark-mid asphalt (no fat pale-beige ribbons!)
           if (allowRoad) {
-            float rStr = smoothstep(roadCut, min(0.96, roadCut + 0.16), mdRoad);
+            float rStr = smoothstep(roadCut + 0.08, min(0.98, roadCut + 0.24), mdRoad);
             vec3 rCol = (uCurYear >= 1900.0
-              ? mix(vec3(156.0, 152.0, 142.0), vec3(186.0, 182.0, 172.0), rStr)
-              : mix(vec3(184.0, 172.0, 144.0), vec3(210.0, 198.0, 166.0), rStr)) + vec3(gr * 0.35);
-            float rCov = (uZoom >= 260.0 ? mix(0.65, 0.96, rStr) : (0.34 + rStr * 0.44)) * mdEdgeFade;
+              ? mix(vec3(114.0, 116.0, 112.0), vec3(146.0, 146.0, 140.0), rStr)
+              : mix(vec3(178.0, 166.0, 140.0), vec3(204.0, 192.0, 162.0), rStr)) + vec3(gr * 0.30);
+            float rCov = (uZoom >= 260.0 ? mix(0.50, 0.80, rStr) : (0.28 + rStr * 0.38)) * mdEdgeFade;
             col = mix(col, rCol, rCov);
           }
         } else if (mdDens < 0.10 && mdRoad < 0.20 && coreDist < 0.45 && mdEdgeFade > 0.80) {
