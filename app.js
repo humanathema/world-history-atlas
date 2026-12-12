@@ -646,7 +646,7 @@ class AtlasApp {
         optJson("data/ancient_civilizations_inference.json?v=1"),
         optJson("data/global_settlement_morphology_dna.json?v=2"),
         optJson("data/transport_economy_network.json?v=1"),
-        optJson("data/adna_constraints_overlay.json?v=1"),
+        optJson("data/adna_constraints_overlay.json?v=2"),
         optJson("data/fauna_guilds_overlay.json?v=1"),
       ]).then(([ho, hb, hl, lp, sp, cg, tp, pr, dwb, aci, gmd, ten, adna, fau]) => {
         if (ho) this.housesOverlay = ho;
@@ -6340,7 +6340,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v324 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v325 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7455,7 +7455,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v324 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v325 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -8573,28 +8573,51 @@ class AtlasApp {
 
     // 0b. aDNA Split-Time Corridors & Postulated Unrecorded Settlements (grounded in 13 peer-reviewed papers)
     if (this.opts.adnaOverlay && this.adnaOverlay) {
-      const posts = this.adnaOverlay.settlement_postulates || [];
-      for (const sp of posts) {
-        if (yr < sp.year - 1200 || yr > sp.year + 1800) continue;
-        const gxS = ((sp.lon + 180) / 360) * this.cols;
-        const gyS = ((80 - sp.lat) / 135) * this.rows;
-        const pt = this.gridToScreen(gxS, gyS);
-        if (!pt || !Number.isFinite(pt[0]) || pt[0] < -40 || pt[0] > this.canvas.width + 40) continue;
-        ctx.save();
-        ctx.strokeStyle = "rgba(245, 194, 107, 0.92)";
-        ctx.fillStyle = "rgba(245, 194, 107, 0.22)";
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([3, 2]);
+      const g = this.world.grid;
+      // 1. Real p3k14c radiocarbon archaeological clusters (subtle amber rings once occupied)
+      const c14s = this.adnaOverlay.c14_clusters || [];
+      ctx.save();
+      for (const c of c14s) {
+        if (yr < c.year - 300 || yr > c.year + 2500) continue;
+        const gxC = ((c.lon - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1);
+        const gyC = ((c.lat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1);
+        const pt = this.gridToScreen(gxC, gyC);
+        if (!pt || !Number.isFinite(pt[0]) || pt[0] < -30 || pt[0] > W + 30 || pt[1] < -30 || pt[1] > H + 30) continue;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.arc(pt[0], pt[1], 6.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(pt[0], pt[1], Math.min(7.5, 2.5 + Math.log10(Math.max(1, c.n_dates)) * 1.8), 0, Math.PI * 2);
         ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = "600 10px -apple-system, BlinkMacSystemFont, monospace";
-        ctx.fillStyle = "#fde6b0";
-        ctx.fillText(`◈ ${sp.name} (${sp.plan_type}, ~${sp.pop_ci90 ? sp.pop_ci90[0] + "-" + sp.pop_ci90[1] : ""})`, pt[0] + 9, pt[1] + 3);
-        ctx.restore();
       }
+      // 2. Real AADR v66.p1 ancient human genome sites (colored by dominant observed Y-DNA clade)
+      const sites = this.adnaOverlay.aadr_sites || [];
+      let lblCount = 0;
+      ctx.font = "600 9.5px -apple-system, BlinkMacSystemFont, monospace";
+      for (const st of sites) {
+        if (yr < st.y0 - 400 || yr > st.y1 + 400) continue;
+        const gxS = ((st.lon - g.lon0) / (g.lon1 - g.lon0)) * (this.cols - 1);
+        const gyS = ((st.lat - g.lat0) / (g.lat1 - g.lat0)) * (this.rows - 1);
+        const pt = this.gridToScreen(gxS, gyS);
+        if (!pt || !Number.isFinite(pt[0]) || pt[0] < -30 || pt[0] > W + 30 || pt[1] < -30 || pt[1] > H + 30) continue;
+        const r = Math.min(7.0, 2.6 + Math.log10(Math.max(1, st.n)) * 2.2);
+        ctx.fillStyle = st.color || "#cbd5e1";
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#090d16";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        if (this.zoom >= 2.2 && lblCount < 40) {
+          const tag = `${st.name} (${st.n}g${st.ydna && st.ydna !== "n/a" ? " · " + st.ydna : ""})`;
+          ctx.fillStyle = "rgba(8, 12, 22, 0.85)";
+          ctx.fillText(tag, pt[0] + r + 4, pt[1] + 3);
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillText(tag, pt[0] + r + 3, pt[1] + 2);
+          lblCount++;
+        }
+      }
+      ctx.restore();
     }
 
     // 0c. H6-Fauna: 12-Guild 72,020-Year Wildlife, Megafauna & Livestock Corridors (antimeridian-safe)
