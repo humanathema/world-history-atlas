@@ -1,7 +1,7 @@
-// Off-thread 1:1 JS port of our Python v4 Trends+Exceptions Bottom-Up 2.5D City Synthesizer
-// (src/morphology/palmerston_north_trends_exceptions_test.py)
-// Input: compact ~7-20 KB v4_dna RGBA8 buffer (160x160 or 256x256: R=urban, G=park_tree, B=bitmask, A=red_roof)
-// Output: crisp 512x512 RGBA8 2.5D heightfield-shaded city tile (RGB=shaded roofs/streets/trees/rail, A=organic feathered mask)
+// Off-thread Non-Grid 2.5D Heightfield City Synthesizer calibrated directly on palmerston_north_real_hf.py
+// Input: compact ~7-20 KB v4_dna RGBA8 packet (160x160 or 256x256: R=urban, G=park_tree, B=bitmask, A=red_roof)
+// Output: 512x512 RGBA8 2.5D heightfield-shaded tile — ZERO regular waffle-iron grid, variable-aspect staggered parcels,
+//         soft 1px grey aprons around commercial peaks, organic fBm forest canopies (H=2.2..3.2), and low-relief cohesive roofs (H=1.1..1.8)!
 "use strict";
 
 function hash2(x, y, s) {
@@ -10,7 +10,20 @@ function hash2(x, y, s) {
   return ((h ^ (h >>> 16)) >>> 0) * (1.0 / 4294967296.0);
 }
 
-// Fast 2-pass Chamfer distance transform (L1/L2 approx in pixels, O(N)!)
+function vNoise(x, y, s) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uy = fy * fy * (3.0 - 2.0 * fy);
+  const a = hash2(ix, iy, s), b = hash2(ix + 1, iy, s);
+  const c = hash2(ix, iy + 1, s), d = hash2(ix + 1, iy + 1, s);
+  return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+
+function fbm2(x, y, s) {
+  return 0.62 * vNoise(x, y, s) + 0.38 * vNoise(x * 2.03 + 11.7, y * 2.03 - 7.3, s + 31);
+}
+
 function computeDist(mask, N) {
   const INF = 9999.0;
   const d = new Float32Array(N * N);
@@ -48,97 +61,101 @@ function computeDist(mask, N) {
   return d;
 }
 
-// Calibrated 14-region palettes (exact match to gl_terrain.js subregionalEraRoofColor & global_regional_palettes.py)
+// Calibrated 5-tone cohesive regional palettes (exact palmerston_north_real_hf.py warm-neutral medium!)
 function getRegionalPalette(lat, lon) {
-  // Returns { roofA, roofB, conc, grass, commA, commB, treeBase, railBed }
   if (lon >= 140.0 && lat <= -10.0) {
-    // Aotearoa NZ & Oceania (calibrated on Palmerston North)
+    // Aotearoa NZ & Oceania (1:1 palmerston_north_real_hf.py!)
     return {
-      roofA: [150, 104, 90], roofB: [118, 116, 112],
-      conc: [134, 134, 132], grass: [74, 90, 52],
-      commA: [192, 194, 192], commB: [174, 176, 174],
-      treeBase: [38, 56, 30], railBed: [152, 138, 118],
+      ground: [108, 110, 96], conc: [118, 116, 114], grass: [86, 102, 58], grassHi: [108, 118, 68],
+      forest: [44, 60, 34], darkSlate: [92, 90, 88], midGrey: [126, 124, 120],
+      warmRoof: [128, 114, 106], silverGrey: [164, 166, 166], whitePeak: [204, 206, 204],
+      apron: [142, 142, 140], road: [134, 134, 132], majorRoad: [152, 148, 140], railBed: [148, 134, 114],
     };
   }
   if (lon >= -14.0 && lon <= 12.0 && lat >= 20.0 && lat <= 36.0) {
-    // Maghreb / Oasis-Medina (calibrated on Marrakech)
+    // Maghreb / Marrakech (sun-bleached yellowish-grey adobe, soft shadows)
     return {
-      roofA: [188, 174, 148], roofB: [174, 160, 136],
-      conc: [172, 158, 134], grass: [94, 104, 62],
-      commA: [196, 184, 160], commB: [182, 170, 146],
-      treeBase: [48, 66, 34], railBed: [164, 148, 124],
+      ground: [164, 152, 128], conc: [172, 160, 138], grass: [104, 110, 68], grassHi: [122, 124, 78],
+      forest: [54, 70, 38], darkSlate: [142, 132, 112], midGrey: [172, 160, 138],
+      warmRoof: [186, 172, 146], silverGrey: [192, 180, 156], whitePeak: [206, 196, 176],
+      apron: [176, 164, 142], road: [158, 146, 124], majorRoad: [176, 164, 140], railBed: [162, 146, 122],
     };
   }
   if (lon >= 4.0 && lon <= 32.0 && lat >= 55.0) {
-    // Nordic / Baltic (calibrated on Stockholm)
+    // Nordic / Stockholm (warm grey-brown roofs, never blue-grey)
     return {
-      roofA: [126, 116, 108], roofB: [108, 102, 98],
-      conc: [122, 118, 114], grass: [64, 84, 48],
-      commA: [164, 162, 158], commB: [148, 146, 142],
-      treeBase: [36, 54, 30], railBed: [134, 124, 112],
+      ground: [102, 104, 92], conc: [118, 114, 110], grass: [74, 92, 54], grassHi: [94, 108, 64],
+      forest: [38, 56, 32], darkSlate: [86, 82, 78], midGrey: [116, 110, 104],
+      warmRoof: [126, 112, 102], silverGrey: [148, 144, 138], whitePeak: [178, 174, 168],
+      apron: [132, 128, 124], road: [126, 124, 120], majorRoad: [146, 142, 136], railBed: [138, 126, 112],
     };
   }
   if (lon >= -10.0 && lon <= 30.0 && lat >= 34.0 && lat <= 45.0) {
-    // Mediterranean / Classical Italy & Greece (calibrated on Rome)
+    // Mediterranean / Rome (muted terracotta + warm travertine grey)
     return {
-      roofA: [164, 108, 86], roofB: [136, 124, 116],
-      conc: [142, 136, 128], grass: [78, 92, 52],
-      commA: [180, 176, 168], commB: [164, 160, 152],
-      treeBase: [42, 62, 34], railBed: [148, 136, 118],
+      ground: [118, 114, 100], conc: [132, 126, 118], grass: [84, 96, 56], grassHi: [104, 112, 66],
+      forest: [44, 62, 34], darkSlate: [104, 96, 90], midGrey: [136, 126, 118],
+      warmRoof: [154, 110, 90], silverGrey: [164, 158, 150], whitePeak: [194, 188, 178],
+      apron: [148, 142, 134], road: [138, 134, 126], majorRoad: [158, 152, 142], railBed: [146, 134, 116],
     };
   }
   if (lon >= 129.0 && lon <= 146.0 && lat >= 30.0 && lat <= 46.0) {
-    // Japan (calibrated on Kyoto / Tokyo — warm brownish-grey concrete + slate)
+    // Japan / Tokyo-Kyoto (warm brownish-grey concrete + smoked slate)
     return {
-      roofA: [134, 128, 122], roofB: [112, 110, 106],
-      conc: [126, 122, 118], grass: [64, 86, 48],
-      commA: [168, 166, 162], commB: [152, 150, 146],
-      treeBase: [36, 56, 32], railBed: [136, 128, 118],
-    };
-  }
-  if (lon >= 92.0 && lon <= 126.0 && lat >= -10.0 && lat <= 24.0) {
-    // SE Asia Monsoon (calibrated on Hanoi)
-    return {
-      roofA: [148, 106, 94], roofB: [124, 118, 114],
-      conc: [130, 126, 122], grass: [62, 86, 46],
-      commA: [176, 174, 170], commB: [158, 156, 152],
-      treeBase: [34, 58, 28], railBed: [142, 130, 116],
+      ground: [104, 104, 98], conc: [120, 118, 114], grass: [72, 90, 52], grassHi: [90, 106, 62],
+      forest: [38, 56, 32], darkSlate: [88, 86, 86], midGrey: [118, 114, 110],
+      warmRoof: [128, 120, 114], silverGrey: [150, 148, 144], whitePeak: [182, 180, 176],
+      apron: [136, 134, 130], road: [126, 124, 120], majorRoad: [146, 144, 138], railBed: [136, 128, 118],
     };
   }
   if (lon >= -12.0 && lon <= 20.0 && lat >= 45.0 && lat <= 60.0) {
-    // NW Europe (London / Paris / Germany — muted terracotta + warm slate grey)
+    // NW Europe (London / Paris — warm slate grey + muted brick/terracotta)
     const isParis = Math.abs(lat - 48.86) < 0.35 && Math.abs(lon - 2.35) < 0.45;
     if (isParis) {
       return {
-        roofA: [144, 148, 152], roofB: [184, 176, 160],
-        conc: [148, 146, 140], grass: [66, 88, 48],
-        commA: [176, 174, 168], commB: [160, 158, 152],
-        treeBase: [40, 60, 32], railBed: [144, 134, 120],
+        ground: [118, 118, 110], conc: [134, 132, 126], grass: [76, 94, 54], grassHi: [94, 110, 64],
+        forest: [42, 60, 34], darkSlate: [96, 100, 104], midGrey: [132, 134, 136],
+        warmRoof: [156, 148, 134], silverGrey: [164, 162, 156], whitePeak: [192, 188, 180],
+        apron: [148, 146, 140], road: [138, 136, 132], majorRoad: [158, 154, 146], railBed: [144, 134, 120],
       };
     }
     return {
-      roofA: [144, 102, 86], roofB: [118, 116, 114],
-      conc: [132, 130, 126], grass: [68, 88, 48],
-      commA: [172, 172, 168], commB: [156, 156, 152],
-      treeBase: [38, 58, 30], railBed: [144, 134, 120],
+      ground: [108, 108, 98], conc: [122, 120, 116], grass: [78, 96, 54], grassHi: [96, 112, 64],
+      forest: [40, 58, 32], darkSlate: [92, 90, 88], midGrey: [122, 120, 116],
+      warmRoof: [132, 108, 98], silverGrey: [156, 156, 154], whitePeak: [188, 188, 184],
+      apron: [140, 140, 136], road: [130, 130, 126], majorRoad: [150, 146, 138], railBed: [142, 132, 118],
     };
   }
-  if (lon >= 28.0 && lon <= 66.0 && lat >= 12.0 && lat <= 42.0) {
-    // Levant / Mesopotamia / Persia (calibrated on Damascus)
-    return {
-      roofA: [176, 164, 142], roofB: [158, 148, 130],
-      conc: [162, 152, 134], grass: [84, 96, 56],
-      commA: [188, 180, 164], commB: [174, 166, 150],
-      treeBase: [44, 62, 32], railBed: [158, 144, 124],
-    };
-  }
-  // Default global modern/regional (Americas / East Asia / Global)
+  // Default global regional palette
   return {
-    roofA: [142, 114, 102], roofB: [120, 118, 114],
-    conc: [132, 130, 126], grass: [70, 88, 50],
-    commA: [178, 178, 174], commB: [160, 160, 156],
-    treeBase: [38, 56, 30], railBed: [144, 134, 118],
+    ground: [110, 110, 98], conc: [122, 120, 116], grass: [82, 98, 56], grassHi: [102, 114, 66],
+    forest: [42, 60, 34], darkSlate: [94, 92, 90], midGrey: [124, 122, 118],
+    warmRoof: [134, 114, 104], silverGrey: [158, 158, 156], whitePeak: [192, 192, 188],
+    apron: [142, 142, 138], road: [132, 132, 128], majorRoad: [150, 146, 138], railBed: [144, 134, 118],
   };
+}
+
+// Irregular staggered strip-packed parcel lookup (ZERO uniform checkerboard periodicity!)
+// Returns { inside, bHash, aspectHash, isGap }
+function evalIrregularParcel(rx, ry, rowPitch, minW, maxW, gapFrac, seed) {
+  // Subtle organic warp so rows never look like ruler-drawn waffle lines
+  const wY = ry + (vNoise(rx * 0.045, ry * 0.045, seed + 7) - 0.5) * 1.4;
+  const rowIdx = Math.floor(wY / rowPitch);
+  const rowH = rowPitch * (0.78 + 0.44 * hash2(rowIdx, 3, seed + 19));
+  const rowLocalY = ((wY % rowPitch) + rowPitch) % rowPitch;
+  // Stagger each row randomly along rx + vary parcel width per block!
+  const rowShift = hash2(rowIdx, 13, seed + 23) * 37.0;
+  const colScale = minW + (maxW - minW) * hash2(rowIdx, Math.floor((rx + rowShift) / 18.0), seed + 31);
+  const sx = rx + rowShift;
+  const colIdx = Math.floor(sx / colScale);
+  const fx = ((sx % colScale) + colScale) % colScale / colScale;
+  const fy = rowLocalY / rowPitch;
+  const bHash = hash2(colIdx, rowIdx, seed + 41);
+  const szHash = hash2(colIdx, rowIdx, seed + 59);
+  const mx = gapFrac * (0.55 + 0.9 * szHash);
+  const my = gapFrac * (0.55 + 0.9 * hash2(colIdx, rowIdx, seed + 71));
+  const inside = (fx > mx && fx < 1.0 - mx && fy > my && fy < 1.0 - my);
+  return { inside, bHash, szHash, colIdx, rowIdx };
 }
 
 function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
@@ -146,9 +163,9 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
   const NN = N * N;
   const pal = getRegionalPalette(lat, lon);
 
-  const urbanF = new Float32Array(NN);
-  const parkF  = new Float32Array(NN);
-  const redF   = new Float32Array(NN);
+  const urbanF   = new Float32Array(NN);
+  const parkF    = new Float32Array(NN);
+  const redF     = new Float32Array(NN);
   const water    = new Uint8Array(NN);
   const shingle  = new Uint8Array(NN);
   const arterial = new Uint8Array(NN);
@@ -156,7 +173,7 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
   const commM    = new Uint8Array(NN);
   const localSt  = new Uint8Array(NN);
 
-  // 1. Bilinearly upsample continuous fields (urban, park, red) + exact nearest bitmask (water, art, rail, comm, shingle)
+  // 1. Bilinearly upsample continuous fields + exact nearest bitmask
   const scale = dim / N;
   for (let y = 0; y < N; y++) {
     const sy = (y + 0.5) * scale - 0.5;
@@ -169,18 +186,13 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
       const x0 = Math.max(0, Math.min(dim - 2, Math.floor(sx)));
       const fx = Math.max(0, Math.min(1, sx - x0));
       const nx = Math.max(0, Math.min(dim - 1, Math.floor((x + 0.5) * scale)));
-
       const o00 = (y0 * dim + x0) * 4;
-      const o10 = o00 + 4;
-      const o01 = o00 + dim * 4;
-      const o11 = o01 + 4;
+      const o10 = o00 + 4, o01 = o00 + dim * 4, o11 = o01 + 4;
       const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
-
       const idx = row + x;
       urbanF[idx] = (rgba[o00] * w00 + rgba[o10] * w10 + rgba[o01] * w01 + rgba[o11] * w11) / 255.0;
       parkF[idx]  = (rgba[o00 + 1] * w00 + rgba[o10 + 1] * w10 + rgba[o01 + 1] * w01 + rgba[o11 + 1] * w11) / 255.0;
       redF[idx]   = (rgba[o00 + 3] * w00 + rgba[o10 + 3] * w10 + rgba[o01 + 3] * w01 + rgba[o11 + 3] * w11) / 255.0;
-
       const bits = rgba[(ny * dim + nx) * 4 + 2];
       if (bits & 1)  arterial[idx] = 1;
       if (bits & 2)  rail[idx]     = 1;
@@ -191,62 +203,22 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
     }
   }
 
-  // 2. Riparian & railway ballast distance transforms (exact match to Python!)
-  const distW   = computeDist(water, N);
-  const distArt = computeDist(arterial, N);
+  const distW    = computeDist(water, N);
   const distRail = computeDist(rail, N);
 
-  // 3. Coherent surveyed neighborhood orientations (14 Voronoi subdivisions with gentle +/-5 deg jitter for grid cities, +/-14 deg for organic cities!)
-  const nCells = 14;
-  const cxV = new Float32Array(nCells);
-  const cyV = new Float32Array(nCells);
-  const cosA = new Float32Array(nCells);
-  const sinA = new Float32Array(nCells);
+  // Coherent primary street angle (gentle organic bend across the city — ZERO hard Voronoi seams!)
   const isPN = Math.abs(lat - (-40.356)) < 0.2 && Math.abs(lon - 175.611) < 0.2;
   const baseAng = isPN ? (32.0 * Math.PI / 180.0) : (Number.isFinite(axisRad) ? axisRad : 0.42);
-  const maxJit = isPN ? (5.0 * Math.PI / 180.0) : ((gridness > 0.62 ? 6.0 : 16.0) * Math.PI / 180.0);
-  for (let c = 0; c < nCells; c++) {
-    cxV[c] = hash2(c, 11, seed + 99) * N;
-    cyV[c] = hash2(c, 29, seed + 99) * N;
-    const jit = (hash2(c, 47, seed + 99) - 0.5) * 2.0 * maxJit;
-    const a = baseAng + jit;
-    cosA[c] = Math.cos(a);
-    sinA[c] = Math.sin(a);
-  }
+  const cosB = Math.cos(baseAng), sinB = Math.sin(baseAng);
 
-  // 4. Smooth low-freq macro noise on 32x32 grid
-  const MN = 32;
-  const mGrid = new Float32Array(MN * MN);
-  for (let i = 0; i < MN * MN; i++) mGrid[i] = hash2(i & 31, i >> 5, seed + 401) - 0.5;
-  const sampleMacro = (x, y) => {
-    const fx = (x / N) * (MN - 1), fy = (y / N) * (MN - 1);
-    const x0 = Math.floor(fx), y0 = Math.floor(fy);
-    const tx = fx - x0, ty = fy - y0;
-    const x1 = Math.min(MN - 1, x0 + 1), y1 = Math.min(MN - 1, y0 + 1);
-    const v00 = mGrid[y0 * MN + x0], v10 = mGrid[y0 * MN + x1];
-    const v01 = mGrid[y1 * MN + x0], v11 = mGrid[y1 * MN + x1];
-    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
-  };
-
-  // 5. Synthesize RGB + Heightfield H (exact 1:1 port of palmerston_north_trends_exceptions_test.py lines 185-291!)
   const colR = new Float32Array(NN);
   const colG = new Float32Array(NN);
   const colB = new Float32Array(NN);
   const H    = new Float32Array(NN);
-  const alphaOut = new Uint8Array(NN);
+  const whiteMask = new Uint8Array(NN);
+  const alphaOut  = new Uint8Array(NN);
 
-  const gR = pal.grass[0], gG = pal.grass[1], gB = pal.grass[2];
-  const cR = pal.conc[0],  cG = pal.conc[1],  cB = pal.conc[2];
-  const rAR = pal.roofA[0], rAG = pal.roofA[1], rAB = pal.roofA[2];
-  const rBR = pal.roofB[0], rBG = pal.roofB[1], rBB = pal.roofB[2];
-  const cmAR = pal.commA[0], cmAG = pal.commA[1], cmAB = pal.commA[2];
-  const cmBR = pal.commB[0], cmBG = pal.commB[1], cmBB = pal.commB[2];
-  const tR = pal.treeBase[0], tG = pal.treeBase[1], tB = pal.treeBase[2];
-  const rbR = pal.railBed[0], rbG = pal.railBed[1], rbB = pal.railBed[2];
-
-  const invHalf = 1.0 / (N * 0.55);
-  const cx0 = N * 0.46, cy0 = N * 0.48;
-
+  // Pass 1: Build contiguous 5-tone heightfield (exact palmerston_north_real_hf.py material hierarchy!)
   for (let y = 0; y < N; y++) {
     const row = y * N;
     const edgeY = Math.min(y, N - 1 - y) / (N * 0.12);
@@ -254,7 +226,6 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
       const idx = row + x;
       const isWat = water[idx] === 1;
       const dw = distW[idx];
-      const isRip = (!isWat) && dw <= 6.0;
       const isArt = arterial[idx] === 1;
       const isRail = rail[idx] === 1;
       const isCommM = commM[idx] === 1;
@@ -264,133 +235,150 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
       const pF = parkF[idx];
       const rF = redF[idx];
 
-      // Organic feathered alpha mask (zero hard square box border, zero water overwrite except bridges!)
-      const edgeX = Math.min(x, N - 1 - x) / (N * 0.12);
-      const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
-      const mN = sampleMacro(x, y);
       const isBridge = isArt && dw <= 1.6;
       if (isWat && !isBridge) {
         alphaOut[idx] = 0;
         H[idx] = 0.0;
         continue;
       }
+
+      const edgeX = Math.min(x, N - 1 - x) / (N * 0.12);
+      const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
+      const mN = fbm2(x * 0.022, y * 0.022, seed + 401) - 0.5;
       const densityMask = Math.max(uF, pF * 0.85, isArt ? 0.9 : 0.0, isRail ? 0.9 : 0.0, isShing ? 0.85 : 0.0);
-      const eFade = Math.max(0.0, Math.min(1.0, edgeW + mN * 0.28));
+      const eFade = Math.max(0.0, Math.min(1.0, edgeW + mN * 0.30));
       const dSmooth = Math.max(0.0, Math.min(1.0, (densityMask - 0.06) / 0.24));
       const eSmooth = Math.max(0.0, Math.min(1.0, (eFade - 0.04) / 0.62));
       const aVal = Math.round(Math.max(0.0, Math.min(1.0, dSmooth * eSmooth)) * 255.0);
       alphaOut[idx] = aVal;
-      if (aVal === 0) {
-        H[idx] = 1.0;
-        continue;
-      }
+      if (aVal === 0) { H[idx] = 0.20; continue; }
 
-      // Nearest neighborhood cell orientation
-      let bestC = 0, bestD2 = 1e18;
-      for (let c = 0; c < nCells; c++) {
-        const dx = x - cxV[c], dy = y - cyV[c];
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) { bestD2 = d2; bestC = c; }
-      }
-      const rx = x * cosA[bestC] - y * sinA[bestC];
-      const ry = x * sinA[bestC] + y * cosA[bestC];
-      const rCenter = Math.hypot(x - cx0, y - cy0) * invHalf;
-
-      // True park mask: distinguishes real parks (high park_tree, low urban) from dense leafy European cities (high both!)
+      const isRip = (!isWat) && dw <= 5.5;
       const isTruePark = (pF > 0.38) && (pF > uF + 0.10 || uF < 0.32);
 
-      // Base ground medium (grass <-> concrete)
-      let urbConc = Math.max(0.0, Math.min(0.90, uF * 0.72 + (isCommM ? 0.55 : 0.0) - (isTruePark ? 0.85 : 0.0)));
-      if (isRip) urbConc *= 0.12;
-      let R = gR * (1.0 - urbConc) + cR * urbConc + mN * 20.0;
-      let G = gG * (1.0 - urbConc) + cG * urbConc + mN * 20.0;
-      let B = gB * (1.0 - urbConc) + cB * urbConc + mN * 20.0;
-      let h = 1.0;
+      // Gentle smooth local rotation bend (no colliding seam lines!)
+      const bend = (vNoise(x * 0.008, y * 0.008, seed + 99) - 0.5) * (isPN ? 0.10 : (gridness > 0.62 ? 0.12 : 0.34));
+      const rx = (x * cosB - y * sinB) + bend * y * 0.15;
+      const ry = (x * sinB + y * cosB) - bend * x * 0.15;
 
-      // Braided river shingle / pale sand gravel bars
-      const shingExp = isShing || (dw <= 2.6 && !isWat && mN > -0.08);
-      if (shingExp) {
-        R = 174.0 + mN * 18.0;
-        G = 166.0 + mN * 18.0;
-        B = 146.0 + mN * 18.0;
-        h = 0.4;
+      // Base warm-neutral ground / concrete underlay (palmerston_north_real_hf.py lines 112-116!)
+      let R = pal.ground[0], G = pal.ground[1], B = pal.ground[2], h = 0.20;
+      if (isTruePark || isRip) {
+        const hi = mN > 0.06;
+        R = hi ? pal.grassHi[0] : pal.grass[0];
+        G = hi ? pal.grassHi[1] : pal.grass[1];
+        B = hi ? pal.grassHi[2] : pal.grass[2];
+      } else if (uF > 0.32 || isCommM) {
+        const cMix = Math.max(0.0, Math.min(1.0, (uF - 0.25) * 1.3 + (isCommM ? 0.5 : 0.0)));
+        R = pal.ground[0] * (1 - cMix) + pal.conc[0] * cMix;
+        G = pal.ground[1] * (1 - cMix) + pal.conc[1] * cMix;
+        B = pal.ground[2] * (1 - cMix) + pal.conc[2] * cMix;
       }
 
-      // 3-tier subtle hairline streets
-      const modPos = (v, m) => ((v % m) + m) % m;
-      const t2U = modPos(rx, 28.0), t2V = modPos(ry, 22.0);
-      const isT2 = (t2U < 1.05 || t2V < 0.95) && uF > 0.34 && !isRip && !isTruePark;
-      const blkS = rCenter < 0.42 ? 12.5 : 15.5;
-      const t3U = modPos(rx, blkS), t3V = modPos(ry, blkS * 0.88);
-      const isT3 = (isLocSt || t3U < 0.65 || t3V < 0.60) && uF > 0.42 && !isRip && !isTruePark && !isCommM;
+      // Organic multi-scale fBm forest / tree canopy clusters (NOT 3.4px polka dots! H = 2.2..3.2!)
+      const canN = fbm2(x * 0.18, y * 0.18, seed + 211);
+      const canFine = vNoise(x * 0.42, y * 0.42, seed + 251);
+      const treeThresh = isTruePark
+        ? Math.max(0.28, 0.72 - pF * 0.55)
+        : (isRip ? 0.46 : Math.min(0.84, 0.74 - Math.max(0.0, pF - uF * 0.55) * 0.45));
+      const isForest = (!isArt && !isRail && !isShing && !isCommM) && (canN * 0.68 + canFine * 0.32 > treeThresh);
 
-      if (isT3) { R = R * 0.55 + 112.0 * 0.45; G = G * 0.55 + 114.0 * 0.45; B = B * 0.55 + 110.0 * 0.45; }
-      if (isT2) { R = R * 0.40 + 124.0 * 0.60; G = G * 0.40 + 124.0 * 0.60; B = B * 0.40 + 120.0 * 0.60; }
-      if (isArt) { R = R * 0.25 + 144.0 * 0.75; G = G * 0.25 + 142.0 * 0.75; B = B * 0.25 + 138.0 * 0.75; }
-      if (distRail[idx] <= 3.0 && !isWat) { R = rbR; G = rbG; B = rbB; }
-      if (isRail) { R = 86.0; G = 80.0; B = 74.0; }
+      if (isForest) {
+        const tv = (canFine - 0.5) * 18.0;
+        R = pal.forest[0] + tv; G = pal.forest[1] + tv; B = pal.forest[2] + tv * 0.8;
+        h = 2.2 + canFine * 1.0;
+      }
 
-      // Tightly packed variable-size residential houses (with variable setbacks & aspect ratios!)
-      const lotS = 3.4;
-      const lu = Math.floor(rx / lotS), lv = Math.floor(ry / lotS);
-      const flu = modPos(rx, lotS) / lotS, flv = modPos(ry, lotS) / lotS;
-      const hLot = hash2(lu, lv, seed + 17);
-      const hCol = hash2(lu, lv, seed + 53);
-      const hSz  = hash2(lu, lv, seed + 89);
-      const mg = 0.08 + 0.14 * hSz;
-      const inHouse = (flu > mg && flu < 1.0 - mg && flv > mg && flv < 1.0 - mg) &&
-        !isRip && !isArt && !isT2 && !isT3 && !isRail && !isCommM && !shingExp &&
-        !isTruePark && uF > 0.24 && hLot > 0.14;
+      // Exposed braided river shingle gravel bars
+      if (isShing || (dw <= 2.4 && !isWat && mN > -0.06)) {
+        R = 172.0 + mN * 16.0; G = 166.0 + mN * 16.0; B = 150.0 + mN * 14.0;
+        h = 0.15;
+      }
 
-      // Variable-aspect commercial/industrial blocks (separated cleanly by internal lanes!)
-      const cGap = (modPos(rx, 9.5) < 0.85 || modPos(ry, 7.5) < 0.80) && distArt[idx] > 1.5;
-      const inComm = isCommM && !cGap && !isRip && !isArt && !isRail && !shingExp;
+      // Real OSM arterials, local streets & railway ballast + dark steel tracks
+      if (isLocSt && !isTruePark && !isRip) {
+        R = pal.road[0]; G = pal.road[1]; B = pal.road[2]; h = 0.18;
+      }
+      if (isArt) {
+        R = pal.majorRoad[0]; G = pal.majorRoad[1]; B = pal.majorRoad[2]; h = 0.18;
+      }
+      if (distRail[idx] <= 2.6 && !isWat) {
+        R = pal.railBed[0]; G = pal.railBed[1]; B = pal.railBed[2]; h = 0.22;
+      }
+      if (isRail) {
+        R = 62.0; G = 62.0; B = 64.0; h = 0.35;
+      }
 
-      if (inHouse) {
-        const redThresh = Math.max(0.22, Math.min(0.56, 0.50 - rF * 0.45));
-        if (hCol > redThresh) { R = rAR; G = rAG; B = rAB; }
-        else                  { R = rBR; G = rBG; B = rBB; }
-        h = 3.0 + 0.5 * hSz;
-      } else if (inComm) {
-        const chId = hash2(Math.floor(rx / 9.5), Math.floor(ry / 7.5), seed + 131);
-        if (chId > 0.48) { R = cmAR; G = cmAG; B = cmAB; }
-        else             { R = cmBR; G = cmBG; B = cmBB; }
-        h = 3.1;
-      } else if (!isArt && !shingExp && !isRail) {
-        // Coordinate-seeded organic tree canopies (overhanging residential verges!)
-        const tCell = 3.4;
-        const tu = Math.floor(x / tCell), tv = Math.floor(y / tCell);
-        const ftu = modPos(x, tCell) / tCell - 0.5;
-        const ftv = modPos(y, tCell) / tCell - 0.5;
-        if (ftu * ftu + ftv * ftv < 0.24) {
-          const tOcc = hash2(tu, tv, seed + 211);
-          const tThresh = isTruePark
-            ? Math.min(0.92, pF * 1.15 + 0.25)
-            : Math.min(0.45, Math.max(0.0, pF - uF * 0.65) * 1.2 + 0.12);
-          if (tOcc < tThresh) {
-            const tVar = hash2(tu, tv, seed + 251);
-            R = tR + tVar * 24.0;
-            G = tG + tVar * 24.0;
-            B = tB + tVar * 24.0;
-            h = 2.6 + 0.7 * tVar;
+      // Non-grid irregular staggered commercial & residential footprints (low cohesive relief H=1.1..1.8!)
+      if (!isArt && !isRail && !isShing && !isTruePark && !isRip && !isForest && !isLocSt) {
+        if (isCommM) {
+          // Large irregular variable-aspect commercial/industrial roofs (5..13 px, non-periodic!)
+          const cp = evalIrregularParcel(rx, ry, 8.2, 5.2, 12.8, 0.08, seed + 131);
+          if (cp.inside) {
+            if (cp.bHash > 0.36) {
+              R = pal.whitePeak[0]; G = pal.whitePeak[1]; B = pal.whitePeak[2];
+              h = 1.4 + cp.szHash * 0.4;
+              whiteMask[idx] = 1;
+            } else {
+              R = pal.silverGrey[0]; G = pal.silverGrey[1]; B = pal.silverGrey[2];
+              h = 1.2 + cp.szHash * 0.4;
+            }
+          }
+        } else if (uF > 0.22) {
+          // Irregular staggered residential houses (variable widths 2.4..5.2 px, organic setbacks, ZERO checkerboard!)
+          const hp = evalIrregularParcel(rx, ry, 3.9, 2.4, 5.2, 0.11, seed + 17);
+          const occGate = Math.max(0.10, 0.52 - uF * 0.50);
+          if (hp.inside && hp.bHash > occGate) {
+            const tone = hash2(hp.colIdx, hp.rowIdx, seed + 53);
+            const redCut = Math.max(0.32, Math.min(0.68, 0.62 - rF * 0.42));
+            if (tone > redCut) {
+              // Warm-iron muted red-grey medium (visually contiguous with grey!)
+              R = pal.warmRoof[0]; G = pal.warmRoof[1]; B = pal.warmRoof[2];
+            } else if (tone > 0.32) {
+              R = pal.midGrey[0]; G = pal.midGrey[1]; B = pal.midGrey[2];
+            } else if (tone > 0.14) {
+              R = pal.darkSlate[0]; G = pal.darkSlate[1]; B = pal.darkSlate[2];
+            } else {
+              R = pal.silverGrey[0]; G = pal.silverGrey[1]; B = pal.silverGrey[2];
+            }
+            h = 1.15 + hp.szHash * 0.45;
           }
         }
       }
 
       if (isBridge) {
-        R = 186.0; G = 184.0; B = 178.0;
-        h = 2.2;
+        R = 178.0; G = 176.0; B = 170.0; h = 1.3;
       }
 
-      colR[idx] = R; colG[idx] = G; colB[idx] = B; H[idx] = h;
+      // Subtle macro tone cohesion
+      colR[idx] = R + mN * 14.0;
+      colG[idx] = G + mN * 14.0;
+      colB[idx] = B + mN * 12.0;
+      H[idx] = h;
     }
   }
 
-  // 6. Soft NW/SE 2.5D heightfield relief & cast shadows (exact match to Python lines 278-290!)
+  // Pass 2: Soft 1-px grey transition apron around white commercial roofs (palmerston_north_real_hf.py lines 145-147!)
+  for (let y = 1; y < N - 1; y++) {
+    const row = y * N;
+    for (let x = 1; x < N - 1; x++) {
+      const idx = row + x;
+      if (whiteMask[idx] || alphaOut[idx] === 0 || water[idx]) continue;
+      if (whiteMask[idx - 1] || whiteMask[idx + 1] || whiteMask[idx - N] || whiteMask[idx + N]) {
+        if (H[idx] < 1.9) { // never overwrite tall forest canopy!
+          colR[idx] = pal.apron[0]; colG[idx] = pal.apron[1]; colB[idx] = pal.apron[2];
+          if (H[idx] < 1.1) H[idx] = 1.1;
+        }
+      }
+    }
+  }
+
+  // Pass 3: Gentle 2.5D NW-sun relief lighting & soft cast shadows (palmerston_north_real_hf.py lines 164-175!)
   const out = new Uint8Array(NN * 4);
   for (let y = 0; y < N; y++) {
     const row = y * N;
     const yNW = y > 0 ? (y - 1) * N : 0;
+    const yNW2 = y > 1 ? (y - 2) * N : 0;
     const ySE = y + 1 < N ? (y + 1) * N : (N - 1) * N;
     for (let x = 0; x < N; x++) {
       const idx = row + x;
@@ -401,19 +389,22 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
         continue;
       }
       const xNW = x > 0 ? x - 1 : 0;
+      const xNW2 = x > 1 ? x - 2 : 0;
       const xSE = x + 1 < N ? x + 1 : N - 1;
-      const hC  = H[idx];
-      const hNW = H[yNW + xNW];
-      const hSE = H[ySE + xSE];
-      let lit = (hC - hNW) * 9.0 - (hSE - hC) * 5.5;
-      if (lit < -16.0) lit = -16.0; else if (lit > 16.0) lit = 16.0;
-      const gr = (hash2(x, y, seed + 307) - 0.5) * 9.0;
+      const hC   = H[idx];
+      const hNW  = H[yNW + xNW];
+      const hNW2 = H[yNW2 + xNW2];
+      const hSE  = H[ySE + xSE];
+
+      let lit = (hC - hNW) * 8.0 - (hSE - hC) * 5.0;
+      if (lit < -14.0) lit = -14.0; else if (lit > 14.0) lit = 14.0;
+      const gr = (hash2(x, y, seed + 307) - 0.5) * 5.0;
 
       let R = colR[idx] + gr + lit;
       let G = colG[idx] + gr + lit * 0.96;
-      let B = colB[idx] + gr * 0.85 + lit * 0.88;
-      if (hNW > hC + 1.2 && water[idx] === 0) {
-        R *= 0.86; G *= 0.86; B *= 0.88;
+      let B = colB[idx] + gr * 0.8 + lit * 0.92;
+      if ((hNW > hC + 1.25 || hNW2 > hC + 2.4) && water[idx] === 0) {
+        R *= 0.84; G *= 0.85; B *= 0.86;
       }
       out[o]     = R < 0 ? 0 : (R > 255 ? 255 : R | 0);
       out[o + 1] = G < 0 ? 0 : (G > 255 ? 255 : G | 0);
