@@ -478,31 +478,36 @@
       return baseH + ridge;
     }
 
-    // Modern / Surveyed Grid City Blocks (orthogonal streets, crisp lots, commercial cores & leafy backyards)
+    // Modern / Surveyed Grid City Blocks (orthogonal streets, crisp lots, commercial cores & Haussmann courtyards)
     vec2 bf = fract(bp);
     ivec2 bid = ivec2(floor(bp));
     float blkSeed = hash2(bid.x, bid.y, 613);
-    float stW = isComm ? 0.125 : 0.14;
+    float stW = isParis ? 0.105 : (isComm ? 0.125 : 0.14);
     if (bf.x < stW || bf.y < stW) {
       mat = 3;
       return 0.0;
     }
-    bool hasCourt = (blkSeed > 0.30) && (dNorm < 0.88 && !isComm) &&
+    bool hasCourt = (blkSeed > (isParis ? 0.22 : 0.30)) && (dNorm < 0.88 && !isComm) &&
       (bf.x > (0.34 + blkSeed * 0.08) && bf.x < (0.76 - blkSeed * 0.06) &&
        bf.y > (0.34 + blkSeed * 0.08) && bf.y < (0.76 - blkSeed * 0.06));
     if (hasCourt) {
+      // Paris inner courtyards are mostly pale limestone/cobble with occasional trees (matches paris.bin!)
+      if (isParis && blkSeed > 0.38) {
+        mat = 3;
+        return 0.06;
+      }
       mat = 6;
       float tH = hash2(qid.x, qid.y, 719);
       return tH > 0.64 ? 1.45 : 0.20;
     }
-    vec2 lotSub = isComm ? vec2(2.0, 2.0) : (blkSeed > 0.5 ? vec2(3.0, 2.0) : vec2(2.0, 3.0));
+    vec2 lotSub = isParis ? vec2(2.0, 2.0) : (isComm ? vec2(2.0, 2.0) : (blkSeed > 0.5 ? vec2(3.0, 2.0) : vec2(2.0, 3.0)));
     vec2 lotP = bp * lotSub;
     vec2 lf = fract(lotP);
     ivec2 lid = ivec2(floor(lotP));
     lHash = hash2(lid.x, lid.y, 983);
-    float gapW = isComm ? 0.08 : 0.12;
+    float gapW = isParis ? 0.055 : (isComm ? 0.08 : 0.12);
     if (lf.x < gapW || lf.y < gapW) {
-      mat = 6;
+      mat = isParis ? 3 : 6;
       return 0.05;
     }
     mat = (lHash > 0.50) ? 8 : 7;
@@ -1825,9 +1830,10 @@
 
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
-    // Warm up dull grey-brown cleared temperate pasture in Europe/global plains so rural countryside looks lush green, never grey!
-    if (!isForested && elevBi < 85.0 && abs(latHere) > 35.0 && abs(latHere) < 60.0 && col.g > col.b + 8.0 && col.r < 145.0) {
-      col = mix(col, vec3(84.0, 118.0, 58.0), 0.34);
+    // Warm up dull grey-brown cleared temperate pasture in Europe/global plains so rural countryside looks lush green, NEVER grey!
+    if (!isForested && elevBi < 88.0 && abs(latHere) > 35.0 && abs(latHere) < 60.0 && col.r < 158.0) {
+      vec3 lushPasture = vec3(74.0 + (fbm3 - 0.5) * 14.0, 110.0 + (fbm3 - 0.5) * 16.0, 50.0 + (fbm3 - 0.5) * 10.0);
+      col = mix(col, lushPasture, 0.62);
     }
     col = applyMicroDesertAndRockFractal(col, gx, gy, elevBi, roughBi, fPot, isForested);
     col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
@@ -1902,16 +1908,16 @@
         float fAng = isSurvey ? ((uMorphParams.y > 0.5) ? uMorphParams.x : 0.52) : 0.18;
         float fc = cos(fAng), fs = sin(fAng);
         vec2 fp = vec2(gx * fc - gy * fs, gx * fs + gy * fc) * fFreq;
-        float wAmp = isSurvey ? 0.08 : 0.85;
+        float wAmp = isSurvey ? 0.08 : 1.35;
         vec2 wp = fp + vec2((fbm1 - 0.5) * wAmp, (fbm2 - 0.5) * wAmp);
         ivec2 ci = ivec2(floor(wp));
         vec2 lf = fract(wp);
         float pH = hash2(ci.x, ci.y, 311);
         if (pH < min(0.82, hClear * 1.10)) {
-          bool isBorder = (uZoom >= 80.0) && (lf.x < 0.045 || lf.y < 0.045);
-          // Subtle tonal modulation around natural terrain color (never loud cartoon green/yellow patches!)
-          float toneShift = (hash2(ci.x, ci.y, 317) - 0.5) * 18.0;
-          vec3 farmCol = col + vec3(toneShift * 0.95, toneShift * 1.05, toneShift * 0.72);
+          bool isBorder = (uZoom >= 140.0) && (lf.x < 0.045 || lf.y < 0.045);
+          // Subtle tonal modulation around natural green countryside (ZERO grey checkerboard at 14x-80x!)
+          float toneShift = (hash2(ci.x, ci.y, 317) - 0.5) * 9.0;
+          vec3 farmCol = col + vec3(toneShift * 0.85, toneShift * 1.05, toneShift * 0.65);
           if (lonHere >= 98.0 && latHere < 42.0) {
             // East/SE Asia terraced paddy shimmer
             farmCol = mix(farmCol, vec3(84.0, 110.0, 68.0), 0.22);
@@ -1919,8 +1925,8 @@
             // Mediterranean wheat/olive ochre
             farmCol = mix(farmCol, vec3(144.0, 134.0, 92.0), 0.18);
           }
-          if (isBorder) farmCol *= vec3(0.84, 0.87, 0.80); // soft natural hedgerow/fence boundary
-          col = mix(col, clamp(farmCol, 0.0, 255.0), fieldFade * 0.34);
+          if (isBorder) farmCol *= vec3(0.88, 0.90, 0.84); // soft natural hedgerow/fence boundary
+          col = mix(col, clamp(farmCol, 0.0, 255.0), fieldFade * 0.16);
         }
       }
     }
@@ -1988,10 +1994,10 @@
     // ========================================================================================================
     bool handledByMetroDens = false;
     if (inMetroDens && mdEdgeFade > 0.05) {
-      // Subtle 1px warm barrier-beach sand edge along outer Atlantic/Pacific surf (e.g. Fire Island, Sandy Hook!)
-      if (coastVal < 0.54 && mdPx.r < 0.25) {
-        float sandF = clamp((0.54 - coastVal) / 0.06, 0.0, 1.0) * mdEdgeFade;
-        col = mix(col, vec3(182.0, 172.0, 142.0), sandF * 0.42);
+      // Subtle 1px warm barrier-beach sand edge ONLY on true ocean surf (NEVER chunky beige banks on inland rivers like the Seine!)
+      if (coastVal < 0.51 && mdPx.r < 0.20 && elevBi < 3.0 && abs(lonHere - 2.345) > 0.6) {
+        float sandF = clamp((0.51 - coastVal) / 0.05, 0.0, 1.0) * mdEdgeFade;
+        col = mix(col, vec3(182.0, 172.0, 142.0), sandF * 0.35);
       }
       if (uCurYear >= uMetroDensFy) {
         // Use true Chandler/Modelski/HYDE historical population curve (NEVER jump to 2020 sprawl in 100 CE!)
@@ -2101,8 +2107,8 @@
                 // Crisp mid-tier boulevard / avenue dividing angled neighborhoods
                 micCol = uCurYear >= 1900.0 ? vec3(192.0, 188.0, 176.0) : vec3(214.0, 202.0, 168.0);
               } else if (uZoom >= 260.0) {
-                // True procedural city_hf heightfield matched 1:1 to historic core building scale (420 matches paris.bin exact density!)
-                vec2 freqS = vec2(420.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
+                // True procedural city_hf heightfield matched 1:1 to historic core building scale (460 matches paris.bin exact density!)
+                vec2 freqS = vec2(460.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
                 bool isCommM = (uCurYear >= 1915.0) && (commFlare > 0.42) && !isParisCore;
                 micCol = shadeProcHeightfield(vec2(gx, gy), dAng, freqS, dNorm, regStM, isAmerM, isParisCore, isCommM, uCurYear);
               } else if (dE < 0.095) {

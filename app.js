@@ -8639,6 +8639,16 @@ class AtlasApp {
       ctx.drawImage(this.baseCanvas, Math.floor(sx0), Math.floor(sy0), Math.ceil(this.cols * this.zoom), Math.ceil(this.rows * this.zoom));
     }
 
+    // Fast interactive motion path: skip heavy 2D Canvas river/road/polity trig loops while dragging or zooming!
+    // Keeps laptop & phone 3D-globe pan/zoom locked at 60 FPS; full vectors redraw automatically on mouseup / 120ms settle!
+    const isFastMove = !!(this.dragging || this._isZoomingOrPanning);
+    if (isFastMove) {
+      this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
+      const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
+      document.getElementById("scaleBadge").textContent = `v301 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      return;
+    }
+
     const curYrRoute = this.mode === "sim" ? this.sim.year : (this.mode === "polities" ? this.getCurrentYear() : this.world.plague.years[this.timeIdx]);
 
     // Real Priority-Flood D8 dendritic rivers + historical avulsions (Yellow River shifts, Ghaggar-Hakra, Uzboy)
@@ -9745,9 +9755,9 @@ class AtlasApp {
     this.drawLiveForcePulses(this.ctx, W, H);
     this.drawConquestTendrils(this.ctx, W, H);
 
-    // Update scale badge
+    // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v301 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   drawNadirLandscapeTiles(ctx, W, H) {
@@ -13542,7 +13552,7 @@ class AtlasApp {
         this._isZoomingOrPanning = false;
         this.staticFrameKey = null;
         this.render();
-      }, 150);
+      }, 120);
       if (this.projection === "globe") {
         // Google Earth-style centered-globe zoom: keep the sphere ALWAYS dead-center on screen (camX=cols/2, camY=rows/2)
         // and rotate (globeLon, globeLat) gently toward the cursor's lat/lon so zooming in/out NEVER snaps or drifts off-center!
@@ -13624,7 +13634,7 @@ class AtlasApp {
           this.camX = this.dragStart[2] - dx / this.zoom;
           this.camY = this.dragStart[3] - dy / this.zoom;
         }
-        this.render();
+        scheduleRender();
       } else if (e.touches.length === 2 && this.pinchStart) {
         const t0 = e.touches[0], t1 = e.touches[1];
         const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
@@ -13658,8 +13668,8 @@ class AtlasApp {
           this.camY += pyBefore - pyAfter;
         }
         clearTimeout(this._zoomSettleTmr);
-        this._zoomSettleTmr = setTimeout(() => { this._isZoomingOrPanning = false; this.staticFrameKey = null; this.render(); }, 150);
-        this.render();
+        this._zoomSettleTmr = setTimeout(() => { this._isZoomingOrPanning = false; this.staticFrameKey = null; this.render(); }, 120);
+        scheduleRender();
       }
     }, { passive: false });
 
