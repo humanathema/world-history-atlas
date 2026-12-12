@@ -30,7 +30,6 @@
 
       <div class="region-jumps">
         <button id="btnToggleLeft" class="jump" title="Show or hide map layers">☰ Layers</button>
-        <button id="btnToggleRight" class="jump" title="Show or hide location inspector">ℹ Info</button>
         <button class="jump" data-jump="world">World</button>
         <button class="jump" data-jump="europe">Europe</button>
         <button class="jump" data-jump="americas">Americas</button>
@@ -64,6 +63,7 @@
       <label class="toggle"><input type="checkbox" id="chkFuzzy" checked /> <span>Soft Historical Borders</span></label>
       <label class="toggle"><input type="checkbox" id="chkLabels" checked /> <span>City Labels</span></label>
       <label class="toggle"><input type="checkbox" id="chkRoutes" checked /> <span>Trade &amp; Road Network</span></label>
+      <label class="toggle"><input type="checkbox" id="chkResourceFlows" /> <span>Physical Resource Flows</span></label>
       <label class="toggle"><input type="checkbox" id="chkTrees" checked /> <span>Micro-Terrain &amp; Forests</span></label>
       <label class="toggle"><input type="checkbox" id="chkOverlap" /> <span>Cultural Overlap</span></label>
 
@@ -131,24 +131,6 @@
       </details>
     </aside>
 
-    <!-- Right Inspector Panel (collapsed at startup so globe opens full-screen immediately) -->
-    <aside class="hud-right collapsed" id="inspector">
-      <div class="panel-title">POLITIES IN VIEW</div>
-      <div id="polityLegend" class="pol-legend" style="max-height:175px;overflow-y:auto;"></div>
-      <div class="panel-sep"></div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-        <div class="panel-title" id="inspPanelTitle" style="margin:0;">CHRONICLE &amp; FORCES</div>
-        <div id="chronicleVerbosity" style="display:flex;gap:2px;">
-          <button class="btn-sm" data-verb="brief" style="padding:1px 5px;font-size:9.5px;opacity:0.65;">Brief</button>
-          <button class="btn-sm active" data-verb="normal" style="padding:1px 5px;font-size:9.5px;">Normal</button>
-          <button class="btn-sm" data-verb="detailed" style="padding:1px 5px;font-size:9.5px;opacity:0.65;">Detail</button>
-        </div>
-      </div>
-      <div id="inspContent" class="insp-body" style="max-height:360px;overflow-y:auto;">
-        Loading historical chronicle...
-      </div>
-    </aside>
-
     <!-- Bottom Timeline Bar -->
     <footer class="hud-bottom">
       <div class="time-controls">
@@ -169,8 +151,7 @@
   </div>
 
   <script src="osm_tile_engine.js?v=3"></script>
-  <script src="gl_terrain.js?v=79"></script>
-  <script src="chronicle.js?v=3"></script>
-  <script src="app.js?v=296"></script>
+  <script src="gl_terrain.js?v=80"></script>
+  <script src="app.js?v=297"></script>
 </body>
 </html>

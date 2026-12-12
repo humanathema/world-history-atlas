@@ -1058,31 +1058,30 @@
         vec3 pkCol = blkH < 0.05 ? vec3(166.0, 134.0, 74.0) : vec3(52.0, 96.0, 46.0); // Sports turf / dry summer park
         return mix(bgCol, pkCol, 0.82);
       }
-      // 80%+ Fine-Grain Leafy Residential vs Tight Bright Commercial CBD Cluster!
+      // 80%+ Fine-Grain NZ/Oceania Residential vs Bright Commercial CBD Cluster (warm grey-red roofs + concrete yards, NOT swallowed by forest!)
       bool isCbd = inCbdCore || (!isCrucifix && uPot > 0.82);
-      bool isCourt = (!isCbd) && (stF.x > 0.36 && stF.x < 0.78 && stF.y > 0.36 && stF.y < 0.78);
+      bool isCourt = (!isCbd) && (stF.x > 0.44 && stF.x < 0.68 && stF.y > 0.44 && stF.y < 0.68);
       if (isCourt) {
-        // Lush leafy backyard gardens & trees inside residential blocks!
         float gH = hash2(stId.x * 3, stId.y * 3, 719);
-        return mix(bgCol, gH > 0.45 ? vec3(44.0, 78.0, 38.0) : vec3(66.0, 94.0, 48.0), 0.84);
+        return mix(bgCol, gH > 0.45 ? vec3(74.0, 104.0, 52.0) : vec3(92.0, 118.0, 62.0), 0.78);
       }
       // Individual street-facing building footprints (4x3 residential house lots vs 2x2 large commercial buildings!)
       vec2 lotP = stP * (isCbd ? vec2(2.0, 2.0) : vec2(4.0, 3.0));
       vec2 lf = fract(lotP);
       ivec2 lid = ivec2(floor(lotP));
       float lH = hash2(lid.x, lid.y, 983);
-      if (lf.x < 0.18 || lf.y < 0.18) {
-        // Green side yards & driveway gaps between residential houses!
-        return mix(bgCol, isCbd ? vec3(114.0, 116.0, 112.0) : vec3(54.0, 82.0, 44.0), 0.78);
+      if (lf.x < 0.09 || lf.y < 0.09) {
+        // Subtle grey concrete driveways & lawn margins (no dark forest swallow!)
+        return mix(bgCol, isCbd ? vec3(132.0, 134.0, 130.0) : vec3(104.0, 114.0, 94.0), 0.80);
       }
       vec3 rCol = isCbd
-        ? mix(vec3(188.0, 190.0, 184.0), vec3(234.0, 232.0, 226.0), lH)
-        : (lH > 0.74 ? mix(vec3(148.0, 92.0, 72.0), vec3(174.0, 112.0, 84.0), (lH - 0.74) / 0.26)
-                     : (lH < 0.35 ? mix(vec3(84.0, 92.0, 86.0), vec3(114.0, 118.0, 112.0), lH / 0.35)
-                                  : mix(vec3(122.0, 124.0, 116.0), vec3(156.0, 152.0, 144.0), (lH - 0.35) / 0.39)));
-      if (lf.x < 0.32 || lf.y < 0.32) rCol += vec3(16.0, 15.0, 12.0);
-      else if (lf.x > 0.80 || lf.y > 0.80) rCol *= vec3(0.72, 0.73, 0.76);
-      return mix(bgCol, rCol, clamp(0.80 + uPot * 0.14, 0.0, 0.94));
+        ? mix(vec3(194.0, 194.0, 188.0), vec3(232.0, 230.0, 224.0), lH)
+        : (lH > 0.66 ? mix(vec3(148.0, 98.0, 82.0), vec3(172.0, 116.0, 92.0), (lH - 0.66) / 0.34)
+                     : (lH < 0.32 ? mix(vec3(102.0, 106.0, 104.0), vec3(128.0, 130.0, 126.0), lH / 0.32)
+                                  : mix(vec3(132.0, 132.0, 126.0), vec3(162.0, 158.0, 150.0), (lH - 0.32) / 0.34)));
+      if (lf.x < 0.28 || lf.y < 0.28) rCol += vec3(10.0, 9.0, 8.0);
+      else if (lf.x > 0.82 || lf.y > 0.82) rCol *= vec3(0.84, 0.84, 0.86);
+      return mix(bgCol, rCol, clamp(0.86 + uPot * 0.12, 0.0, 0.96));
     }
 
     // 1. COHERENT CITY SKELETON AXIS (coarse 10km uRoadSdfTex blobs completely removed!)
@@ -1221,16 +1220,15 @@
     vec2 aspect = ((isAmer || gridnessG > 0.65) && !isLeafy) ? vec2(1.0, 2.25)
                 : ((curYear >= 1880.0 && regSt == 1 && !isLeafy) ? vec2(1.0, 1.85) : vec2(1.0, 1.0));
 
-    // At regional/city zoom (z >= 65x), switch straight to clean street-aligned heightfield (keeps NZ regional towns crisp instead of fuzzy grey blobs!)
-    if (zoom >= 65.0) {
-      float fpVis = clamp((zoom - 65.0) / 80.0, 0.0, 1.0);
-      float targetFreq = clamp(zoom / 6.0, 48.0, 420.0 * blkScaleMul);
+    // Match uMetroDens handoff threshold (zoom >= 220x) so mid-zoom cities (100x-210x) stay cohesive instead of noisy black-and-white static!
+    if (zoom >= 220.0) {
+      float fpVis = clamp((zoom - 220.0) / 140.0, 0.0, 1.0);
+      float targetFreq = clamp(zoom / 7.5, 48.0, 270.0 * blkScaleMul);
       float octFreq = 48.0 * exp2(clamp(floor(log2(targetFreq / 48.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
-      bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.22, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.14)) < 1.0);
+      bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.20, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.13)) < 0.85);
       bool isCommQ = !isParisQ && (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
       vec3 hfCol = shadeProcHeightfield(gPos, isParisQ ? 0.24 : dAng, freqS, uPot, regSt, isAmer, isParisQ, isCommQ, curYear);
-      // Soft feather into countryside at town fringes (uPot < 0.28) so regional towns blend organically into pastures!
       float fringeFade = smoothstep(0.02, 0.28, uPot);
       return mix(bgCol, hfCol, (clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis)) * fringeFade);
     }
@@ -1788,10 +1786,12 @@
     // Authentic post-1840 New Zealand lowland pasture clearance (Waikato, Manawatu, Taranaki, Hawke's Bay, Canterbury Plains)
     // while keeping Tararua/Ruahine/Southern Alps/Fiordland/Urewera mountains cloaked in native podocarp bush!
     bool isNZ = (lonHere >= 165.0 && latHere <= -34.0 && latHere >= -48.0);
-    if (isNZ && uCurYear >= 1840.0 && roughBi < 44.0 && elevBi < 54.0) {
+    if (isNZ && uCurYear >= 1840.0 && roughBi < 52.0 && elevBi < 62.0) {
       float nzProg = smoothstep(1840.0, 1930.0, uCurYear);
-      float nzLow = (1.0 - smoothstep(24.0, 44.0, roughBi)) * (1.0 - smoothstep(28.0, 54.0, elevBi));
-      hClear = max(hClear, nzProg * nzLow * 0.92);
+      float nzLow = (1.0 - smoothstep(26.0, 52.0, roughBi)) * (1.0 - smoothstep(30.0, 62.0, elevBi));
+      float nzClr = nzProg * nzLow;
+      hClear = max(hClear, nzClr * 0.96);
+      fPot *= mix(1.0, 0.14, nzClr);
     }
 
     // Australia arid Outback / Kimberley / Arnhem savanna: suppress excess dark forest & keep true red-ochre desert!
@@ -2188,7 +2188,8 @@
       }
     }
 
-    if (!handledByMetroDens && uHasUrbanEpoch == 1) {
+    // Suppress competing uUrbanEpoch ring inside active 190m metro_density packs (fixes speckled collar around Paris/London/Rome!)
+    if (!handledByMetroDens && !(inMetroDens && mdEdgeFade > 0.35) && uHasUrbanEpoch == 1) {
       int cols4 = cols * 4, rows4 = rows * 4;
       float ugx = gx * 4.0, ugy = gy * 4.0;
       int ux0 = int(floor(ugx)), uy0 = int(floor(ugy));

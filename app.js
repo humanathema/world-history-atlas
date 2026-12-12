@@ -8636,14 +8636,13 @@ class AtlasApp {
     const W = this.canvas.width;
     const H = this.canvas.height;
     const o = this.opts;
-    const staticKey = `${W}x${H}|${this.projection}|${Math.round(this.tiltDeg)}|${Math.round(this.globeRoll || 0)}|${Math.round(this.mapRoll || 0)}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
+    const staticKey = `${W}x${H}|${this.projection}|${Math.round(this.tiltDeg)}|${Math.round(this.globeRoll || 0)}|${Math.round(this.mapRoll || 0)}|${this.camX.toFixed(6)},${this.camY.toFixed(6)}|${this.zoom.toFixed(5)}|${this.globeLon.toFixed(4)},${this.globeLat.toFixed(4)}|${this.mode}|${this.timeIdx}|${this.sim ? this.sim.year : 0}|${this.hoverPolity}|${this.netWeight.toFixed(2)}|${this.visualStyle}|${o.polities?1:0}${o.houses?1:0}${o.meso?1:0}${o.routes?1:0}${o.resourceFlows?1:0}${o.labels?1:0}${o.ca?1:0}${o.pf?1:0}${o.fuzzy?1:0}${o.organism?1:0}${o.trees?1:0}${o.overlap?1:0}${o.uncertainty?1:0}|${this.historicalLayers?1:0}${this.housesOverlay?1:0}`;
     if (this.staticFrameKey === staticKey && this.staticFrameCanvas && this.staticFrameCanvas.width === W && this.staticFrameCanvas.height === H) {
-      // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only growing tendrils!
+      // Ultra-fast 60fps playback path (<1ms!): blit cached static map + draw only optional physical resource flows & conquest tendrils!
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       this.drawShiftingCenters(this.ctx, W, H);
       this.drawHinterlandAndNomadClusters(this.ctx, W, H);
-      this.drawKnowledgeAndResourceFlows(this.ctx, W, H);
-      this.drawLiveForcePulses(this.ctx, W, H);
+      if (o.resourceFlows) this.drawPhysicalResourceFlows(this.ctx, W, H);
       this.drawConquestTendrils(this.ctx, W, H);
       return;
     }
@@ -8687,7 +8686,7 @@ class AtlasApp {
     if (isFastMove) {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v303 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v304 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -9784,22 +9783,109 @@ class AtlasApp {
     this.drawBayesianOverlays(ctx, W, H);
     this.drawShiftingCenters(ctx, W, H);
     this.drawHinterlandAndNomadClusters(ctx, W, H);
-    this.drawKnowledgeAndResourceFlows(ctx, W, H);
-    // 6f. Crisp Monument Name Labels & Paris Arrondissements (all genuine monument & outer-city feature footprints render
+    if (this.opts.resourceFlows) this.drawPhysicalResourceFlows(ctx, W, H);
+    // 6f. Crisp Monument Name Labels (all genuine monument & outer-city feature footprints render
     //     as true world-aligned 3D pixel-art heightfields inside gl_terrain.js, never clashing with city_hf!)
     if (this.zoom >= 95 && this.mode !== "plague" && !this.isPrehistActive()) {
       this.drawGreatMonuments(ctx, W, H, false);
     }
 
-    // Commit static frame cache, blit to visible canvas, and draw 60fps dynamic conquest tendrils on top!
+    // Commit static frame cache, blit to visible canvas, and draw conquest tendrils on top (glowing force filaments removed!)
     this.staticFrameKey = staticKey;
     this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
-    this.drawLiveForcePulses(this.ctx, W, H);
     this.drawConquestTendrils(this.ctx, W, H);
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v303 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v304 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+  }
+
+  // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
+  drawPhysicalResourceFlows(ctx, W, H) {
+    if (this.mode === "plague" || this.isPrehistActive()) return;
+    const yr = this.getCurrentYear();
+    const gG = this.world.grid;
+    const toScr = (lat, lon) => {
+      const gx = (lon - gG.lon0) / (gG.lon1 - gG.lon0) * (this.cols - 1);
+      const gy = (lat - gG.lat0) / (gG.lat1 - gG.lat0) * (this.rows - 1);
+      return this.gridToScreen(gx, gy);
+    };
+    const PAL = {
+      metal:  { col: "#f59e0b", lbl: "Metals/Ore" },
+      grain:  { col: "#eab308", lbl: "Grain/Food" },
+      energy: { col: "#f97316", lbl: "Coal/Oil/Gas" },
+      goods:  { col: "#14b8a6", lbl: "Textiles/Goods" },
+      timber: { col: "#a16207", lbl: "Timber" },
+    };
+    // [fy, ty, cat, label, pts[[lat,lon],...]]
+    const FLOWS = [
+      // Bronze & Iron Age metals, timber & grain
+      [-2800, -1100, "metal",  "Tin",          [[36.9, 70.8], [34.5, 58.0], [33.3, 44.4], [35.5, 35.8]]],
+      [-2400,  -400, "metal",  "Copper",       [[35.1, 33.0], [35.3, 25.1], [37.9, 23.7], [31.2, 29.9]]],
+      [-2200,  -500, "timber", "Cedar",        [[34.2, 35.8], [31.2, 29.9]]],
+      [-1500,   400, "metal",  "Tin",          [[50.2, -5.2], [47.2, -1.5], [43.3, 5.4], [41.9, 12.5]]],
+      [ -500,   500, "grain",  "Grain",        [[31.2, 29.9], [37.5, 15.1], [41.9, 12.5]]],
+      [ -450,   400, "grain",  "Black Sea Grain", [[45.3, 36.5], [41.0, 29.0], [37.9, 23.7]]],
+      // Silk Road, Indian Ocean Spices & Medieval Timber/Wool
+      [ -130,  1600, "goods",  "Silk",         [[34.3, 108.9], [40.1, 94.7], [39.7, 67.0], [35.7, 51.4], [36.2, 37.1], [41.0, 29.0]]],
+      [  100,  1850, "goods",  "Spices",       [[-3.7, 128.2], [1.3, 103.8], [9.9, 76.2], [12.8, 45.0], [30.0, 31.2], [45.4, 12.3]]],
+      [ 1150,  1800, "timber", "Baltic Timber", [[59.4, 24.7], [55.7, 12.6], [52.4, 4.9], [51.5, -0.1]]],
+      // Industrial Era (Coal, Cotton, Wool, Timber, Wheat)
+      [ 1780,  1955, "energy", "Coal",         [[53.5, -2.2], [51.5, -0.1], [51.5, 7.0]]],
+      [ 1790,  1945, "goods",  "Cotton",       [[29.9, -90.1], [40.7, -74.0], [53.4, -3.0]]],
+      [ 1830,  1960, "goods",  "Wool/Meat",    [[-41.3, 174.8], [-33.9, 151.2], [6.9, 79.8], [30.0, 31.2], [51.5, -0.1]]],
+      [ 1860,  2020, "grain",  "Grain",        [[41.9, -87.6], [45.5, -73.6], [51.9, 4.5]]],
+      // Modern Global Physical Economy (Oil/Gas, Iron Ore, Grain/Food, East Asian Manufacturing)
+      [ 1945,  2020, "energy", "Oil & Gas",    [[26.3, 50.1], [12.8, 45.0], [30.0, 31.2], [43.3, 5.4], [51.9, 4.5]]],
+      [ 1950,  2020, "energy", "Oil & LNG",    [[26.3, 50.1], [6.0, 80.0], [1.3, 103.8], [31.2, 121.5], [35.7, 139.7]]],
+      [ 1965,  2020, "energy", "Gas/Oil",      [[61.0, 73.0], [55.7, 37.6], [52.5, 13.4]]],
+      [ 1965,  2020, "metal",  "Iron Ore",     [[-20.3, 118.6], [1.3, 103.8], [31.2, 121.5], [35.1, 129.0]]],
+      [ 1975,  2020, "metal",  "Iron/Copper",  [[-23.0, -43.2], [-23.6, -70.4], [31.2, 121.5]]],
+      [ 1970,  2020, "grain",  "Dairy/Food",   [[-37.8, 175.3], [-27.5, 153.0], [31.2, 121.5]]],
+      [ 1980,  2020, "grain",  "Grain",        [[46.5, 30.7], [41.0, 29.0], [31.2, 29.9]]],
+      [ 1970,  2020, "goods",  "Electronics/Goods", [[22.3, 114.2], [31.2, 121.5], [35.7, 139.7], [33.7, -118.2]]],
+      [ 1985,  2020, "goods",  "Manufactured Goods", [[31.2, 121.5], [1.3, 103.8], [30.0, 31.2], [51.9, 4.5]]],
+    ];
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    const dashOff = -((performance.now() * 0.018) % 24);
+    for (const [fy, ty, cat, lbl, pts] of FLOWS) {
+      if (yr < fy || yr > ty) continue;
+      const spts = pts.map(([la, lo]) => toScr(la, lo));
+      if (spts.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) continue;
+      const col = PAL[cat].col;
+      ctx.strokeStyle = "rgba(8, 14, 24, 0.55)";
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(spts[0][0], spts[0][1]);
+      for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i][0], spts[i][1]);
+      ctx.stroke();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = dashOff;
+      ctx.beginPath();
+      ctx.moveTo(spts[0][0], spts[0][1]);
+      for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i][0], spts[i][1]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle mid-route commodity tag at macro/regional zoom
+      if (this.zoom < 10) {
+        const mid = spts[spts.length >> 1];
+        if (mid[0] > 40 && mid[0] < W - 40 && mid[1] > 50 && mid[1] < H - 50) {
+          ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+          ctx.fillStyle = "rgba(8, 12, 20, 0.78)";
+          ctx.fillText(lbl, mid[0] + 5, mid[1] - 4);
+          ctx.fillStyle = col;
+          ctx.fillText(lbl, mid[0] + 4, mid[1] - 5);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   drawNadirLandscapeTiles(ctx, W, H) {
@@ -13353,7 +13439,9 @@ class AtlasApp {
 
     const _tEl = document.getElementById("inspPanelTitle"); if (_tEl) _tEl.textContent = "LOCATION INSPECTOR";
     const backBar = `<button id="btnBackChronicle" style="width:100%;margin:0 0 6px;padding:3px 7px;border-radius:5px;border:1px solid #334155;background:rgba(15,23,42,0.8);color:#93c5fd;font-size:10px;font-weight:600;cursor:pointer;text-align:left;">← Back to Chronicle &amp; Forces</button>`;
-    document.getElementById("inspContent").innerHTML = backBar + html;
+    const _icEl = document.getElementById("inspContent");
+    if (!_icEl) return;
+    _icEl.innerHTML = backBar + html;
     const unpinBtn = document.getElementById("btnUnpinInsp");
     if (unpinBtn) {
       unpinBtn.addEventListener("click", (ev) => {
@@ -13463,9 +13551,10 @@ class AtlasApp {
   }
 
   updateChronicle(force = false) {
-    if (!force && this.pinnedInsp) return;
+    const ic = document.getElementById("inspContent");
+    if (!ic || (!force && this.pinnedInsp)) return;
     if (window.WHA_CHRONICLE) {
-      window.WHA_CHRONICLE.renderInto(this, document.getElementById("inspContent"), document.getElementById("inspPanelTitle"));
+      window.WHA_CHRONICLE.renderInto(this, ic, document.getElementById("inspPanelTitle"));
     }
   }
 
@@ -13851,6 +13940,7 @@ class AtlasApp {
     };
     bindChk("chkPolities", "polities", true);
     bindChk("chkOrganism", "organism", false);
+    bindChk("chkResourceFlows", "resourceFlows", false);
     bindChk("chkFuzzy", "fuzzy", true);
     bindChk("chkHydraulic", "hydraulic", true);
     bindChk("chkIndoSinic", "indoSinic", true);
