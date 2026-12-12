@@ -1073,19 +1073,14 @@
       return mix(bgCol, clamp(col, 0.0, 255.0), 0.92);
     }
 
-    // 3. Real OSM major streets, railway & subdued residential lanes
-    vec2 t2P = qPos * (58.0 * blkM);
-    vec2 t2F = fract(t2P);
-    float t2W = clamp(0.70 * uPixStep / max(zoom / (58.0 * blkM), 1.0), 0.012, 0.036);
-    bool onT2 = (v4W < 0.25) && (t2F.x < t2W || t2F.y < t2W) && (urbanF > 0.36) && !isRealPark;
-
+    // 3. Real OSM major streets, railway & subdued residential lanes (ZERO fake procedural highways!)
+    bool onT2 = false;
     vec2 t3P = qPos * (220.0 * blkM);
     vec2 t3F = fract(t3P);
     float t3W = clamp(0.55 * uPixStep / max(zoom / (220.0 * blkM), 1.0), 0.028, 0.068);
     bool onT3 = dnaLocalSt || ((microVis > 0.15) && (t3F.x < t3W || t3F.y < t3W) && (urbanF > 0.42) && !isRealPark && !isComm);
 
     if (onT3)    col = mix(col, vec3(106.0, 108.0, 104.0), dnaLocalSt ? 0.52 : (0.34 * microVis));
-    if (onT2)    col = mix(col, vec3(120.0, 120.0, 116.0), 0.36);
     if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
     if (dnaRail) col = vec3(88.0, 78.0, 68.0);
 
@@ -1148,7 +1143,9 @@
     // 6. Subtle grain (scaled down at mid-zoom so it never looks like TV static!)
     float gr = (hash2(qid.x, qid.y, 19) - 0.5) * mix(5.0, 11.0, microVis);
     col += vec3(gr, gr * 0.96, gr * 0.88);
-    float cov = clamp(0.86 + uPot * 0.12, 0.0, 0.96) * smoothstep(0.02, 0.24, uPot);
+    // Inside v4 DNA box, let real urban/park density drive coverage so farmland/floodplains stay clean green!
+    float realMask = mix(smoothstep(0.02, 0.24, uPot), smoothstep(0.06, 0.30, max(urbanF, parkTreeF * 0.85)), v4W);
+    float cov = clamp(0.86 + uPot * 0.12, 0.0, 0.96) * realMask;
     return mix(bgCol, clamp(col, 0.0, 255.0), cov);
   }
 
@@ -2151,11 +2148,10 @@
               float cA = cos(dAng), sA = sin(dAng);
               vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
 
-              // Subtle curving mid-tier avenues separating angled districts + commercial flares along arterials
-              float aveVis = clamp((uZoom - 220.0) / 360.0, 0.0, 1.0);
-              bool isMidAve = !isParisCore && (vAng.x < 0.018) && (dNorm > 0.28) && (fbm4 > 0.32);
-              float aveProx = clamp(1.0 - vAng.x / 0.12, 0.0, 1.0);
-              // Disabled legacy roadProx/commFlare bright-white highway blocks (fixes fake blocks along London highways!)
+              // Disabled fake Voronoi mid-tier avenues (isMidAve) & bright-white highway blocks (commFlare)!
+              float aveVis = 0.0;
+              bool isMidAve = false;
+              float aveProx = 0.0;
               float commFlare = 0.0;
 
               float jit = (isParisCore || (gridness > 0.62 && uCurYear >= 1850.0)) ? 0.0 : 0.84;
@@ -2213,8 +2209,8 @@
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
-          // Real OSM Horizontal & Radial Corridors — crisp dark-mid asphalt (no fat pale-beige ribbons!)
-          if (allowRoad) {
+          // Disabled blurry 190m mdRoad grey highway smear over houses (kept mdRoad only for historical corridor growth math!)
+          if (false && allowRoad) {
             float rStr = smoothstep(roadCut + 0.08, min(0.98, roadCut + 0.24), mdRoad);
             vec3 rCol = (uCurYear >= 1900.0
               ? mix(vec3(114.0, 116.0, 112.0), vec3(146.0, 146.0, 140.0), rStr)
@@ -2288,9 +2284,16 @@
       float ridgeSup = ridgeH * 14.0;
       float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.48) * (7.5 * townScale) + (fbm3 - 0.5) * 2.0;
 
-      // Clean real-city threshold (epBi > 22.0 & effEraCut >= 28.0): zero rural France smear (p90=20), while regional towns (Palmy/Feilding/Bath) stay solid!
-      float effEraCut = max(eraCut, 28.0);
-      if (epBi > 22.0 && epOrg >= effEraCut) {
+      // Clean real-city threshold (tightened to kill oversized rural/suburban bloat around regional cities!)
+      float effEraCut = max(eraCut, 32.0);
+      bool inV4Halo = false;
+      if (uHasV4Field == 1) {
+        vec2 uv4H = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
+        bool inBox4 = (uv4H.x > 0.0 && uv4H.x < 1.0 && uv4H.y > 0.0 && uv4H.y < 1.0);
+        bool nearBox4 = (uv4H.x > -0.85 && uv4H.x < 1.85 && uv4H.y > -0.85 && uv4H.y < 1.85);
+        inV4Halo = nearBox4 && !inBox4;
+      }
+      if (epBi > 26.0 && epOrg >= effEraCut && !(inV4Halo && epBi < 40.0)) {
         float uPot = clamp((epOrg - effEraCut) / 14.0, 0.0, 1.0);
         if (epBi >= 24.0) uPot = max(uPot, clamp((epBi - 20.0) / 14.0, 0.52, 0.96));
 
