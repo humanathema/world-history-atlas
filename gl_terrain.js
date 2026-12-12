@@ -1894,9 +1894,9 @@
       }
     }
 
-    // Organic Agricultural Field Patchwork
+    // Legacy patchwork agricultural fields & grassland furrow streaks disabled (will be integrated cleanly into Earth fractal!)
     float fieldFade = clamp((uZoom - 12.0) / 26.0, 0.0, 1.0);
-    if (!isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
+    if (false && !isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
       float fieldFreq = uZoom >= 240.0 ? 28.0 : (uZoom >= 80.0 ? 15.0 : 8.5);
       bool isSurveyPlain = (uCurYear >= 1800.0) && (lonHere < -30.0 || lonHere > 110.0) && (roughBi < 55.0);
       float fAng = isSurveyPlain ? ((uMorphParams.y > 0.5) ? uMorphParams.x : 0.56) : 0.0;
@@ -2055,8 +2055,8 @@
               float aveVis = clamp((uZoom - 220.0) / 360.0, 0.0, 1.0);
               bool isMidAve = (vAng.x < 0.018) && (dNorm > 0.28) && (fbm4 > 0.32);
               float aveProx = clamp(1.0 - vAng.x / 0.12, 0.0, 1.0);
-              float roadProx = clamp((mdRoad - 0.16) / 0.55, 0.0, 1.0);
-              float commFlare = max(roadProx, aveProx * 0.72) * clamp(dNorm * 1.25, 0.0, 1.0);
+              // Disabled legacy roadProx/commFlare bright-white highway blocks (fixes fake blocks along London highways!)
+              float commFlare = 0.0;
 
               float jit = (gridness > 0.62 && uCurYear >= 1850.0) ? 0.0 : 0.84;
               vec2 asp = (gridness > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 2.25) : vec2(1.0, 1.0);
@@ -2105,10 +2105,7 @@
                 micCol += vec3(lit, lit * 0.94, lit * 0.86);
               }
               uCol = mix(uCol, micCol, max(blkVis, isMidAve ? aveVis * 0.75 : 0.0));
-              // Layer procedural macro-structures (Stadiums, Civic Monuments, CBD Towers, Industrial Parks, Airports)
-              bool hitMacro = false;
-              vec3 macCol = evalMacroStructure(vec2(gx, gy), rotG, dNorm, uCurYear, uZoom, regStM, roughBi, uCol, hitMacro);
-              if (hitMacro) uCol = macCol;
+              // Legacy evalMacroStructure disabled (removed fake programmer-art stadiums/airports/industrial boxes!)
             }
 
             uCol += vec3(gr, gr * 0.96, gr * 0.88);
@@ -2202,10 +2199,7 @@
 
         bool isAmer = (lonHere < -30.0) || isOceania;
         col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
-        bool hitMacroG = false;
-        vec2 rotMG = vec2(gx * cos(uMorphParams.x) - gy * sin(uMorphParams.x), gx * sin(uMorphParams.x) + gy * cos(uMorphParams.x));
-        vec3 macColG = evalMacroStructure(vec2(gx, gy), rotMG, uPot, uCurYear, uZoom, regSt, roughBi, col, hitMacroG);
-        if (hitMacroG) col = macColG;
+        // Legacy evalMacroStructure disabled (removed fake programmer-art urban boxes!)
       }
     }
 
@@ -2263,8 +2257,8 @@
       }
     }
 
-    // Flagship z=14 Historic Core Heightfield seamlessly layered on top (Rome, London, Paris, Constantinople, etc.)
-    if (uHasCoreHf == 1 && uZoom >= 40.0) {
+    // Flagship z=14 Historic Core Heightfield seamlessly layered on top (gated to uCoreParams.x < 0.99 -> ZERO pre-founding ghosts!)
+    if (uHasCoreHf == 1 && uZoom >= 40.0 && uCoreParams.x < 0.99) {
       float uf = (gx - uCoreBounds.x) * uCoreBounds.z;
       float vf = (gy - uCoreBounds.y) * uCoreBounds.w;
       if (uf >= 0.0 && uf <= 1.0 && vf >= 0.0 && vf <= 1.0) {

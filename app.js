@@ -12026,76 +12026,7 @@ class AtlasApp {
       out.push({ gx, gy, rGx, rGy, kindId: m.kindId, rot: m.rot || 0, styleId: m.styleId || 0, eraFlag, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
     }
 
-    // Genuine non-clashing outer-city OSM features (airports, stadiums, parks, industrial estates, campuses)
-    if (this.cityFeatures) {
-      const ftToKind = { 0: 10, 4: 11, 1: 12, 9: 12, 3: 13, 7: 13, 8: 13, 5: 14, 6: 14 };
-      for (const cm of Object.values(this.cityFeatures)) {
-        const [cmGx, cmGy] = llToGrid(cm.lat, cm.lon);
-        const [cxS, cyS] = this.gridToScreen(cmGx, cmGy);
-        if (!Number.isFinite(cxS) || cxS < -900 || cxS > W + 900 || cyS < -900 || cyS > H + 900) continue;
-        const cosLat = Math.max(0.2, Math.cos(cm.lat * Math.PI / 180));
-        const mPerLon = 111320 * cosLat;
-        for (const f of (cm.f || [])) {
-          const [ft, dx100, dy100, angDeg, rad100, fy] = f;
-          const kindId = ftToKind[ft];
-          if (!kindId || yr < fy) continue;
-          const fLat = cm.lat + (dy100 * 100) / 111320;
-          const fLon = cm.lon + (dx100 * 100) / mPerLon;
-          const [gx, gy] = llToGrid(fLat, fLon);
-          if (this.isInsideCityHfGrid(gx, gy)) continue;
-          const [sx, sy] = this.gridToScreen(gx, gy);
-          if (!Number.isFinite(sx) || sx < -220 || sx > W + 220 || sy < -220 || sy > H + 220) continue;
-          const rM = Math.max(40, rad100 * 100);
-          const rGx = (rM / mPerLon) / degPerCol;
-          const rGy = (rM / 111320) / Math.abs(degPerRow);
-          const styleId = (ft === 9 || ft === 6) ? 1 : 0;
-          out.push({ gx, gy, rGx, rGy, kindId, rot: -angDeg * Math.PI / 180, styleId, eraFlag: 0, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
-        }
-      }
-    }
-
-    // 593-City Cultural-Geospatial Fractal Monument Anchors (fills non-city_hf cities with lineage-accurate monuments!)
-    if (out.length < 8 && this.globalH6CityPack && this.globalH6CityPack.cities) {
-      const kindMap = {
-        imperial_axial_precinct: 4,
-        forum_basilica_core: 4,
-        temple_tank_precinct: 5,
-        friday_mosque_bazaar_core: 6,
-        plaza_mayor_civic_square: 4,
-        civic_sacred_core: 4,
-        acropolis_citadel: 8,
-        citadel_fortress: 8,
-        hilltop_pa_earthwork: 8,
-        amphitheatre_hippodrome: 7,
-      };
-      for (const c of Object.values(this.globalH6CityPack.cities)) {
-        if (yr < (c.founded || -4000) || !c.monuments || !c.monuments.length) continue;
-        const [cmGx, cmGy] = llToGrid(c.lat, c.lon);
-        const [cxS, cyS] = this.gridToScreen(cmGx, cmGy);
-        if (!Number.isFinite(cxS) || cxS < -500 || cxS > W + 500 || cyS < -500 || cyS > H + 500) continue;
-        const cosLat = Math.max(0.2, Math.cos(c.lat * Math.PI / 180));
-        const mPerLon = 111320 * cosLat;
-        for (const m of c.monuments) {
-          const kindId = kindMap[m.kind];
-          if (!kindId) continue;
-          // Map local 160x160 tile coordinate (dx, dy in ~18m/px around city center) to world lat/lon
-          const dLatM = (80 - m.y) * 18.0;
-          const dLonM = (m.x - 80) * 18.0;
-          const [gx, gy] = llToGrid(c.lat + dLatM / 111320, c.lon + dLonM / mPerLon);
-          if (this.isInsideCityHfGrid(gx, gy)) continue;
-          const [sx, sy] = this.gridToScreen(gx, gy);
-          if (!Number.isFinite(sx) || sx < -180 || sx > W + 180 || sy < -180 || sy > H + 180) continue;
-          const rM = Math.max(55, (m.r || 8) * 11.0);
-          out.push({
-            gx, gy,
-            rGx: (rM / mPerLon) / degPerCol,
-            rGy: (rM / 111320) / Math.abs(degPerRow),
-            kindId, rot: 0, styleId: 0, eraFlag: 0,
-            dist2: (sx - cx) ** 2 + (sy - cy) ** 2,
-          });
-        }
-      }
-    }
+    // Legacy outer-city cityFeatures & proxy monument boxes disabled (keep ONLY genuine named wonders + real city_hf!)
 
     if (out.length > 8) {
       out.sort((a, b) => a.dist2 - b.dist2);
