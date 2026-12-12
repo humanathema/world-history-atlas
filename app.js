@@ -3546,16 +3546,16 @@ class AtlasApp {
               }
             }
           };
-          // Connected 3-tier sleek dendritic hierarchy (single unified graph from 1.0x -> 180x!):
+          // Connected 3-tier sleek dendritic hierarchy (global parity across China/US/India/Europe/Russia from 1.2x -> 180x!):
           // Tier 2: Tertiary Local Branches
-          if (curYrM >= 1885 && z >= 8.5) {
-            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 8.5) / 4.0);
-            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.38, Math.min(0.70, 0.40 * zScale)), 0.48 * regProg, false, true);
+          if (curYrM >= 1885 && z >= 4.5) {
+            const regProg = Math.min(1.0, (curYrM - 1880) / 45.0) * Math.min(1.0, (z - 4.5) / 3.5);
+            drawModLayer(this.modernTransport.rail_reg, "rail_reg", Math.max(0.45, Math.min(0.85, 0.52 * zScale)), 0.58 * regProg, false, true);
           }
-          // Tier 1: Secondary Regional Arteries (visible from 2.5x so lateral branches NEVER vanish on zoom!)
-          if (curYrM >= 1920 && z >= 2.5) {
-            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 2.5) / 2.5);
-            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.55, Math.min(1.02, 0.62 * zScale)), 0.62 * hwyProg, false, true);
+          // Tier 1: Primary National Highways & Expressways (China 1,221 / US 487 / global parity with rail_major!)
+          if (curYrM >= 1920 && z >= 1.2) {
+            const hwyProg = Math.min(1.0, (curYrM - 1915) / 35.0) * Math.min(1.0, (z - 1.2) / 1.8);
+            drawModLayer(this.modernTransport.road_major, "road_major", Math.max(0.85, Math.min(1.55, 0.96 * zScale)), 0.80 * hwyProg, false, true);
           }
           // Tier 0: Primary Continental Trunk Corridors (smooth ramp from 1845 -> 1880 with zero 1850 blank-out!)
           const railProg = Math.min(1.0, 0.45 + Math.max(0, curYrM - 1845) / 55.0);
@@ -6288,7 +6288,7 @@ class AtlasApp {
     if (isFastMove) {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v305 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v306 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7399,7 +7399,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v305 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v306 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
