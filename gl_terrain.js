@@ -1567,79 +1567,10 @@
     if ((elevBi > 105.0 || (elevBi > 6.0 && t00.r > 2.5 && t00.r < 6.5)) && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
 
     if (coastVal < 0.48 && !inCoreBox) {
-      // Crisp Google-Earth deep coastal navy/slate water (tightened 1-2px dark-teal littoral edge, ZERO glowing cyan aura!)
+      // Crisp Google-Earth deep coastal navy/slate water (legacy fake procedural container-terminal/pier clipart removed!)
       float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
       float wave = (fbm2 - 0.5) * 4.0 + (fbm5 - 0.5) * 3.0;
       vec3 sea = clamp(vec3(22.0 + shelf * 14.0 + wave, 46.0 + shelf * 24.0 + wave, 78.0 + shelf * 20.0 + wave), 0.0, 255.0);
-
-      // Scale-Aware, Clustered Maritime Ports, Container Terminals, Industrial Docks & Finger Piers (0 bytes stored!)
-      if (inMetroDens && uZoom >= 140.0 && uMorphParams.w > 0.5 && uCurYear >= 1650.0) {
-        float pmdu = (gx - uMetroDensBounds.x) * uMetroDensBounds.z;
-        float pmdv = (gy - uMetroDensBounds.y) * uMetroDensBounds.w;
-        vec2 duv = vec2(2.4 / 1024.0, 2.4 / 512.0);
-        float wE = texture(uMetroDensTex, vec2(pmdu + duv.x, pmdv)).b;
-        float wW = texture(uMetroDensTex, vec2(pmdu - duv.x, pmdv)).b;
-        float wS = texture(uMetroDensTex, vec2(pmdu, pmdv + duv.y)).b;
-        float wN = texture(uMetroDensTex, vec2(pmdu, pmdv - duv.y)).b;
-        float wAvg = 0.25 * (wE + wW + wS + wN);
-        vec2 wGrad = vec2(wE - wW, wS - wN);
-        float gLen = length(wGrad);
-        if (gLen > 0.08 && wAvg < 0.92 && wAvg > 0.14) {
-          vec2 nrm = wGrad / gLen;
-          // Channel-width guard: verify open water further out so narrow creeks/rivers NEVER get choked with piers!
-          float wOpen = texture(uMetroDensTex, vec2(pmdu, pmdv) + nrm * duv * 2.2).b;
-          float inlandDens = texture(uMetroDensTex, vec2(pmdu, pmdv) - nrm * duv * 1.15).r;
-          // Coherent port-zone clustering: ~32% of urban waterfront forms discrete maritime/industrial port districts!
-          float portCluster = sNoise(gx * 2.4, gy * 2.4, 1.0, 509);
-          if (wOpen > 0.74 && inlandDens > 0.26 && portCluster > 0.56) {
-            float pAng = floor(atan(nrm.y, nrm.x) / 0.785398 + 0.5) * 0.785398;
-            vec2 qTng = vec2(-sin(pAng), cos(pAng));
-            vec2 qNrm = vec2(cos(pAng), sin(pAng));
-            float pFade = clamp((uZoom - 140.0) / 140.0, 0.0, 1.0) * mdEdgeFade;
-
-            if (uCurYear >= 1965.0 && portCluster > 0.72 && wAvg < 0.74) {
-              // 1. MODERN CONTAINER TERMINAL: broad reclaimed concrete quay apron + colorful stacked container rows!
-              vec3 qCol = vec3(144.0, 146.0, 142.0);
-              float cRow = fract(dot(vec2(gx, gy), qTng) * 260.0);
-              float cCol = fract(dot(vec2(gx, gy), qNrm) * 260.0);
-              float cId  = hash2(int(floor(dot(vec2(gx, gy), qTng) * 260.0)), int(floor(dot(vec2(gx, gy), qNrm) * 130.0)), 641);
-              if (wAvg < 0.64 && cRow > 0.22 && cRow < 0.78 && cCol > 0.16 && cCol < 0.84) {
-                qCol = cId < 0.30 ? vec3(178.0, 82.0, 68.0) : (cId < 0.58 ? vec3(68.0, 114.0, 154.0) : (cId < 0.80 ? vec3(196.0, 162.0, 92.0) : vec3(206.0, 206.0, 200.0)));
-              } else if (wAvg > 0.66 && fract(dot(vec2(gx, gy), qTng) * 65.0) < 0.14) {
-                qCol = vec3(224.0, 186.0, 96.0);
-              }
-              sea = mix(sea, qCol, pFade * 0.94);
-            } else if (uCurYear >= 1840.0 && portCluster > 0.63 && wAvg < 0.72) {
-              // 2. INDUSTRIAL BULK / WET-DOCK BASIN: wide stone/concrete piers + huge warehouse sheds!
-              float along = dot(vec2(gx, gy), qTng) * 95.0;
-              float ph = fract(along);
-              if (ph > 0.22 && ph < 0.72) {
-                vec3 dCol = vec3(150.0, 148.0, 142.0);
-                if (ph > 0.32 && ph < 0.62 && wAvg < 0.62) dCol = vec3(208.0, 206.0, 198.0);
-                else if (ph > 0.66) dCol *= 0.72;
-                sea = mix(sea, dCol, pFade * 0.94);
-              }
-            } else {
-              // 3. HISTORIC FINGER PIERS (1650+): properly spaced timber/concrete wharves with transit sheds
-              float along = dot(vec2(gx, gy), qTng) * 165.0;
-              float pierPhase = fract(along);
-              float pierId = floor(along);
-              float pierKeep = hash2(int(pierId), 509, 733);
-              float pierLen = 0.58 + hash2(int(pierId), 733, 509) * 0.22;
-              if (pierKeep > 0.38 && wAvg < pierLen && pierPhase > 0.28 && pierPhase < 0.54) {
-                vec3 pierCol = uCurYear >= 1920.0 ? vec3(162.0, 160.0, 152.0) : vec3(144.0, 122.0, 94.0);
-                if (pierPhase > 0.34 && pierPhase < 0.48 && wAvg < pierLen - 0.08) {
-                  pierCol = uCurYear >= 1960.0 ? vec3(214.0, 208.0, 196.0) : vec3(168.0, 142.0, 112.0);
-                } else if (pierPhase > 0.49) {
-                  pierCol *= 0.70;
-                }
-                sea = mix(sea, pierCol, pFade * 0.94);
-              }
-            }
-          }
-        }
-      }
-
       outColor = vec4(sea / 255.0, 1.0);
       return;
     }
