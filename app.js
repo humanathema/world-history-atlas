@@ -101,8 +101,9 @@ class AtlasApp {
     this.globeRoll = 0.0;            // Shift+drag heading rotation (deg)
     this.mapRoll = 0.0;              // Shift+drag heading rotation on flat/2.5D map (deg)
     this.tiltDeg = 90;               // Stage 1: 2.5D tilt angle (90 top-down .. 30 oblique, works on Globe too!)
-    // Gentler, finely graded 85-tick logarithmic prehistory keyframes prepended to the main Atlas slider (70,000 BCE -> 3,100 BCE, then 3,000 BCE -> 2,020 CE!)
+    // Gentler, finely graded 99-tick logarithmic prehistory keyframes prepended to the main Atlas slider (300,000 BCE -> 3,100 BCE, then 3,000 BCE -> 2,020 CE!)
     this.prehistYears = [
+      -300000,-270000,-240000,-210000,-185000,-165000,-150000,-135000,-120000,-110000,-100000,-90000,-82000,-76000,
       -70000,-68000,-66000,-64000,-62000,-60000,-58000,-56000,-54000,-52000,-50000,
       -48500,-47000,-45500,-44000,-42500,-41000,-39500,-38000,-36500,-35000,-33500,-32000,-30500,-29000,-27500,-26000,-25000,
       -24250,-23500,-22750,-22000,-21250,-20500,-19750,-19000,-18250,-17500,-16750,-16000,-15250,-14500,

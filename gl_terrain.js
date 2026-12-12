@@ -1894,8 +1894,42 @@
       }
     }
 
-    // Legacy patchwork agricultural fields & grassland furrow streaks disabled (will be integrated cleanly into Earth fractal!)
-    float fieldFade = clamp((uZoom - 12.0) / 26.0, 0.0, 1.0);
+    // Subtle Biome-Aware Fractal Farmland Mosaics (strictly non-urban, slope-gated, soft tonal modulation — ZERO harsh streaks!)
+    float fieldFade = smoothstep(32.0, 95.0, uZoom);
+    if (!isForested && fieldFade > 0.02 && roughBi < 46.0 && elevBi < 120.0 && hClear > 0.14 && !(inMetroDens && mdPx.r > 0.08)) {
+      bool nearUrb = false;
+      if (uHasUrbanEpoch == 1) {
+        uint epChk = fetchEpochByte(int(floor(gx * 4.0)), int(floor(gy * 4.0)), cols * 4, rows * 4);
+        if (float(epChk & 63u) > 3.0) nearUrb = true;
+      }
+      if (!nearUrb) {
+        bool isSurvey = (uCurYear >= 1840.0) && (lonHere < -30.0 || lonHere > 135.0) && (roughBi < 30.0);
+        float fFreq = uZoom >= 260.0 ? 42.0 : (uZoom >= 100.0 ? 24.0 : 14.0);
+        float fAng = isSurvey ? ((uMorphParams.y > 0.5) ? uMorphParams.x : 0.52) : 0.18;
+        float fc = cos(fAng), fs = sin(fAng);
+        vec2 fp = vec2(gx * fc - gy * fs, gx * fs + gy * fc) * fFreq;
+        float wAmp = isSurvey ? 0.08 : 0.85;
+        vec2 wp = fp + vec2((fbm1 - 0.5) * wAmp, (fbm2 - 0.5) * wAmp);
+        ivec2 ci = ivec2(floor(wp));
+        vec2 lf = fract(wp);
+        float pH = hash2(ci.x, ci.y, 311);
+        if (pH < min(0.82, hClear * 1.10)) {
+          bool isBorder = (uZoom >= 80.0) && (lf.x < 0.045 || lf.y < 0.045);
+          // Subtle tonal modulation around natural terrain color (never loud cartoon green/yellow patches!)
+          float toneShift = (hash2(ci.x, ci.y, 317) - 0.5) * 18.0;
+          vec3 farmCol = col + vec3(toneShift * 0.95, toneShift * 1.05, toneShift * 0.72);
+          if (lonHere >= 98.0 && latHere < 42.0) {
+            // East/SE Asia terraced paddy shimmer
+            farmCol = mix(farmCol, vec3(84.0, 110.0, 68.0), 0.22);
+          } else if (latHere >= 32.0 && latHere <= 44.5 && lonHere >= -10.0 && lonHere <= 42.0) {
+            // Mediterranean wheat/olive ochre
+            farmCol = mix(farmCol, vec3(144.0, 134.0, 92.0), 0.18);
+          }
+          if (isBorder) farmCol *= vec3(0.84, 0.87, 0.80); // soft natural hedgerow/fence boundary
+          col = mix(col, clamp(farmCol, 0.0, 255.0), fieldFade * 0.34);
+        }
+      }
+    }
     if (false && !isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
       float fieldFreq = uZoom >= 240.0 ? 28.0 : (uZoom >= 80.0 ? 15.0 : 8.5);
       bool isSurveyPlain = (uCurYear >= 1800.0) && (lonHere < -30.0 || lonHere > 110.0) && (roughBi < 55.0);
