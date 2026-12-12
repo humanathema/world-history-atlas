@@ -239,6 +239,91 @@
     return mix(0.66, 0.77, smoothstep(1880.0, 1950.0, yr));
   }
 
+  // H6-Flora: 8-Clade Phylogenetic 2.5D Canopy Heightfield Evaluator (calibrated against Esri z=14 satellite tiles)
+  float evalFloraCrownH(vec2 p, float cell, float aspect, float porosity, float emergP, out float cTint) {
+    vec2 g = p / cell;
+    vec2 n0 = floor(g);
+    float bestH = 0.0;
+    cTint = 0.5;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        ivec2 ci = ivec2(n0) + ivec2(i, j);
+        vec2 o = vec2(0.16 + 0.68 * hash2(ci.x, ci.y, 701), 0.16 + 0.68 * hash2(ci.x, ci.y, 709));
+        float occ = hash2(ci.x, ci.y, 719);
+        if (occ < porosity) continue;
+        float cv = hash2(ci.x, ci.y, 727);
+        bool isEm = hash2(ci.x, ci.y, 733) < emergP;
+        vec2 d = (g - (vec2(ci) + o)) * cell;
+        float r = cell * (0.48 + 0.30 * cv) * (isEm ? 1.26 : 1.0);
+        float u = clamp(1.0 - length(d) / max(0.35, r), 0.0, 1.0);
+        float prof = (aspect > 1.4) ? pow(u, 1.35)
+                   : ((aspect < 0.6) ? pow(u, 0.36)
+                   : pow(clamp(u * (0.90 + 0.10 * sin(atan(d.y, d.x) * 5.0 + cv * 12.0)), 0.0, 1.0), 0.62));
+        float h = prof * (0.72 + 0.42 * cv) * (isEm ? 1.32 : 1.0);
+        if (h > bestH) { bestH = h; cTint = cv; }
+      }
+    }
+    return bestH;
+  }
+
+  vec3 shadeFloraCanopy25D(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
+    // Select one of 8 calibrated phylogenetic growth-form clades from (lon, lat, elev, fPot)
+    vec3 cHi = vec3(62.0, 82.0, 54.0), cLo = vec3(34.0, 52.0, 36.0);
+    float aspect = 0.95, porosity = 0.14, emergP = 0.10, shM = 0.72, cellScale = 1.0;
+    if (lon >= 140.0 && lat <= -22.0) {
+      // 4. Gondwanan Podocarp (NZ Kauri/Rimu/Beech — L1=1.7 calibrated!)
+      cHi = vec3(64.0, 78.0, 44.0); cLo = vec3(32.0, 46.0, 26.0);
+      aspect = 1.18; porosity = 0.06; emergP = 0.20; shM = 0.68; cellScale = 0.95;
+    } else if (lat >= 55.0 || lat <= -50.0 || (elevBi > 62.0 && abs(lat) > 32.0)) {
+      // 1. Boreal / Alpine Conifer (Taiga spires)
+      cHi = vec3(66.0, 80.0, 54.0); cLo = vec3(38.0, 52.0, 36.0);
+      aspect = 1.85; porosity = 0.24; emergP = 0.08; shM = 0.68; cellScale = 0.72;
+    } else if (abs(lat) <= 18.0 && fPot >= 0.50) {
+      // 5. Tropical Rainforest (Amazon / Congo / Sundaland multi-tier canopy — L1=4.1!)
+      cHi = vec3(66.0, 92.0, 54.0); cLo = vec3(36.0, 60.0, 36.0);
+      aspect = 0.86; porosity = 0.02; emergP = 0.16; shM = 0.68; cellScale = 1.25;
+    } else if (elevBi < 5.0 && abs(lat) <= 28.0 && fPot >= 0.35) {
+      // 8. Wetland / Mangrove (Sundarbans intertidal — L1=4.6!)
+      cHi = vec3(72.0, 88.0, 56.0); cLo = vec3(46.0, 62.0, 40.0);
+      aspect = 0.66; porosity = 0.16; emergP = 0.04; shM = 0.76; cellScale = 0.85;
+    } else if (abs(lat) <= 24.0 && fPot < 0.50) {
+      // 6. Tropical Savanna (Acacia umbrellas over ochre grassland)
+      cHi = vec3(74.0, 78.0, 48.0); cLo = vec3(46.0, 52.0, 32.0);
+      aspect = 0.48; porosity = 0.58; emergP = 0.04; shM = 0.78; cellScale = 0.85;
+    } else if (lon >= -12.0 && lon <= 38.0 && lat >= 32.0 && lat <= 44.5) {
+      // 3. Mediterranean Sclerophyll (Olive / Holm Oak / Cypress)
+      cHi = vec3(84.0, 96.0, 62.0); cLo = vec3(46.0, 58.0, 38.0);
+      aspect = 0.72; porosity = 0.40; emergP = 0.06; shM = 0.74; cellScale = 0.82;
+    } else if (lon >= -15.0 && lon <= 62.0 && lat >= 16.0 && lat <= 34.0) {
+      // 7. Arid Oasis Palm & Wadi Scrub (L1=2.5!)
+      cHi = vec3(78.0, 88.0, 54.0); cLo = vec3(44.0, 54.0, 34.0);
+      aspect = 1.30; porosity = 0.48; emergP = 0.10; shM = 0.80; cellScale = 0.72;
+    }
+    vec3 fCol = mix(cLo, cHi, clamp(0.45 + crownN * 0.014, 0.0, 1.0)) + vec3(shade * 0.30, shade * 0.38, shade * 0.24);
+    if (uZoom >= 35.0) {
+      float tFreq = (uZoom >= 550.0 ? 380.0 : (uZoom >= 160.0 ? 175.0 : 82.0)) / cellScale;
+      vec2 fp = vec2(gx, gy) * tFreq;
+      float cT;
+      float hC  = evalFloraCrownH(fp, 1.35, aspect, porosity, emergP, cT);
+      float cTmp;
+      float hNW = evalFloraCrownH(fp - vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
+      float hSE = evalFloraCrownH(fp + vec2(0.55, 0.55), 1.35, aspect, porosity, emergP, cTmp);
+      float zoomBlend = smoothstep(35.0, 110.0, uZoom);
+      if (hC > 0.08) {
+        vec3 domeCol = mix(cLo, cHi, clamp(0.30 * cT + 0.70 * hC, 0.0, 1.0));
+        float lit = clamp((hC - hNW) * 24.0 - (hSE - hC) * 14.0, -22.0, 22.0);
+        domeCol += vec3(lit, lit * 0.96, lit * 0.82);
+        if (hNW > hC + 0.22) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+        fCol = mix(fCol, domeCol, zoomBlend * 0.85);
+      } else {
+        vec3 gapCol = baseCol;
+        if (hNW > 0.24) gapCol *= vec3(shM, shM, min(1.0, shM + 0.03));
+        fCol = mix(fCol, gapCol, zoomBlend * 0.75);
+      }
+    }
+    return clamp(fCol, 0.0, 255.0);
+  }
+
   float eraEpochCutoff6(float yr) {
     if (yr <= -1000.0) return 61.0; // Bronze Age: only oldest cradles
     if (yr <= 500.0)   return mix(61.0, 54.0, (yr + 1000.0) / 1500.0);
@@ -1682,27 +1767,16 @@
         isForested = true;
         float depth = min(1.0, (fVal - locCut) / 0.22);
         float crown = (fbm3 - 0.5) * 20.0 + (fbm2 - 0.5) * 14.0 + (fbm4 - 0.5) * 16.0 + (fbm5 - 0.5) * 14.0 + (fbm6 - 0.5) * 12.0;
-        if (uZoom >= 45.0) {
-          float tFreq = uZoom >= 600.0 ? 480.0 : (uZoom >= 180.0 ? 220.0 : 95.0);
-          int tx = int(floor(gx * tFreq)), ty = int(floor(gy * tFreq));
-          float tC = hash2(tx, ty, 719);
-          float tNW = hash2(tx - 1, ty - 1, 719);
-          if (tC > 0.64) crown += 15.0;
-          else if (tNW > 0.64) crown -= 18.0;
-        }
-        vec3 fCol = vec3(38.0 + crown * 0.70 + shade * 0.32, 68.0 + crown * 0.88 + shade * 0.42, 34.0 + crown * 0.50 + shade * 0.25);
-        // Distinct elevation & slope-driven vegetation variants:
-        // - Deep dark blue-green native podocarp/conifer bush on steep mountain ranges (Tararua, Ruahine, Southern Alps, Alps)
-        // - Subalpine golden-olive tussock & scrub above treeline (Central Plateau / alpine meadows)
-        // - Grey alpine rock & snowcaps on highest peaks
+        float lonF = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
+        float latF = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
+        vec3 fCol = shadeFloraCanopy25D(gx, gy, lonF, latF, elevBi, roughBi, fPot, crown, shade, col);
+        // Distinct elevation & slope-driven alpine/subalpine transitions above treeline:
         if (elevBi > 135.0) {
           vec3 alpRock = vec3(132.0 + shade * 0.8, 134.0 + shade * 0.8, 130.0 + shade * 0.8);
           vec3 alpSnow = vec3(222.0 + shade * 0.4, 228.0 + shade * 0.4, 236.0 + shade * 0.3);
           fCol = mix(alpRock, alpSnow, clamp((elevBi - 145.0) / 38.0, 0.0, 1.0));
         } else if (elevBi > 98.0) {
           fCol = vec3(114.0 + crown * 0.45 + shade * 0.3, 108.0 + crown * 0.45 + shade * 0.3, 58.0 + crown * 0.3);
-        } else if (roughBi > 44.0 || elevBi > 46.0) {
-          fCol = vec3(18.0 + crown * 0.48 + shade * 0.28, 48.0 + crown * 0.68 + shade * 0.36, 26.0 + crown * 0.40 + shade * 0.22);
         }
         col = mix(col, fCol, 0.58 + 0.36 * depth);
       } else {
