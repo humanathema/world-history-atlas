@@ -2080,8 +2080,8 @@
               // Crisp macro district cells (ZERO wavy domain warp!)
               vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0, 0.84);
               float randAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
-              float gridness = clamp(uMorphParams.y, 0.0, 1.0);
-              float dAng = (gridness > 0.62) ? uMorphParams.x : randAng;
+              float gridness = isParisCore ? 0.92 : clamp(uMorphParams.y, 0.0, 1.0);
+              float dAng = (gridness > 0.62) ? (isParisCore ? 0.24 : uMorphParams.x) : randAng;
               float cA = cos(dAng), sA = sin(dAng);
               vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
 
@@ -2092,7 +2092,7 @@
               // Disabled legacy roadProx/commFlare bright-white highway blocks (fixes fake blocks along London highways!)
               float commFlare = 0.0;
 
-              float jit = (gridness > 0.62 && uCurYear >= 1850.0) ? 0.0 : 0.84;
+              float jit = (isParisCore || (gridness > 0.62 && uCurYear >= 1850.0)) ? 0.0 : 0.84;
               vec2 asp = (gridness > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 2.25) : vec2(1.0, 1.0);
               float blkScale = clamp(uMorphParams.z, 0.65, 1.45);
               float sc = clamp(uZoom * 0.24 * blkScale, 95.0, 360.0);
@@ -2143,6 +2143,18 @@
             }
 
             uCol += vec3(gr, gr * 0.96, gr * 0.88);
+            // Iconic Paris grand parks (Bois de Boulogne, Bois de Vincennes, Champ de Mars, Tuileries, Luxembourg)
+            if (isParisCore) {
+              bool inBoulogne  = length(vec2((lonHere - 2.249) / 0.024, (latHere - 48.862) / 0.017)) < 1.0;
+              bool inVincennes = length(vec2((lonHere - 2.433) / 0.028, (latHere - 48.828) / 0.015)) < 1.0;
+              bool inChampMars = length(vec2((lonHere - 2.298) / 0.0065, (latHere - 48.8555) / 0.0045)) < 1.0;
+              bool inTuileries = length(vec2((lonHere - 2.327) / 0.0070, (latHere - 48.8635) / 0.0028)) < 1.0;
+              bool inLuxemb    = length(vec2((lonHere - 2.337) / 0.0045, (latHere - 48.8465) / 0.0032)) < 1.0;
+              if (inBoulogne || inVincennes || inChampMars || inTuileries || inLuxemb) {
+                float pGr = (fbm4 - 0.5) * 18.0;
+                uCol = vec3(46.0 + pGr * 0.7, 78.0 + pGr, 38.0 + pGr * 0.6);
+              }
+            }
             float uMix = clamp(0.45 + dNorm * 0.50, 0.0, 0.92) * mdEdgeFade;
             col = mix(col, uCol, uMix);
           }
@@ -2379,7 +2391,10 @@
             // Weathered pale limestone ancient ruins
             cCol = vec3(196.0, 190.0, 174.0);
           } else {
-            cCol = subregionalEraRoofColor(vec2(gx, gy), st, mat == 8 ? 1 : 0, uCurYear);
+            bool isParisCoreC = (uCurYear >= 1853.0) && (length(vec2((lonHere - 2.345) / 0.088, (latHere - 48.857) / 0.052)) < 1.0);
+            cCol = isParisCoreC
+              ? (mat == 8 ? vec3(118.0, 128.0, 140.0) : vec3(162.0, 168.0, 174.0))
+              : subregionalEraRoofColor(vec2(gx, gy), st, mat == 8 ? 1 : 0, uCurYear);
           }
           float hNW = (hx > 0 && hy > 0) ? texelFetch(uCoreHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
           float hSE = (hx < cd.x - 1 && hy < cd.y - 1) ? texelFetch(uCoreHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
