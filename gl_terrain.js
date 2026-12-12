@@ -1417,26 +1417,49 @@
 
     if (gx < -500.0 || gy < -500.0 || gx < 0.0 || gx >= uGridDims.x - 1.0 || gy < 0.0 || gy >= uGridDims.y - 1.0) {
       if (uIsGlobe == 1 && gx >= 0.0 && gx < uGridDims.x - 1.0 && gy > -500.0) {
-        // Seamless 3D-sphere-projected polar cap (ZERO radial starburst spikes, ZERO rectangular Greenland wedge!)
+        // Seamless 3D-sphere-projected polar cap matching tactile NW-lit pixel-art terrain texture (ZERO flat white pancake or Greenland seam!)
         float latP = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
         float lonP = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
         float latR = latP * 0.01745329;
         float lonR = lonP * 0.01745329;
-        // Polar stereographic / tangent plane coordinates (x, y) around the pole -> completely isotropic!
-        float pRad = cos(latR) * 18.0;
+        // Polar stereographic tangent-plane coordinates (x, y) -> 100% isotropic around both poles
+        float pRad = cos(latR) * 20.0;
         float px = pRad * cos(lonR);
         float py = pRad * sin(lonR);
         float pN1 = sNoise(px, py, 0.55, 41) - 0.5;
         float pN2 = sNoise(px, py, 1.85, 67) - 0.5;
         float pN3 = sNoise(px, py, 5.2, 97) - 0.5;
-        // Smooth organic Greenland north-tip ellipsoid (centered ~78N, -40W) + natural Arctic pack ice & Antarctica
-        float dGr = length(vec2((lonP + 38.0) * 0.055, (latP - 76.5) * 0.145));
-        bool isGreenland = (latP > 74.5 && (dGr + pN1 * 0.35 + pN2 * 0.14) < 0.92);
-        bool isArcticIce = isGreenland || (latP > 84.5 + pN1 * 3.8 + pN2 * 1.4);
-        bool isAntarctica = latP < -67.5 + pN1 * 5.2 + pN2 * 2.0 + sin(lonR * 3.0) * 2.4;
+        float pN4 = sNoise(px, py, 14.0, 131) - 0.5;
+        // NW directional relief matching the rest of the globe's hillshade!
+        float pNW = (sNoise(px - 0.14, py - 0.14, 1.85, 67) - 0.5) + (sNoise(px - 0.06, py - 0.06, 5.2, 97) - 0.5) * 0.55;
+        float pLit = clamp(((pN2 + pN3 * 0.55) - pNW) * 48.0, -24.0, 24.0);
+
+        // Northern Greenland continuation (matches southern Greenland's warm ivory icecap + dark rocky coastal rim seamlessly at 74.9N!)
+        float dGr = length(vec2((lonP + 38.0) * 0.052, (latP - 76.2) * 0.142)) + pN1 * 0.34 + pN2 * 0.15 + pN3 * 0.06;
+        bool isGreenland = (latP > 74.5 && dGr < 0.94);
+        // Natural fractured Arctic sea-ice pack & Antarctica (expands slightly during glacials)
+        float iceBoost = clamp(uPrehistParams.x, 0.0, 1.0) * 3.5;
+        float arcEdge = 85.2 - iceBoost + pN1 * 4.2 + pN2 * 1.8 + pN3 * 0.7;
+        bool isArcticIce = (!isGreenland) && (latP > arcEdge);
+        float antEdge = -67.5 + pN1 * 5.2 + pN2 * 2.0 + sin(lonR * 3.0) * 2.4;
+        bool isAntarctica = latP < antEdge;
+
+        if (isGreenland) {
+          float grRim = smoothstep(0.76, 0.94, dGr);
+          vec3 iceCap = vec3(212.0 + pLit * 0.85 + pN4 * 12.0, 208.0 + pLit * 0.80 + pN4 * 11.0, 194.0 + pLit * 0.65 + pN4 * 9.0);
+          vec3 rockRim = vec3(114.0 + pLit * 0.9 + pN3 * 18.0, 110.0 + pLit * 0.85 + pN3 * 16.0, 96.0 + pLit * 0.75 + pN3 * 14.0);
+          outColor = vec4(clamp(mix(iceCap, rockRim, grRim), 0.0, 255.0) / 255.0, 1.0);
+          return;
+        }
         if (isArcticIce || isAntarctica) {
-          float sh = pN2 * 18.0 + pN3 * 9.0 + (isAntarctica ? 8.0 : 0.0);
-          outColor = vec4(clamp(vec3(216.0 + sh, 226.0 + sh, 238.0 + sh * 0.6), 0.0, 255.0) / 255.0, 1.0);
+          float edgeSoft = isAntarctica ? smoothstep(antEdge, antEdge - 1.6, latP) : smoothstep(arcEdge, arcEdge + 1.8, latP);
+          vec3 seaBg = vec3(22.0, 46.0, 78.0);
+          vec3 packCol = isAntarctica
+            ? vec3(214.0 + pLit * 0.9 + pN4 * 12.0, 220.0 + pLit * 0.85 + pN4 * 11.0, 224.0 + pLit * 0.7 + pN4 * 9.0)
+            : vec3(196.0 + pLit * 0.9 + pN3 * 16.0 + pN4 * 12.0, 208.0 + pLit * 0.85 + pN3 * 15.0 + pN4 * 11.0, 218.0 + pLit * 0.75 + pN3 * 12.0);
+          // Subtle dark leads / cracks in sea ice matching our tactile pixel grain
+          if (!isAntarctica && pN3 < -0.28) packCol = mix(packCol, vec3(74.0, 108.0, 138.0), 0.45);
+          outColor = vec4(clamp(mix(seaBg, packCol, clamp(edgeSoft * 1.15, 0.25, 1.0)), 0.0, 255.0) / 255.0, 1.0);
           return;
         }
         float wv = pN2 * 6.0 + pN3 * 3.0;
