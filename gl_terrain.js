@@ -1461,16 +1461,20 @@
         float coastH = pVal + (pN3 * 0.028 + pN4 * 0.014);
         if (coastH > 0.018) {
           bool isSouth = latP < 0.0;
-          bool isGrLon = (!isSouth) && (lonP > -74.0 && lonP < -10.0);
-          // Rocky coastal fjord rim transitioning smoothly into warm-ivory icecap interior (exact match to lat <= 74.9N!)
-          float iceIn = isSouth ? smoothstep(0.05, 0.24, pVal) : (isGrLon ? smoothstep(0.07, 0.30, pVal) : smoothstep(0.20, 0.55, pVal));
-          float grain = pN3 * 14.0 + pN4 * 11.0;
+          // Follow Nares Strait cleanly between Ellesmere Island & Greenland (ZERO straight -74W meridian cut across Ellesmere!)
+          float naresLon = -67.5 + (latP - 76.0) * 0.85;
+          float grWeight = (!isSouth) ? (smoothstep(naresLon - 2.0, naresLon + 2.0, lonP) * (1.0 - smoothstep(-14.0, -8.0, lonP))) : 0.0;
+          float iceIn = isSouth ? smoothstep(0.05, 0.24, pVal)
+            : mix(smoothstep(0.24, 0.62, pVal), smoothstep(0.06, 0.26, pVal), grWeight);
+          // High-frequency tactile pixel grain matching lat <= 74.9N Greenland & Canadian Arctic seamlessly!
+          float pN5 = sNoise(px, py, 68.0, 173) - 0.5;
+          float pN6 = sNoise(px, py, 155.0, 227) - 0.5;
+          float grain = pN3 * 16.0 + pN4 * 14.0 + pN5 * 14.0 + pN6 * 10.0;
           vec3 rockCol = vec3(132.0 + pLit * 0.95 + grain, 126.0 + pLit * 0.90 + grain * 0.92, 104.0 + pLit * 0.78 + grain * 0.78);
           vec3 iceCol = isSouth
             ? vec3(216.0 + pLit * 0.75 + grain * 0.65, 222.0 + pLit * 0.72 + grain * 0.62, 228.0 + pLit * 0.62 + grain * 0.52)
-            : vec3(212.0 + pLit * 0.78 + grain * 0.75, 208.0 + pLit * 0.74 + grain * 0.70, 194.0 + pLit * 0.62 + grain * 0.58);
+            : vec3(212.0 + pLit * 0.78 + grain * 0.85, 208.0 + pLit * 0.74 + grain * 0.80, 194.0 + pLit * 0.62 + grain * 0.68);
           vec3 landC = mix(rockCol, iceCol, iceIn);
-          // Crisp 1px coastal shadow rim on fjord edges
           if (coastH < 0.042) landC *= vec3(0.76, 0.78, 0.80);
           outColor = vec4(clamp(landC, 0.0, 255.0) / 255.0, 1.0);
           return;
