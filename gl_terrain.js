@@ -519,8 +519,34 @@
     vec2 rotQ = vec2(qg.x * cA - qg.y * sA, qg.x * sA + qg.y * cA);
     vec2 bp = rotQ * freqScale;
 
-    bool isOrganic = !isParis && ((curYear < 1850.0) || (uMorphParams.y < 0.65 && !isAmer));
+    bool isOrganic = (curYear < 1850.0) || (uMorphParams.y < 0.65 && !isAmer);
     lHash = 0.5;
+
+    // Radial / Haussmann Star Boulevards & Concentric Ring Avenues (planType == 2: Paris, Moscow, Vienna, Amsterdam!)
+    int pType = int(uMorphCenter.z + 0.5);
+    if (pType == 2 && uMorphCenter.x > -900.0 && curYear >= 1750.0) {
+      float latH = uGridBounds.z + qg.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
+      vec2 rVec = vec2((qg.x - uMorphCenter.x) * max(0.25, cos(latH * 0.01745329)), -(qg.y - uMorphCenter.y));
+      float rDist = length(rVec);
+      if (rDist > 0.008 && rDist < 0.65) {
+        float rAng = atan(rVec.y, rVec.x);
+        float nSpokes = 12.0;
+        float spokePhase = abs(fract((rAng / 6.2831853 + 0.5) * nSpokes) - 0.5);
+        float spokeDistG = spokePhase * (6.2831853 * rDist / nSpokes);
+        float ringPhase = abs(fract(rDist * 14.5) - 0.5) / 14.5;
+        float bvdW = 0.0014;
+        if (spokeDistG < bvdW || ringPhase < bvdW * 1.05) {
+          // Subtle tree-lined median dots along Haussmann boulevards
+          float trAlong = fract((spokeDistG < bvdW ? rDist : rAng * rDist) * 320.0);
+          if ((spokeDistG < bvdW * 0.28 || ringPhase < bvdW * 0.28) && trAlong < 0.34) {
+            mat = 6;
+            return 1.35;
+          }
+          mat = 4; // Pale limestone Haussmann boulevard
+          return 0.0;
+        }
+      }
+    }
 
     if (isOrganic) {
       // Crisp straight residential street skeleton (removed wavy sin() worm wobble!)
@@ -2087,14 +2113,23 @@
             }
 
             // At street/district zoom (z >= 220x), resolve cleanly into oriented NW-lit pixel-art street blocks,
-            // mid-tier district-border avenues, commercial strip flares & street-aligned building footprints!
+            // multi-orientation neighborhood quilts & planType-driven (radial/star vs grid vs organic) street layouts!
             if (uZoom >= 220.0) {
               float blkVis = clamp((uZoom - 220.0) / 280.0, 0.0, 1.0);
               // Crisp macro district cells (ZERO wavy domain warp!)
               vec4 vAng = voronoiBlock(vec2(gx, gy) * 14.0, 0.84);
               float randAng = hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 743) * 3.14159265;
-              float gridness = isParisCore ? 0.92 : clamp(uMorphParams.y, 0.0, 1.0);
-              float dAng = (gridness > 0.62) ? (isParisCore ? 0.24 : uMorphParams.x) : randAng;
+              float gridness = clamp(uMorphParams.y, 0.0, 1.0);
+              int planTypeM = int(uMorphCenter.z + 0.5);
+              float dAng = (gridness > 0.62) ? uMorphParams.x : randAng;
+              // Radial / Haussmann Star cities (planType == 2: Paris, Moscow, Vienna, Amsterdam):
+              // align each district along its radial-tangential sector with organic parish jitter!
+              if (planTypeM == 2 && uMorphCenter.x > -900.0) {
+                vec2 cVecM = vec2((gx - uMorphCenter.x) * max(0.25, cos(latHere * 0.01745329)), -(gy - uMorphCenter.y));
+                float secAng = floor((atan(cVecM.y, cVecM.x) + 3.14159265) / (6.2831853 / 12.0)) * (6.2831853 / 12.0);
+                float pJit = (hash2(int(floor(vAng.z + 0.5)), int(floor(vAng.w + 0.5)), 887) - 0.5) * 0.42;
+                dAng = secAng + pJit;
+              }
               float cA = cos(dAng), sA = sin(dAng);
               vec2 rotG = vec2(gx * cA - gy * sA, gx * sA + gy * cA);
 
@@ -2104,7 +2139,7 @@
               float aveProx = 0.0;
               float commFlare = 0.0;
 
-              float jit = (isParisCore || (gridness > 0.62 && uCurYear >= 1850.0)) ? 0.0 : 0.84;
+              float jit = (gridness > 0.62 && uCurYear >= 1850.0) ? 0.0 : 0.84;
               vec2 asp = (gridness > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 2.25) : vec2(1.0, 1.0);
               float blkScale = clamp(uMorphParams.z, 0.65, 1.45);
               float sc = clamp(uZoom * 0.24 * blkScale, 95.0, 360.0);
