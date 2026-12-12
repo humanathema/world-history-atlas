@@ -695,24 +695,26 @@ class AtlasApp {
           this.render();
         }
       }).catch(() => {});
-      // Load Global H6 Compressed City Pack (108-600 cities in <1.6 MB gz, native DecompressionStream)
-      this.fetchRetry("data/global_h6_city_pack.json.gz?v=1", 1)
-        .then(async (res) => {
-          if (!res || !res.ok) return null;
-          if (typeof DecompressionStream !== "undefined" && res.body) {
-            const ds = new DecompressionStream("gzip");
-            const txt = await new Response(res.body.pipeThrough(ds)).text();
-            return JSON.parse(txt);
-          }
-          return null;
-        })
-        .then((pack) => {
-          if (pack && pack.cities) {
-            this.globalH6CityPack = pack;
-            this.staticFrameKey = null;
-            this.render();
-          }
-        }).catch(() => {});
+      // Load Global H6 Compressed City Pack (593 cities in 1.4 MB gz) + 3,370-settlement Trends+Exceptions Pack (43 KB gz)
+      const loadGzJson = (url) => this.fetchRetry(url, 1).then(async (res) => {
+        if (!res || !res.ok || typeof DecompressionStream === "undefined" || !res.body) return null;
+        const ds = new DecompressionStream("gzip");
+        return JSON.parse(await new Response(res.body.pipeThrough(ds)).text());
+      }).catch(() => null);
+      loadGzJson("data/global_h6_city_pack.json.gz?v=2").then((pack) => {
+        if (pack && pack.cities) {
+          this.globalH6CityPack = pack;
+          this.staticFrameKey = null;
+          this.render();
+        }
+      });
+      loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1").then((pack) => {
+        if (pack && pack.s) {
+          this.global3370Pack = pack;
+          this.staticFrameKey = null;
+          this.render();
+        }
+      });
       this.staticFrameKey = null;
       this.render();
     };
@@ -6023,6 +6025,29 @@ class AtlasApp {
           const cgx = (bestM.lon - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
           const cgy = (bestM.lat - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
           this.activeMorphCenter = [cgx, cgy, bestM.pt || 0.0, 0.14];
+        } else if (this.global3370Pack && this.global3370Pack.s) {
+          // Use the compressed 3,370-settlement Trends+Exceptions pack ([uid, lat, lon, fy, biome, lineage, clade, axis, grid, blk_m])!
+          let bestS = null, bestSD = 1.2;
+          for (const st of this.global3370Pack.s) {
+            if (curYear < (st[3] ?? -4000)) continue;
+            const dLa = Math.abs(mLat - st[1]);
+            if (dLa > bestSD) continue;
+            const dLo = Math.abs(((mLon - st[2] + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestSD) { bestSD = dd; bestS = st; }
+          }
+          if (bestS) {
+            this.activeMorphParams = [
+              (bestS[7] || 0) * Math.PI / 180.0,
+              bestS[8] ?? 0.38,
+              Math.max(0.65, Math.min(1.45, 78.0 / Math.max(45.0, bestS[9] || 78.0))),
+              0.0,
+            ];
+            const cgxS = (bestS[2] - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+            const cgyS = (bestS[1] - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+            const isColonialGrid = (bestS[8] ?? 0) >= 0.68 && (bestS[5] === "colonial_survey" || bestS[2] > 140 || bestS[2] < -30);
+            this.activeMorphCenter = [cgxS, cgyS, isColonialGrid ? 1.0 : 0.0, 0.12];
+          }
         } else if (this.morphDNA && this.morphDNA.settlements) {
           // Use the 3,370-settlement Morphology DNA for peripheral & regional towns!
           let bestS = null, bestSD = 1.6;
@@ -9031,7 +9056,39 @@ class AtlasApp {
       out.push({ gx, gy, rGx, rGy, kindId: m.kindId, rot: m.rot || 0, styleId: m.styleId || 0, eraFlag, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
     }
 
-    // Legacy outer-city cityFeatures & proxy monument boxes disabled (keep ONLY genuine named wonders + real city_hf!)
+    // Wire empirical cultural-fractal monument anchors from 593-city globalH6CityPack (strictly outside loaded city_hf cores!)
+    if (this.globalH6CityPack && this.globalH6CityPack.cities && this.zoom >= 140) {
+      const [mgxH, mgyH] = this.screenToGrid(cx, cy);
+      const mLatH = g.lat0 + mgyH * degPerRow;
+      const mLonH = g.lon0 + mgxH * degPerCol;
+      let bestC = null, bestD = 0.25;
+      for (const c of Object.values(this.globalH6CityPack.cities)) {
+        if (c.founded != null && yr < c.founded) continue;
+        const d = Math.hypot(mLatH - c.lat, ((mLonH - c.lon + 540) % 360) - 180);
+        if (d < bestD) { bestD = d; bestC = c; }
+      }
+      if (bestC && bestC.monuments && bestC.monuments.length) {
+        const cosL = Math.max(0.2, Math.cos(bestC.lat * Math.PI / 180));
+        // 160x160 H6 tile spans ~2.4 km (15m/px) centered at (bestC.lat, bestC.lon)
+        const spanLat = 2400.0 / 111320.0;
+        const spanLon = 2400.0 / (111320.0 * cosL);
+        for (const mn of bestC.monuments) {
+          const mLat = bestC.lat + (0.5 - (mn.y || 80) / 160.0) * spanLat;
+          const mLon = bestC.lon + ((mn.x || 80) / 160.0 - 0.5) * spanLon;
+          const [gx, gy] = llToGrid(mLat, mLon);
+          if (this.isInsideCityHfGrid(gx, gy)) continue;
+          const [sx, sy] = this.gridToScreen(gx, gy);
+          if (!Number.isFinite(sx) || sx < -180 || sx > W + 180 || sy < -180 || sy > H + 180) continue;
+          const rM = Math.max(42, Math.min(130, (mn.r || 7) * 14.0));
+          const rGx = (rM / (111320 * cosL)) / degPerCol;
+          const rGy = (rM / 111320) / Math.abs(degPerRow);
+          const k = String(mn.kind || "");
+          const kindId = k.includes("pyramid") ? 2 : (k.includes("ziggurat") ? 3 : 4);
+          const styleId = bestC.region === "mena" ? 2 : (bestC.region === "east_asia" ? 1 : 0);
+          out.push({ gx, gy, rGx, rGy, kindId, rot: 0.0, styleId, eraFlag: yr >= 700 ? 1.0 : 0.0, dist2: (sx - cx) ** 2 + (sy - cy) ** 2 });
+        }
+      }
+    }
 
     if (out.length > 8) {
       out.sort((a, b) => a.dist2 - b.dist2);
