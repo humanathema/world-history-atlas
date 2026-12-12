@@ -52,8 +52,9 @@
   uniform int uHasTerrainStruct;
 
   // Era-Aware Real Road Distance Field (3600x1350 RG8, GL_LINEAR: R=historical roads, G=modern highways/rails)
-  uniform sampler2D uRoadSdfTex;
-  uniform int uHasRoadSdf;
+  // Packed Empirical Köppen-Geiger + ETOPO-Fitted Multifractal Params (rows 0..337) & 32-Tree 3D L-System Flora Atlas (rows 338..593, cols 0..511)
+  uniform sampler2D uFractalFloraTex;
+  uniform int uHasFractalFlora;
 
   // Active Polity Color Grid (1800x675 RGBA8, NEAREST: rgb=polity color, a=255 if controlled)
   uniform sampler2D uPolityColorTex;
@@ -249,7 +250,64 @@
     return mix(0.66, 0.77, smoothstep(1880.0, 1950.0, yr));
   }
 
-  // 2-Layer Rotated Organic Fractal Canopy Evaluator (ZERO square-grid alignment, overlapping interlocking crowns, clade-specific foliage!)
+  // Read ETOPO-fitted multifractal params & empirical Beck et al. (2023) Köppen-Geiger clade from rows 0..337
+  vec4 sampleFractalParams(vec2 gc) {
+    ivec2 pxy = ivec2(clamp(int(floor(gc.x * 0.5)), 0, 899), clamp(int(floor(gc.y * 0.5)), 0, 337));
+    return texelFetch(uFractalFloraTex, pxy, 0);
+  }
+
+  // True 4-octave anisotropic ridged/fBm multifractal driven by ETOPO-measured Hurst H, ridge strike theta & anisotropy
+  float evalFittedTerrainFractal(vec2 gc, float hurstH, float theta, float aniso, float baseFreq) {
+    float cT = cos(theta), sT = sin(theta);
+    vec2 rot = vec2(gc.x * cT - gc.y * sT, gc.x * sT + gc.y * cT);
+    // Elongate along measured ridge strike; compress across strike
+    vec2 p = vec2(rot.x / (1.0 + aniso * 1.8), rot.y * (1.0 + aniso * 1.4)) * baseFreq;
+    float gain = pow(2.0, -clamp(hurstH, 0.18, 0.88));
+    float amp = 1.0, sum = 0.0, norm = 0.0;
+    for (int k = 0; k < 4; k++) {
+      float n = sNoise(p.x, p.y, 1.0, 503 + k * 37);
+      float ridge = 1.0 - abs(2.0 * n - 1.0);
+      float val = mix(n, ridge * ridge, 0.55 + aniso * 0.35);
+      sum += val * amp;
+      norm += amp;
+      p = vec2(p.x * 1.97 - p.y * 0.31, p.x * 0.31 + p.y * 1.97) + vec2(3.7, 5.1);
+      amp *= gain;
+    }
+    return sum / max(norm, 1e-4);
+  }
+
+  // Sample ONE layer of real 3D recursive L-system tree tiles (64x64 RGBA8: RGB=NW-lit foliage, A=true 3D height)
+  vec4 sampleLSystemLayer(vec2 fp, int cladeId, int seedOff) {
+    vec2 cell = floor(fp);
+    vec2 f = fract(fp);
+    int cx = int(cell.x), cy = int(cell.y);
+    float occ = hash2(cx, cy, 719 + seedOff);
+    if (occ < 0.08) return vec4(0.0);
+    int variant = int(floor(hash2(cx, cy, 733 + seedOff) * 4.0)) & 3;
+    // Slight deterministic per-tree rotation (0/90/180/270) + sub-cell jitter to break repetition
+    int rot90 = int(floor(hash2(cx, cy, 751 + seedOff) * 4.0)) & 3;
+    vec2 uv = f;
+    if (rot90 == 1) uv = vec2(1.0 - f.y, f.x);
+    else if (rot90 == 2) uv = vec2(1.0 - f.x, 1.0 - f.y);
+    else if (rot90 == 3) uv = vec2(f.y, 1.0 - f.x);
+    int px = clamp(int(floor(uv.x * 64.0)), 0, 63);
+    int py = clamp(int(floor(uv.y * 64.0)), 0, 63);
+    int ax = clamp(cladeId, 0, 7) * 64 + px;
+    int ay = 338 + variant * 64 + py;
+    return texelFetch(uFractalFloraTex, ivec2(ax, ay), 0);
+  }
+
+  // 2-Layer rotated overlapping real 3D L-system tree canopy (returns RGB in 0..255, A = true 3D height 0..1)
+  vec4 sampleLSystemCanopy(vec2 gc, int cladeId, float tFreq) {
+    vec2 fpA = gc * tFreq;
+    vec4 sA = sampleLSystemLayer(fpA, cladeId, 0);
+    vec2 fpB = vec2(fpA.x * 0.7986 - fpA.y * 0.6018, fpA.x * 0.6018 + fpA.y * 0.7986) * 1.11 + vec2(3.7, 5.1);
+    vec4 sB = sampleLSystemLayer(fpB, cladeId, 97);
+    if (sA.a >= sB.a) return vec4(sA.rgb * 255.0, sA.a);
+    return vec4(sB.rgb * 255.0 * 0.94, sB.a * 0.94);
+  }
+
+  // Fallback procedural crown layer (only used before uFractalFloraTex finishes loading)
   float evalFloraCrownLayer(vec2 fp, float aspect, float porosity, int seedOff) {
     vec2 cell = floor(fp);
     vec2 f = fract(fp) - 0.5;
@@ -279,6 +337,23 @@
       ? vec3(18.0 + crownN * 0.44 + shade * 0.28, 48.0 + crownN * 0.62 + shade * 0.36, 26.0 + crownN * 0.36 + shade * 0.22)
       : vec3(38.0 + crownN * 0.62 + shade * 0.32, 68.0 + crownN * 0.78 + shade * 0.42, 34.0 + crownN * 0.44 + shade * 0.25);
     if (uZoom < 140.0) return clamp(origFCol, 0.0, 255.0);
+
+    float zoomBlend = smoothstep(140.0, 380.0, uZoom);
+    // Use REAL 3D recursive L-system Hallé-Oldeman tree atlas driven by Beck et al. (2023) Köppen-Geiger climate zones!
+    if (uHasFractalFlora == 1) {
+      vec4 fpMeta = sampleFractalParams(vec2(gx, gy));
+      int cladeId = clamp(int(floor(fpMeta.r * 255.0 + 0.5)), 0, 7);
+      float tFreq = clamp(uZoom * 0.095, 110.0, 2200.0);
+      vec4 treeS = sampleLSystemCanopy(vec2(gx, gy), cladeId, tFreq);
+      vec3 microCol;
+      if (treeS.a > 0.05) {
+        microCol = treeS.rgb + vec3(shade * 0.14);
+      } else {
+        // Shaded forest floor understory with subtle canopy-cast shadow
+        microCol = mix(baseCol * 0.78, origFCol * 0.72, 0.55);
+      }
+      return clamp(mix(origFCol, microCol, zoomBlend * 0.88), 0.0, 255.0);
+    }
 
     vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
     float aspect = 0.95, porosity = 0.08, shM = 0.72, cellScale = 1.0;
@@ -330,9 +405,18 @@
       return clamp(col + vec3(duneShade, duneShade * 0.90, duneShade * 0.68), 0.0, 255.0);
     }
     if (roughBi > 46.0 || elevBi > 95.0) {
-      // Coordinate-seeded fractal rock strata & scree crags
-      float rFreq = uZoom >= 350.0 ? 280.0 : 110.0;
-      float strata = (sNoise(gx, gy, rFreq, 929) - 0.5) * 18.0 * zFade;
+      // ETOPO-fitted anisotropic multifractal rock ridges & scree crags
+      float rFreq = uZoom >= 350.0 ? 180.0 : 75.0;
+      float strata;
+      if (uHasFractalFlora == 1) {
+        vec4 fpM = sampleFractalParams(vec2(gx, gy));
+        float hurstH = 0.15 + fpM.g * 0.75;
+        float theta  = fpM.b * 3.14159265;
+        float aniso  = fpM.a;
+        strata = (evalFittedTerrainFractal(vec2(gx, gy), hurstH, theta, aniso, rFreq) - 0.5) * 26.0 * zFade;
+      } else {
+        strata = (sNoise(gx, gy, rFreq, 929) - 0.5) * 18.0 * zFade;
+      }
       return clamp(col + vec3(strata, strata * 0.96, strata * 0.92), 0.0, 255.0);
     }
     return col;
@@ -1174,10 +1258,33 @@
     if (land < 0.35) return 0.0;
     float eBi = mix(mix(t00.g, t10.g, f.x), mix(t01.g, t11.g, f.x), f.y);
     float rBi = mix(mix(t00.b, t10.b, f.x), mix(t01.b, t11.b, f.x), f.y);
-    float p1 = 1.0 - abs(2.0 * sNoise(gc.x, gc.y, 1.35, 503) - 1.0); p1 *= p1;
-    float p2 = 1.0 - abs(2.0 * sNoise(gc.x, gc.y, 3.80, 541) - 1.0); p2 *= p2;
-    float peakSculpt = (p1 * 0.65 + p2 * 0.35) * clamp(rBi / 95.0, 0.0, 1.0) * 0.34;
+    float peakSculpt;
+    if (uHasFractalFlora == 1) {
+      vec4 fpH = sampleFractalParams(gc);
+      float hH = 0.15 + fpH.g * 0.75;
+      float thH = fpH.b * 3.14159265;
+      float anH = fpH.a;
+      peakSculpt = evalFittedTerrainFractal(gc, hH, thH, anH, 1.45) * clamp(rBi / 90.0, 0.0, 1.0) * 0.38;
+    } else {
+      float p1 = 1.0 - abs(2.0 * sNoise(gc.x, gc.y, 1.35, 503) - 1.0); p1 *= p1;
+      float p2 = 1.0 - abs(2.0 * sNoise(gc.x, gc.y, 3.80, 541) - 1.0); p2 *= p2;
+      peakSculpt = (p1 * 0.65 + p2 * 0.35) * clamp(rBi / 95.0, 0.0, 1.0) * 0.34;
+    }
     float hPx = clamp((eBi - 14.0) / 185.0 + peakSculpt, 0.0, 1.15) * clamp((land - 0.35) / 0.45, 0.0, 1.0) * mtnLiftPx;
+
+    // True 3D L-System Tree Canopy Extrusion in 2.5D tilt (reads real 3D height from Alpha channel of flora_lsystem_atlas!)
+    if (uHasFractalFlora == 1 && uZoom >= 140.0 && bldgLiftPx > 0.5) {
+      float fPotH = texelFetch(uTactileTex, c0, 0).a;
+      if (fPotH > 0.28) {
+        vec4 fpT = sampleFractalParams(gc);
+        int cidH = clamp(int(floor(fpT.r * 255.0 + 0.5)), 0, 7);
+        float tFreqH = clamp(uZoom * 0.095, 110.0, 2200.0);
+        vec4 trS = sampleLSystemCanopy(gc, cidH, tFreqH);
+        if (trS.a > 0.12) {
+          hPx = max(hPx, trS.a * bldgLiftPx * 0.46);
+        }
+      }
+    }
 
     // Full-City Procedural Building Heightfield (calls the EXACT same evalProcHfVal & neighborhood angle as shadeProcHeightfield!)
     if (bldgLiftPx > 0.5) {
@@ -1195,20 +1302,15 @@
           }
         }
       }
-      // 2. Extrude all 593 real v4 DNA cities (commercial/CBD, residential & trees) in 2.5D tilt!
+      // 2. Extrude all 593 calibrated 256x256 WebP 2.5D HF cities in 2.5D tilt!
       if (uHasV4Field == 1 && uZoom >= 80.0) {
         vec2 vuv = (gc - uV4FieldBounds.xy) * uV4FieldBounds.zw;
         if (vuv.x > 0.0 && vuv.x < 1.0 && vuv.y > 0.0 && vuv.y < 1.0) {
-          float dDim = max(16.0, uV4Dim);
-          ivec2 vxy = clamp(ivec2(floor(vuv * dDim)), ivec2(0), ivec2(int(dDim) - 1));
-          vec4 vd = texelFetch(uV4FieldTex, vxy, 0);
-          int vbits = int(vd.b * 255.0 + 0.5);
-          bool vWater = (vbits & 16) != 0;
-          bool vComm  = (vbits & 4)  != 0;
-          bool vRoad  = ((vbits & 1) != 0) || ((vbits & 2) != 0);
-          if (!vWater && !vRoad) {
-            float vH = vComm ? 0.68 : (vd.r > 0.25 ? (0.28 + vd.r * 0.22) : (vd.g > 0.35 ? 0.24 : 0.0));
-            if (vH > 0.01) hPx = max(hPx, vH * bldgLiftPx * 1.15);
+          vec4 vd = texture(uV4FieldTex, vuv);
+          if (vd.a > 0.25) {
+            float vLum = dot(vd.rgb, vec3(0.299, 0.587, 0.114));
+            float vH = (0.24 + vLum * 0.45) * vd.a;
+            hPx = max(hPx, vH * bldgLiftPx * 1.15);
           }
         }
       }
@@ -2040,18 +2142,24 @@
       }
     }
 
-    // Standalone 593-city real v4 DNA renderer (runs directly on land inside exact Web Mercator bounds — ZERO bloated uUrbanEpoch sprawl!)
-    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 40.0) {
+    // Standalone 593-city Calibrated 256x256 RGBA WebP 2.5D HF renderer (exact real urban shape, zero white blobs, zero square border!)
+    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 35.0) {
       vec2 uv4S = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
       if (uv4S.x > 0.0 && uv4S.x < 1.0 && uv4S.y > 0.0 && uv4S.y < 1.0) {
-        bool isOceaniaV = (latHere < -10.0 && lonHere > 110.0);
-        int regStV = isOceaniaV ? 1
-          : ((lonHere >= 98.0 && latHere < 45.0) ? 2
-          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
-          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
-          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
-        bool isAmerV = (lonHere < -30.0) || isOceaniaV;
-        col = evalV4TrendsCity(vec2(gx, gy), 0.85, regStV, isAmerV, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+        vec4 w4 = texture(uV4FieldTex, uv4S);
+        if (w4.a > 0.02) {
+          vec3 cityRgb = w4.rgb * 255.0;
+          // Smooth historical hindcast: shrink toward center & warm patina before 1950
+          float rCenter = length((uv4S - 0.5) * 2.0);
+          float eraFrac = clamp((uCurYear - uV4Dim) / max(1.0, 1980.0 - uV4Dim), 0.0, 1.0);
+          float eraMask = (uCurYear >= 1960.0) ? 1.0 : smoothstep(eraFrac * 1.25 + 0.12, eraFrac * 1.25 - 0.15, rCenter);
+          if (uCurYear < 1900.0) {
+            float lumC = dot(cityRgb, vec3(0.299, 0.587, 0.114));
+            cityRgb = mix(cityRgb, vec3(lumC * 1.08, lumC * 0.96, lumC * 0.80), clamp((1900.0 - uCurYear) / 400.0, 0.0, 0.45));
+          }
+          float zVis = smoothstep(35.0, 75.0, uZoom);
+          col = mix(col, cityRgb, w4.a * eraMask * zVis);
+        }
       }
     }
 
@@ -2231,7 +2339,7 @@
         "uHydeTex", "uHasHyde", "uProjMeshTex",
         "uUrbanEpochTex", "uHasUrbanEpoch",
         "uTerrainStructTex", "uHasTerrainStruct",
-        "uRoadSdfTex", "uHasRoadSdf",
+        "uFractalFloraTex", "uHasFractalFlora",
         "uPolityColorTex", "uHasPolityColor", "uPolityWeight",
         "uFabricAtlas", "uHasFabricAtlas",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
@@ -2251,13 +2359,13 @@
       this.texHyde = this._mkTex(gl.LINEAR);
       this.texUrbanEpoch = this._mkTex(gl.NEAREST);
       this.texTerrainStruct = this._mkTex(gl.NEAREST);
-      this.texRoadSdf = this._mkTex(gl.LINEAR);
+      this.texRoadSdf = this._mkTex(gl.NEAREST);
       this.texPolityColor = this._mkTex(gl.NEAREST);
       this.texMetroHf = this._mkTex(gl.NEAREST);
       this.texCoreHf = this._mkTex(gl.NEAREST);
       this.texMetroDens = this._mkTex(gl.LINEAR);
       this.texPolar = this._mkTex(gl.LINEAR);
-      this.texV4Field = this._mkTex(gl.NEAREST);
+      this.texV4Field = this._mkTex(gl.LINEAR);
       this.texSkyline = this._mkTex(gl.NEAREST);
       this.texProjMesh = this._mkTex(gl.NEAREST);
       this.uploadedPolar = false;
@@ -2530,7 +2638,27 @@
       bind2D(7, this.texCoreHf, u.uCoreHfTex);
       bind2D(8, this.texProjMesh, u.uProjMeshTex);
       bind2D(9, this.texTerrainStruct, u.uTerrainStructTex);
-      bind2D(10, this.texRoadSdf, u.uRoadSdfTex);
+      if (!this.uploadedFractalFlora && app.terrainFractalParams && app.floraLSystemAtlas &&
+          app.terrainFractalParams.length === 900 * 338 * 4 && app.floraLSystemAtlas.length === 32 * 64 * 64 * 4) {
+        // Pack 900x338 ETOPO/Köppen params (rows 0..337) + 8x4x64x64 3D L-system tree atlas (rows 338..593, cols 0..511) into ONE 900x594 RGBA8 texture on Unit 10!
+        const packed = new Uint8Array(900 * 594 * 4);
+        packed.set(app.terrainFractalParams, 0);
+        const srcA = app.floraLSystemAtlas;
+        for (let cid = 0; cid < 8; cid++) {
+          for (let v = 0; v < 4; v++) {
+            const layerOff = (cid * 4 + v) * 64 * 64 * 4;
+            for (let py = 0; py < 64; py++) {
+              const dstOff = ((338 + v * 64 + py) * 900 + cid * 64) * 4;
+              const srcOff = layerOff + py * 64 * 4;
+              packed.set(srcA.subarray(srcOff, srcOff + 64 * 4), dstOff);
+            }
+          }
+        }
+        gl.bindTexture(gl.TEXTURE_2D, this.texRoadSdf);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 900, 594, 0, gl.RGBA, gl.UNSIGNED_BYTE, packed);
+        this.uploadedFractalFlora = true;
+      }
+      bind2D(10, this.texRoadSdf, u.uFractalFloraTex);
       bind2D(11, this.texPolityColor, u.uPolityColorTex);
       bind2D(12, this.texMetroDens, u.uMetroDensTex);
       if (!this.uploadedPolar && app.polarCaps && app.polarCaps.length === 3600 * 452) {
@@ -2542,17 +2670,16 @@
       gl.uniform1i(u.uHasPolar, this.uploadedPolar ? 1 : 0);
 
       const v4f = app.activeV4Field;
-      if (v4f && v4f.rgba && v4f.id !== this.uploadedV4FieldId) {
-        const dV4 = v4f.dim || 160;
+      if (v4f && v4f.bitmap && v4f.id !== this.uploadedV4FieldId) {
         gl.bindTexture(gl.TEXTURE_2D, this.texV4Field);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, dV4, dV4, 0, gl.RGBA, gl.UNSIGNED_BYTE, v4f.rgba);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v4f.bitmap);
         this.uploadedV4FieldId = v4f.id;
       }
       bind2D(14, this.texV4Field, u.uV4FieldTex);
-      gl.uniform1i(u.uHasV4Field, (v4f && v4f.rgba) ? 1 : 0);
-      if (v4f && v4f.rgba) {
+      gl.uniform1i(u.uHasV4Field, (v4f && v4f.bitmap) ? 1 : 0);
+      if (v4f && v4f.bitmap) {
         gl.uniform4f(u.uV4FieldBounds, v4f.gx0, v4f.gy0, 1.0 / Math.max(1e-6, v4f.gx1 - v4f.gx0), 1.0 / Math.max(1e-6, v4f.gy1 - v4f.gy0));
-        gl.uniform1f(u.uV4Dim, v4f.dim || 160);
+        gl.uniform1f(u.uV4Dim, v4f.fy ?? -500);
       }
 
       const sky = app.activeSkyline;
@@ -2578,7 +2705,7 @@
       gl.uniform1i(u.uHasHyde, hasHyde ? 1 : 0);
       gl.uniform1i(u.uHasUrbanEpoch, this.uploadedUrbanEpoch ? 1 : 0);
       gl.uniform1i(u.uHasTerrainStruct, this.uploadedTerrainStruct ? 1 : 0);
-      gl.uniform1i(u.uHasRoadSdf, this.uploadedRoadSdf ? 1 : 0);
+      gl.uniform1i(u.uHasFractalFlora, this.uploadedFractalFlora ? 1 : 0);
       gl.uniform1i(u.uHasPolityColor, hasPolityColor ? 1 : 0);
       const isPrehist = app.isPrehistActive && app.isPrehistActive();
       gl.uniform1f(u.uPolityWeight, (app.opts && app.opts.polities && !isPrehist) ? (app.netWeight || 0.65) : 0.0);
