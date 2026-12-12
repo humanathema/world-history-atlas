@@ -61,9 +61,11 @@
   uniform int uHasPolityColor;
   uniform float uPolityWeight;
 
-  // Layer 2: Pre-Generated OSM-Calibrated 6-Style Heightfield Fabric Atlas (256x256x6 RGBA8, uploaded ONCE!)
-  uniform highp sampler2DArray uFabricAtlas;
-  uniform int uHasFabricAtlas;
+  // Live Streaming OpenFreeMap z=12 Real Street/Building/Park/Water Heightfield Mosaic (RG8: R=mat 0..6, G=hgt*25)
+  uniform sampler2D uLiveOsmTex;
+  uniform int uHasLiveOsm;
+  uniform vec4 uLiveOsmBounds;              // (gx0, gyTop, invGx, invGy)
+  uniform vec2 uLiveOsmDims;                // (mosaicW, mosaicH) in texels
 
   // Flagship z=11 45km Metro & z=14 Historic Core Heightfields seamlessly layered on top
   uniform sampler2D uMetroHfTex;            // 400x260 RGBA8
@@ -2326,6 +2328,62 @@
       }
     }
 
+    // Live Streaming OpenFreeMap z=12 Real Street/Building/Park/River 2.5D Heightfield Mosaic (London, Paris, Palmerston North & every city on Earth!)
+    if (uHasLiveOsm == 1 && uZoom >= 140.0 && uCurYear >= 1800.0) {
+      float ufO = (gx - uLiveOsmBounds.x) * uLiveOsmBounds.z;
+      float vfO = (gy - uLiveOsmBounds.y) * uLiveOsmBounds.w;
+      if (ufO >= 0.0 && ufO <= 1.0 && vfO >= 0.0 && vfO <= 1.0) {
+        ivec2 od = ivec2(uLiveOsmDims);
+        int ox = clamp(int(floor(ufO * uLiveOsmDims.x)), 0, od.x - 1);
+        int oy = clamp(int(floor(vfO * uLiveOsmDims.y)), 0, od.y - 1);
+        vec2 opx = texelFetch(uLiveOsmTex, ivec2(ox, oy), 0).rg * 255.0;
+        int omat = int(opx.r + 0.5);
+        if (omat > 0) {
+          float hValO = opx.g / 25.0;
+          float hNWO  = texelFetch(uLiveOsmTex, ivec2(max(0, ox - 1), max(0, oy - 1)), 0).g * (255.0 / 25.0);
+          float hSEO  = texelFetch(uLiveOsmTex, ivec2(min(od.x - 1, ox + 1), min(od.y - 1, oy + 1)), 0).g * (255.0 / 25.0);
+          float hNW2O = texelFetch(uLiveOsmTex, ivec2(max(0, ox - 2), max(0, oy - 2)), 0).g * (255.0 / 25.0);
+          float oGr   = (hash2(ox, oy, 19) - 0.5) * 14.0;
+          float oLit  = clamp((hValO - hNWO) * 15.0 - (hSEO - hValO) * 9.0, -34.0, 34.0);
+          int regStO = (latHere < -10.0 && lonHere > 110.0) ? 1
+            : ((lonHere >= 98.0 && latHere < 45.0) ? 2
+            : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
+            : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
+            : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
+          vec3 oCol;
+          if (omat == 1) {
+            float wvO = (fbm5 - 0.5) * 14.0;
+            oCol = vec3(32.0 + wvO * 0.5, 82.0 + wvO * 0.8, 122.0 + wvO);
+          } else if (omat == 2) {
+            float tHO = hash2(ox, oy, 719);
+            oCol = (tHO > 0.56 ? vec3(44.0, 82.0, 38.0) : vec3(70.0, 104.0, 52.0)) + vec3(oGr * 0.7);
+          } else if (omat == 3) {
+            oCol = vec3(154.0, 152.0, 146.0) + vec3(oGr * 0.5);
+          } else if (omat == 4) {
+            oCol = vec3(196.0, 192.0, 184.0) + vec3(oGr * 0.5);
+          } else if (omat == 5) {
+            float hRO = hash2(ox >> 1, oy >> 1, 983);
+            oCol = subregionalEraRoofColor(vec2(gx, gy), regStO, hRO > 0.52 ? 1 : 0, uCurYear);
+            oCol += vec3(oGr + oLit, oGr + oLit * 0.94, oGr * 0.85 + oLit * 0.82);
+            if (hNWO > hValO + 0.9 || hNW2O > hValO + 2.2) oCol *= vec3(0.66, 0.66, 0.68);
+          } else {
+            // mat == 6: real OSM urban landuse blocks between real streets (varied pixel-art rooftops + garden trees!)
+            float hBO = hash2(ox, oy, 613);
+            float hRO = hash2(ox, oy, 983);
+            if (hBO < 0.22) {
+              oCol = vec3(48.0, 78.0, 38.0) + vec3(oGr * 0.7);
+            } else {
+              oCol = subregionalEraRoofColor(vec2(gx, gy), regStO, hRO > 0.50 ? 1 : 0, uCurYear);
+              oCol += vec3(oGr + oLit * 0.75, oGr + oLit * 0.70, oGr * 0.85 + oLit * 0.62);
+              if (hNWO > hValO + 1.1 || hNW2O > hValO + 2.4) oCol *= vec3(0.72, 0.72, 0.74);
+            }
+          }
+          float osmVis = smoothstep(140.0, 260.0, uZoom) * smoothstep(1800.0, 1880.0, uCurYear);
+          col = mix(col, clamp(oCol, 0.0, 255.0), osmVis);
+        }
+      }
+    }
+
     // Flagship z=14 Historic Core Heightfield seamlessly layered on top (gated to uCoreParams.x < 0.99 -> ZERO pre-founding ghosts!)
     if (uHasCoreHf == 1 && uZoom >= 40.0 && uCoreParams.x < 0.99) {
       float uf = (gx - uCoreBounds.x) * uCoreBounds.z;
@@ -2475,7 +2533,7 @@
         "uTerrainStructTex", "uHasTerrainStruct",
         "uFractalFloraTex", "uHasFractalFlora",
         "uPolityColorTex", "uHasPolityColor", "uPolityWeight",
-        "uFabricAtlas", "uHasFabricAtlas",
+        "uLiveOsmTex", "uHasLiveOsm", "uLiveOsmBounds", "uLiveOsmDims",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
         "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMetroPop", "uMorphParams", "uMorphCenter", "uTiltDeg", "uPrehistParams",
@@ -2507,14 +2565,12 @@
       this.uploadedV4FieldId = null;
       this.uploadedSkylineId = null;
 
-      // 256x256x6 RGBA8 Calibrated Urban Fabric Atlas Texture2DArray
-      this.texFabricArr = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 256, 256, 6);
+      // Live Streaming OpenFreeMap z=12 RG8 Heightfield Mosaic (up to 4x4 = 1024x1024)
+      this.texLiveOsm = this._mkTex(gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, this.texLiveOsm);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(2));
+      this.uploadedLiveOsmKey = "";
+      this.liveOsmMeta = null;
 
       const z1 = new Uint8Array(4), u1 = new Uint8Array(1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
@@ -2663,11 +2719,55 @@
         }
       }
 
-      // Layer 2: Upload 6-style 256x256x6 calibrated heightfield fabric atlas ONCE!
-      if (!this.uploadedFabricAtlas && app.urbanFabricAtlas && app.urbanFabricAtlas.length === 6 * 256 * 256 * 4) {
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, 256, 256, 6, gl.RGBA, gl.UNSIGNED_BYTE, app.urbanFabricAtlas);
-        this.uploadedFabricAtlas = true;
+      // Pack visible live OpenFreeMap z=12 heightfield tiles into ONE contiguous RG8 mosaic (only re-uploads on tile arrival/shift!)
+      const lTiles = (!(app.isPrehistActive && app.isPrehistActive()) && app.activeLiveOsmTiles && app.activeLiveOsmTiles.length > 0) ? app.activeLiveOsmTiles : null;
+      if (lTiles) {
+        let minTx = 1e9, maxTx = -1e9, minTy = 1e9, maxTy = -1e9;
+        for (let i = 0; i < lTiles.length; i++) {
+          const t = lTiles[i];
+          if (t.tx < minTx) minTx = t.tx;
+          if (t.tx > maxTx) maxTx = t.tx;
+          if (t.ty < minTy) minTy = t.ty;
+          if (t.ty > maxTy) maxTy = t.ty;
+        }
+        const nX = Math.min(4, maxTx - minTx + 1);
+        const nY = Math.min(4, maxTy - minTy + 1);
+        let lKey = `${minTx},${minTy},${nX},${nY}`;
+        for (let i = 0; i < lTiles.length; i++) {
+          const t = lTiles[i];
+          if (t.tx - minTx < nX && t.ty - minTy < nY) lKey += `|${t.tx}:${t.ty}:${t.version}`;
+        }
+        if (this.uploadedLiveOsmKey !== lKey) {
+          this.uploadedLiveOsmKey = lKey;
+          const mW = nX * 256, mH = nY * 256;
+          const buf = new Uint8Array(mW * mH * 2);
+          for (let i = 0; i < lTiles.length; i++) {
+            const t = lTiles[i];
+            const ox = (t.tx - minTx) * 256, oy = (t.ty - minTy) * 256;
+            if (ox < 0 || ox >= mW || oy < 0 || oy >= mH || !t.rg) continue;
+            for (let row = 0; row < 256; row++) {
+              const srcOff = row * 512;
+              const dstOff = ((oy + row) * mW + ox) * 2;
+              buf.set(t.rg.subarray(srcOff, srcOff + 512), dstOff);
+            }
+          }
+          gl.bindTexture(gl.TEXTURE_2D, this.texLiveOsm);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, mW, mH, 0, gl.RG, gl.UNSIGNED_BYTE, buf);
+          const nZ12 = 4096.0;
+          const lonW = (minTx / nZ12) * 360.0 - 180.0;
+          const lonE = ((minTx + nX) / nZ12) * 360.0 - 180.0;
+          const latN = Math.atan(Math.sinh(Math.PI * (1.0 - (2.0 * minTy) / nZ12))) * (180.0 / Math.PI);
+          const latS = Math.atan(Math.sinh(Math.PI * (1.0 - (2.0 * (minTy + nY)) / nZ12))) * (180.0 / Math.PI);
+          const invDegCol = (cols - 1) / (gGrid.lon1 - gGrid.lon0);
+          const invDegRow = (rows - 1) / (gGrid.lat1 - gGrid.lat0);
+          const gx0 = (lonW - gGrid.lon0) * invDegCol;
+          const gx1 = (lonE - gGrid.lon0) * invDegCol;
+          const gyTop = (latN - gGrid.lat0) * invDegRow;
+          const gyBot = (latS - gGrid.lat0) * invDegRow;
+          this.liveOsmMeta = { gx0, gyTop, invGx: 1.0 / (gx1 - gx0), invGy: 1.0 / (gyBot - gyTop), mW, mH };
+        }
+      } else {
+        this.liveOsmMeta = null;
       }
 
       // HYDE clearance slice (updated only when curYear changes)
@@ -2833,9 +2933,14 @@
         gl.uniform1f(u.uSkylineScale, skyRamp);
       }
 
-      gl.activeTexture(gl.TEXTURE5);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
-      gl.uniform1i(u.uFabricAtlas, 5);
+      bind2D(5, this.texLiveOsm, u.uLiveOsmTex);
+      const hasLiveOsm = !!(this.liveOsmMeta);
+      gl.uniform1i(u.uHasLiveOsm, hasLiveOsm ? 1 : 0);
+      if (hasLiveOsm) {
+        const lm = this.liveOsmMeta;
+        gl.uniform4f(u.uLiveOsmBounds, lm.gx0, lm.gyTop, lm.invGx, lm.invGy);
+        gl.uniform2f(u.uLiveOsmDims, lm.mW, lm.mH);
+      }
 
       gl.uniform1i(u.uHasCoastHi, this.uploadedCoastHi);
       gl.uniform1i(u.uHasHyde, hasHyde ? 1 : 0);
@@ -2845,7 +2950,6 @@
       gl.uniform1i(u.uHasPolityColor, hasPolityColor ? 1 : 0);
       const isPrehist = app.isPrehistActive && app.isPrehistActive();
       gl.uniform1f(u.uPolityWeight, (app.opts && app.opts.polities && !isPrehist) ? (app.netWeight || 0.65) : 0.0);
-      gl.uniform1i(u.uHasFabricAtlas, this.uploadedFabricAtlas ? 1 : 0);
 
       gl.uniform1i(u.uHasMetroHf, activeMetroHf ? 1 : 0);
       if (activeMetroHf) {

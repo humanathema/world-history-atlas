@@ -5758,18 +5758,31 @@ class AtlasApp {
         }
       }
 
-      // Pre-fetch & pre-index visible live z=12 OpenFreeMap street-layout tiles ONCE per frame (ZERO trig/Map/String inside pixel loop, ZERO fetching while moving!)
+      // Pre-fetch & pre-index visible live z=12 OpenFreeMap real street/building/park/river heightfield tiles (WebGL2 + CPU, Globe + Flat!)
       let activeLiveTiles = [];
-      const liveVis = zNow <= 160 ? 0.0 : Math.min(1.0, (zNow - 160) / 80.0);
-      if (!useGlFast && zNow >= 160 && !isGlobe && this.liveOsm) {
+      const liveVis = zNow <= 140 ? 0.0 : Math.min(1.0, (zNow - 140) / 80.0);
+      if (zNow >= 140 && curYear >= 1800 && this.liveOsm) {
+        const [cgxL, cgyL] = this.screenToGrid(W * 0.5, H * 0.5);
         const [vgx0, vgy0] = this.screenToGrid(0, 0);
         const [vgx1, vgy1] = this.screenToGrid(W, H);
-        const lon0L = gGrid.lon0 + Math.min(vgx0, vgx1) * degPerColG;
-        const lon1L = gGrid.lon0 + Math.max(vgx0, vgx1) * degPerColG;
-        const lat0L = gGrid.lat0 + Math.min(vgy0, vgy1) * degPerRowG;
-        const lat1L = gGrid.lat0 + Math.max(vgy0, vgy1) * degPerRowG;
-        activeLiveTiles = this.liveOsm.getVisibleTiles(lon0L, lat0L, lon1L, lat1L, gGrid, cols, rows, !isMoving);
+        let lon0L, lon1L, lat0L, lat1L;
+        if (Number.isFinite(vgx0) && Number.isFinite(vgx1) && Number.isFinite(vgy0) && Number.isFinite(vgy1)) {
+          lon0L = gGrid.lon0 + Math.min(vgx0, vgx1) * degPerColG;
+          lon1L = gGrid.lon0 + Math.max(vgx0, vgx1) * degPerColG;
+          lat0L = gGrid.lat0 + Math.min(vgy0, vgy1) * degPerRowG;
+          lat1L = gGrid.lat0 + Math.max(vgy0, vgy1) * degPerRowG;
+        } else if (Number.isFinite(cgxL) && Number.isFinite(cgyL)) {
+          const cLonL = gGrid.lon0 + cgxL * degPerColG;
+          const cLatL = gGrid.lat0 + cgyL * degPerRowG;
+          const spanD = Math.min(0.22, 24.0 / Math.max(140, zNow));
+          lon0L = cLonL - spanD; lon1L = cLonL + spanD;
+          lat0L = cLatL - spanD * 0.65; lat1L = cLatL + spanD * 0.65;
+        }
+        if (Number.isFinite(lon0L) && Number.isFinite(lat0L)) {
+          activeLiveTiles = this.liveOsm.getVisibleTiles(lon0L, lat0L, lon1L, lat1L, gGrid, cols, rows, !isMoving);
+        }
       }
+      this.activeLiveOsmTiles = activeLiveTiles;
 
       // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
