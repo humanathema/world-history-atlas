@@ -392,7 +392,8 @@
   // Pure-Math Procedural Heightfield Evaluator (0 bytes stored — exact same world-aligned pixel-art texel grid & vernacular as city_hf!)
   // Snaps world coordinates to city_hf's exact texel grid + organic Voronoi historic blocks so inner & outer city match seamlessly!
   float evalProcHfVal(vec2 gPos, float dAng, vec2 freqScale, float dNorm, int regSt, bool isAmer, bool isParis, bool isComm, float curYear, out int mat, out float lHash) {
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
+    // Scale texel grid cleanly with zoom so outer-city buildings NEVER blow up into giant blurry 16x16 blocks at 3000x-7000x!
+    vec2 texPerGrid = vec2(clamp(uZoom * 0.85, 650.0, 9600.0));
     vec2 qg = (floor(gPos * texPerGrid) + 0.5) / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
     float cA = cos(dAng), sA = sin(dAng);
@@ -403,8 +404,8 @@
     lHash = 0.5;
 
     if (isOrganic) {
-      // Coherent 3-Tier Skeleton Street Hierarchy (Primary Pale-Stone Boulevards -> Secondary Residential Lanes -> Street-Aligned Houses!)
-      vec2 bpC = bp + vec2(sin(bp.y * 0.06) * 0.14, cos(bp.x * 0.06) * 0.14);
+      // Crisp straight residential street skeleton (removed wavy sin() worm wobble!)
+      vec2 bpC = bp;
       vec2 bvdF = abs(fract(bpC * 0.25) - 0.5);
       float dBvd = min(bvdF.x, bvdF.y);
       ivec2 sbId = ivec2(floor(bpC * 0.25));
@@ -519,7 +520,7 @@
   vec3 shadeProcHeightfield(vec2 gPos, float dAng, vec2 freqScale, float dNorm, int regSt, bool isAmer, bool isParis, bool isComm, float curYear) {
     // Match city_hf's exact vernacular style inside its surrounding transition halo
     int effSt = (uHasCoreHf == 1) ? int(uCoreParams.y + 0.5) : regSt;
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
+    vec2 texPerGrid = vec2(clamp(uZoom * 0.85, 650.0, 9600.0));
     vec2 d1 = 1.0 / texPerGrid;
     ivec2 qid = ivec2(floor(gPos * texPerGrid));
 
@@ -1218,8 +1219,8 @@
     // At regional/city zoom (z >= 65x), switch straight to clean street-aligned heightfield (keeps NZ regional towns crisp instead of fuzzy grey blobs!)
     if (zoom >= 65.0) {
       float fpVis = clamp((zoom - 65.0) / 80.0, 0.0, 1.0);
-      float targetFreq = clamp(zoom / 10.0, 32.0, 260.0 * blkScaleMul);
-      float octFreq = 32.0 * exp2(clamp(floor(log2(targetFreq / 32.0)), 0.0, 3.0));
+      float targetFreq = clamp(zoom / 6.0, 48.0, 420.0 * blkScaleMul);
+      float octFreq = 48.0 * exp2(clamp(floor(log2(targetFreq / 48.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
       bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.22, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.14)) < 1.0);
       bool isCommQ = !isParisQ && (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
@@ -1824,6 +1825,10 @@
 
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
+    // Warm up dull grey-brown cleared temperate pasture in Europe/global plains so rural countryside looks lush green, never grey!
+    if (!isForested && elevBi < 85.0 && abs(latHere) > 35.0 && abs(latHere) < 60.0 && col.g > col.b + 8.0 && col.r < 145.0) {
+      col = mix(col, vec3(84.0, 118.0, 58.0), 0.34);
+    }
     col = applyMicroDesertAndRockFractal(col, gx, gy, elevBi, roughBi, fPot, isForested);
     col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
 
@@ -2096,8 +2101,8 @@
                 // Crisp mid-tier boulevard / avenue dividing angled neighborhoods
                 micCol = uCurYear >= 1900.0 ? vec3(192.0, 188.0, 176.0) : vec3(214.0, 202.0, 168.0);
               } else if (uZoom >= 260.0) {
-                // True procedural city_hf heightfield matched 1:1 to historic core building scale (260 vs old 110!)
-                vec2 freqS = vec2(260.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
+                // True procedural city_hf heightfield matched 1:1 to historic core building scale (420 matches paris.bin exact density!)
+                vec2 freqS = vec2(420.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
                 bool isCommM = (uCurYear >= 1915.0) && (commFlare > 0.42) && !isParisCore;
                 micCol = shadeProcHeightfield(vec2(gx, gy), dAng, freqS, dNorm, regStM, isAmerM, isParisCore, isCommM, uCurYear);
               } else if (dE < 0.095) {
@@ -2700,10 +2705,10 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, MESH_N + 1, MESH_N + 1, 0, gl.RG, gl.FLOAT, md);
       }
 
-      // Adaptive pixel-art resolution while zooming/panning (0.42x = 5.7x fewer GPU pixels -> instant 60fps!)
+      // Adaptive pixel-art resolution while zooming/panning (0.30x = 11x fewer GPU pixels -> instant 60fps on laptop & phone!)
       // Resize canvas directly to (rW, rH) so WebGL (0,0)..(rW,rH) maps 100% 1:1 to screen (0,0)..(W,H) with ZERO overlay drift!
       const isFastMove = !!(app._isZoomingOrPanning || app.dragging);
-      const rScale = isFastMove ? 0.42 : 1.0;
+      const rScale = isFastMove ? 0.30 : 1.0;
       const rW = Math.max(240, Math.round(W * rScale));
       const rH = Math.max(160, Math.round(H * rScale));
       if (this.canvas.width !== rW || this.canvas.height !== rH) {
