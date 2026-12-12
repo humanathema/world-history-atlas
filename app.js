@@ -6038,7 +6038,8 @@ class AtlasApp {
             ];
           }
         }
-        // Refine with 593-city empirical historic-core street grammar (clade + 7-byte residual) from globalH6CityPack!
+        // Refine with 593-city empirical historic-core street grammar (clade + 7-byte residual) + 24x24 v4 spatial fields from globalH6CityPack!
+        this.activeV4Field = null;
         if (this.globalH6CityPack && this.globalH6CityPack.cities && this.globalH6CityPack.street_clades) {
           let bestH6 = null, bestH6D = 0.45;
           for (const c of Object.values(this.globalH6CityPack.cities)) {
@@ -6059,6 +6060,51 @@ class AtlasApp {
               blkScale,
               bestH6.water_frac > 0.08 ? 1.0 : this.activeMorphParams[3],
             ];
+          }
+          // Decode & cache exact 24x24 v4 spatial fields (R=rho, G=tree, B=c2, A=s2) with exact Web Mercator z=14 3x3 bounds!
+          if (bestH6 && bestH6.fields_24x24_b64 && zNow >= 60 && curYear >= (bestH6.founded ?? -4000)) {
+            if (!this._v4FieldCache) this._v4FieldCache = new Map();
+            const cidV4 = bestH6.id;
+            const cached = this._v4FieldCache.get(cidV4);
+            if (cached && cached.rgba) {
+              this.activeV4Field = cached;
+            } else if (!cached) {
+              this._v4FieldCache.set(cidV4, { loading: true });
+              // Exact Slippy Map Web Mercator z=14, radius=1 (3x3 tile) geographic bounding box
+              const n14 = 16384;
+              const latRad = bestH6.lat * Math.PI / 180;
+              const tx = Math.floor((bestH6.lon + 180) / 360 * n14);
+              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n14);
+              const t2lon = (x) => (x / n14) * 360 - 180;
+              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n14))) * 180 / Math.PI;
+              const lon0W = t2lon(tx - 1), lon1W = t2lon(tx + 2);
+              const latNW = t2lat(ty - 1), latSW = t2lat(ty + 2);
+              const gx0 = (lon0W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gx1 = (lon1W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
+              try {
+                const binStr = atob(bestH6.fields_24x24_b64);
+                const bytes = new Uint8Array(binStr.length);
+                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                const ds = new DecompressionStream("deflate");
+                new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer().then((buf) => {
+                  const pl = new Uint8Array(buf);
+                  if (pl.length === 4 * 24 * 24) {
+                    const rgba = new Uint8Array(24 * 24 * 4);
+                    for (let p = 0; p < 576; p++) {
+                      rgba[p * 4]     = pl[p];          // rho (built density)
+                      rgba[p * 4 + 1] = pl[576 + p];    // tree (canopy/parks)
+                      rgba[p * 4 + 2] = pl[1152 + p];   // c2 (cos 2*theta)
+                      rgba[p * 4 + 3] = pl[1728 + p];   // s2 (sin 2*theta)
+                    }
+                    this._v4FieldCache.set(cidV4, { id: cidV4, rgba, gx0, gx1, gy0, gy1 });
+                    this.render();
+                  }
+                }).catch(() => {});
+              } catch (_) {}
+            }
           }
         }
       }
