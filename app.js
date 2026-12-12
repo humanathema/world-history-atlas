@@ -591,7 +591,7 @@ class AtlasApp {
         optJson("data/city_features.json?v=1"),
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
-        optJson("data/v4_dna/index.json?v=1"),
+        optJson("data/v4_dna/index.json?v=2"),
       ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i]) => {
         if (v4i) this.v4DnaIndex = v4i;
         if (c8Buf) this.coastHiRes8x = new Uint8Array(c8Buf);
@@ -6080,13 +6080,15 @@ class AtlasApp {
               this.activeV4Field = cached;
             } else if (!cached) {
               this._v4FieldCache.set(bestV4Id, { loading: true });
-              // Exact Slippy Map Web Mercator z=14, radius=1 (3x3 tile) bounds projected onto the LIVE gGrid!
-              const n14 = 16384;
+              // Exact Slippy Map Web Mercator z (13 or 14), radius=1 (3x3 tile) bounds projected onto the LIVE gGrid!
+              const zV4 = bestV4Meta.z || 14;
+              const dimV4 = bestV4Meta.w || 160;
+              const nZ = 1 << zV4;
               const latRad = bestV4Meta.lat * Math.PI / 180;
-              const tx = Math.floor((bestV4Meta.lon + 180) / 360 * n14);
-              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n14);
-              const t2lon = (x) => (x / n14) * 360 - 180;
-              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n14))) * 180 / Math.PI;
+              const tx = Math.floor((bestV4Meta.lon + 180) / 360 * nZ);
+              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * nZ);
+              const t2lon = (x) => (x / nZ) * 360 - 180;
+              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / nZ))) * 180 / Math.PI;
               const lon0W = t2lon(tx - 1), lon1W = t2lon(tx + 2);
               const latNW = t2lat(ty - 1), latSW = t2lat(ty + 2);
               const gx0 = (lon0W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
@@ -6094,7 +6096,7 @@ class AtlasApp {
               const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
-              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=1`).then((r) => {
+              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=2`).then((r) => {
                 if (!r.ok) throw new Error("404");
                 return r.arrayBuffer();
               }).then((gzBuf) => {
@@ -6102,8 +6104,8 @@ class AtlasApp {
                 return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
               }).then((buf) => {
                 const rgba = new Uint8Array(buf);
-                if (rgba.length === 160 * 160 * 4) {
-                  this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, gx0, gx1, gy0, gy1 });
+                if (rgba.length === dimV4 * dimV4 * 4) {
+                  this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, dim: dimV4, gx0, gx1, gy0, gy1 });
                   this.render();
                 }
               }).catch(() => {});

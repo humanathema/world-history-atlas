@@ -89,9 +89,10 @@
   uniform vec2 uPrehistParams;              // (iceAgeLevel 0..1 at LGM -120m, greenSaharaLevel 0..1 at 10k-5k BCE)
   uniform sampler2D uPolarTex;              // 3600x452 R8 real Natural Earth Arctic (74.9..90N) + Antarctica (-59.9..-90S)
   uniform int uHasPolar;
-  uniform sampler2D uV4FieldTex;            // 24x24 RGBA8 real v4 spatial fields (R=rho, G=tree, B=c2, A=s2)
+  uniform sampler2D uV4FieldTex;            // 160x160 or 256x256 RGBA8 real v4 DNA (R=urban, G=park_tree, B=bitmask, A=red_roof)
   uniform int uHasV4Field;
-  uniform vec4 uV4FieldBounds;              // (gx0, gy0, invGx, invGy) exact Web Mercator z=14 3x3 bounds
+  uniform vec4 uV4FieldBounds;              // (gx0, gy0, invGx, invGy) exact Web Mercator bounds
+  uniform float uV4Dim;                     // 160.0 or 256.0
   uniform int uFeatCount;                   // Genuine non-clashing pixel-art monuments & outer-city features (0..8)
   uniform vec4 uFeatPos[8];                 // (gx, gy, rGridX, rGridY)
   uniform vec4 uFeatMeta[8];                // (kindId, rotRad, styleId, eraFlag)
@@ -1019,7 +1020,8 @@
       if (uv4.x > 0.0 && uv4.x < 1.0 && uv4.y > 0.0 && uv4.y < 1.0) {
         float edge4 = min(min(uv4.x, 1.0 - uv4.x), min(uv4.y, 1.0 - uv4.y));
         v4W = smoothstep(0.0, 0.10, edge4);
-        ivec2 txy = clamp(ivec2(floor(uv4 * 160.0)), ivec2(0), ivec2(159));
+        float dDim = max(16.0, uV4Dim);
+        ivec2 txy = clamp(ivec2(floor(uv4 * dDim)), ivec2(0), ivec2(int(dDim) - 1));
         vec4 d4 = texelFetch(uV4FieldTex, txy, 0);
         int bits = int(d4.b * 255.0 + 0.5);
         dnaWater   = ((bits & 16) != 0) && (v4W > 0.15);
@@ -2206,7 +2208,7 @@
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
         "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMetroPop", "uMorphParams", "uMorphCenter", "uTiltDeg", "uPrehistParams",
         "uPolarTex", "uHasPolar",
-        "uV4FieldTex", "uHasV4Field", "uV4FieldBounds",
+        "uV4FieldTex", "uHasV4Field", "uV4FieldBounds", "uV4Dim",
         "uFeatCount", "uFeatPos", "uFeatMeta"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
@@ -2506,14 +2508,16 @@
 
       const v4f = app.activeV4Field;
       if (v4f && v4f.rgba && v4f.id !== this.uploadedV4FieldId) {
+        const dV4 = v4f.dim || 160;
         gl.bindTexture(gl.TEXTURE_2D, this.texV4Field);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 160, 160, 0, gl.RGBA, gl.UNSIGNED_BYTE, v4f.rgba);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, dV4, dV4, 0, gl.RGBA, gl.UNSIGNED_BYTE, v4f.rgba);
         this.uploadedV4FieldId = v4f.id;
       }
       bind2D(14, this.texV4Field, u.uV4FieldTex);
       gl.uniform1i(u.uHasV4Field, (v4f && v4f.rgba) ? 1 : 0);
       if (v4f && v4f.rgba) {
         gl.uniform4f(u.uV4FieldBounds, v4f.gx0, v4f.gy0, 1.0 / Math.max(1e-6, v4f.gx1 - v4f.gx0), 1.0 / Math.max(1e-6, v4f.gy1 - v4f.gy0));
+        gl.uniform1f(u.uV4Dim, v4f.dim || 160);
       }
 
       gl.activeTexture(gl.TEXTURE5);
