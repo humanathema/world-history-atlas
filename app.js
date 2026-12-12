@@ -587,8 +587,10 @@ class AtlasApp {
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
         optJson("data/v4_dna/index.json?v=2"),
-      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i]) => {
+        optJson("data/city_heights/index.json?v=1"),
+      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i, skyi]) => {
         if (v4i) this.v4DnaIndex = v4i;
+        if (skyi) this.cityHeightsIndex = skyi;
         if (c8Buf) this.coastHiRes8x = new Uint8Array(c8Buf);
         if (ueBuf) this.urbanEpoch = new Uint8Array(ueBuf);
         if (tsBuf) this.terrainStruct = new Uint8Array(tsBuf);
@@ -6082,6 +6084,47 @@ class AtlasApp {
                 const rgba = new Uint8Array(buf);
                 if (rgba.length === dimV4 * dimV4 * 4) {
                   this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, dim: dimV4, gx0, gx1, gy0, gy1 });
+                  this.render();
+                }
+              }).catch(() => {});
+            }
+          }
+        }
+        // Stream & cache real surveyed OSM 3D building heights (0..510m) for major skylines!
+        this.activeSkyline = null;
+        if (this.cityHeightsIndex && zNow >= 45) {
+          if (!this._skylineCache) this._skylineCache = new Map();
+          let bestSkyId = null, bestSkyMeta = null, bestSkyD = 0.45;
+          for (const [sid, sm] of Object.entries(this.cityHeightsIndex)) {
+            if (curYear < (sm.sky_yr ?? 1900)) continue;
+            const dLa = Math.abs(mLat - sm.lat);
+            if (dLa > bestSkyD) continue;
+            const dLo = Math.abs(((mLon - sm.lon + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestSkyD) { bestSkyD = dd; bestSkyId = sid; bestSkyMeta = sm; }
+          }
+          if (bestSkyId && bestSkyMeta) {
+            const cachedS = this._skylineCache.get(bestSkyId);
+            if (cachedS && cachedS.data) {
+              this.activeSkyline = cachedS;
+            } else if (!cachedS) {
+              this._skylineCache.set(bestSkyId, { loading: true });
+              const sDim = bestSkyMeta.dim || 256;
+              const gx0 = (bestSkyMeta.lon_w - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gx1 = (bestSkyMeta.lon_e - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gyA = (bestSkyMeta.lat_n - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gyB = (bestSkyMeta.lat_s - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
+              fetch(`data/city_heights/${bestSkyId}.bin.gz?v=1`).then((r) => {
+                if (!r.ok) throw new Error("404");
+                return r.arrayBuffer();
+              }).then((gzBuf) => {
+                const ds = new DecompressionStream("gzip");
+                return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+              }).then((buf) => {
+                const data = new Uint8Array(buf);
+                if (data.length === sDim * sDim) {
+                  this._skylineCache.set(bestSkyId, { id: bestSkyId, data, dim: sDim, sky_yr: bestSkyMeta.sky_yr, gx0, gx1, gy0, gy1 });
                   this.render();
                 }
               }).catch(() => {});

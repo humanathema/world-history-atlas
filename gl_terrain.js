@@ -93,6 +93,10 @@
   uniform int uHasV4Field;
   uniform vec4 uV4FieldBounds;              // (gx0, gy0, invGx, invGy) exact Web Mercator bounds
   uniform float uV4Dim;                     // 160.0 or 256.0
+  uniform sampler2D uSkylineTex;            // 256x256 R8 real surveyed OSM building heights (0..255 -> 0..510m)
+  uniform int uHasSkyline;
+  uniform vec4 uSkylineBounds;              // (gx0, gy0, invGx, invGy)
+  uniform float uSkylineScale;              // Historical skyline growth factor (0..1)
   uniform int uFeatCount;                   // Genuine non-clashing pixel-art monuments & outer-city features (0..8)
   uniform vec4 uFeatPos[8];                 // (gx, gy, rGridX, rGridY)
   uniform vec4 uFeatMeta[8];                // (kindId, rotRad, styleId, eraFlag)
@@ -1178,6 +1182,36 @@
     // Full-City Procedural Building Heightfield (calls the EXACT same evalProcHfVal & neighborhood angle as shadeProcHeightfield!)
     if (bldgLiftPx > 0.5) {
       float urbD = 0.0;
+      // 1. REAL surveyed OSM 3D building heights (0..510m skyscrapers & CBDs -> true 2.5D skylines!)
+      if (uHasSkyline == 1 && uZoom >= 60.0 && uSkylineScale > 0.02) {
+        vec2 suv = (gc - uSkylineBounds.xy) * uSkylineBounds.zw;
+        if (suv.x > 0.0 && suv.x < 1.0 && suv.y > 0.0 && suv.y < 1.0) {
+          ivec2 sxy = clamp(ivec2(floor(suv * 256.0)), ivec2(0), ivec2(255));
+          float realM = texelFetch(uSkylineTex, sxy, 0).r * 510.0 * uSkylineScale;
+          if (realM > 4.0) {
+            float maxSkyPx = clamp(uZoom * 0.085, 22.0, 96.0) * cos(uTiltDeg * 0.01745329);
+            float skyPx = pow(clamp(realM / 420.0, 0.0, 1.25), 0.72) * maxSkyPx;
+            hPx = max(hPx, skyPx);
+          }
+        }
+      }
+      // 2. Extrude all 593 real v4 DNA cities (commercial/CBD, residential & trees) in 2.5D tilt!
+      if (uHasV4Field == 1 && uZoom >= 80.0) {
+        vec2 vuv = (gc - uV4FieldBounds.xy) * uV4FieldBounds.zw;
+        if (vuv.x > 0.0 && vuv.x < 1.0 && vuv.y > 0.0 && vuv.y < 1.0) {
+          float dDim = max(16.0, uV4Dim);
+          ivec2 vxy = clamp(ivec2(floor(vuv * dDim)), ivec2(0), ivec2(int(dDim) - 1));
+          vec4 vd = texelFetch(uV4FieldTex, vxy, 0);
+          int vbits = int(vd.b * 255.0 + 0.5);
+          bool vWater = (vbits & 16) != 0;
+          bool vComm  = (vbits & 4)  != 0;
+          bool vRoad  = ((vbits & 1) != 0) || ((vbits & 2) != 0);
+          if (!vWater && !vRoad) {
+            float vH = vComm ? 0.68 : (vd.r > 0.25 ? (0.28 + vd.r * 0.22) : (vd.g > 0.35 ? 0.24 : 0.0));
+            if (vH > 0.01) hPx = max(hPx, vH * bldgLiftPx * 1.15);
+          }
+        }
+      }
       if (uHasMetroDens == 1) {
         float mduH = (gc.x - uMetroDensBounds.x) * uMetroDensBounds.z;
         float mdvH = (gc.y - uMetroDensBounds.y) * uMetroDensBounds.w;
@@ -1193,11 +1227,6 @@
           bool onRoadH = (mdH.g > roadCutH) && (uCurYear >= 1950.0 || coreDistH < 0.30);
           if (!onRoadH && mdH.b < 0.48 && mdH.r > 0.20 && curFracH > 0.005 && histPotH >= mdCutH) urbD = clamp((mdH.r - 0.18) / 0.74, 0.0, 1.0);
         }
-      } else if (uHasUrbanEpoch == 1) {
-        uint eb = fetchEpochByte(int(floor(gc.x * 4.0)), int(floor(gc.y * 4.0)), int(uGridDims.x) * 4, int(uGridDims.y) * 4);
-        float e6 = float(eb & 63u);
-        float cut6 = eraEpochCutoff6(uCurYear);
-        if (e6 > 2.0 && e6 >= cut6) urbD = clamp((e6 - cut6) / 18.0, 0.15, 1.0);
       }
       if (urbD > 0.08) {
         float lonH = uGridBounds.x + gc.x * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
@@ -1214,9 +1243,10 @@
         float blkM = clamp(uMorphParams.z, 0.65, 1.45);
         vec2 freqH = vec2(270.0 * blkM) * ((gridH > 0.65 && uCurYear >= 1850.0) ? vec2(1.0, 0.58) : vec2(1.0, 1.0));
         int mH; float lhH;
-        float hfVal = evalProcHfVal(gc, dAngH, freqH, urbD, regStH, isAmerH, isParisH, false, uCurYear, mH, lhH);
+        bool isCommH = (urbD > 0.72 && uCurYear >= 1910.0 && !isParisH);
+        float hfVal = evalProcHfVal(gc, dAngH, freqH, urbD, regStH, isAmerH, isParisH, isCommH, uCurYear, mH, lhH);
         if (hfVal > 0.5) {
-          hPx = max(hPx, (hfVal / 9.5) * bldgLiftPx);
+          hPx = max(hPx, (hfVal / 7.5) * bldgLiftPx);
         }
       }
       // Also extrude flagship city_hf building & monument heights smoothly at street zoom!
@@ -2209,6 +2239,7 @@
         "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMetroPop", "uMorphParams", "uMorphCenter", "uTiltDeg", "uPrehistParams",
         "uPolarTex", "uHasPolar",
         "uV4FieldTex", "uHasV4Field", "uV4FieldBounds", "uV4Dim",
+        "uSkylineTex", "uHasSkyline", "uSkylineBounds", "uSkylineScale",
         "uFeatCount", "uFeatPos", "uFeatMeta"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
@@ -2227,9 +2258,11 @@
       this.texMetroDens = this._mkTex(gl.LINEAR);
       this.texPolar = this._mkTex(gl.LINEAR);
       this.texV4Field = this._mkTex(gl.NEAREST);
+      this.texSkyline = this._mkTex(gl.NEAREST);
       this.texProjMesh = this._mkTex(gl.NEAREST);
       this.uploadedPolar = false;
       this.uploadedV4FieldId = null;
+      this.uploadedSkylineId = null;
 
       // 256x256x6 RGBA8 Calibrated Urban Fabric Atlas Texture2DArray
       this.texFabricArr = gl.createTexture();
@@ -2261,6 +2294,8 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
       gl.bindTexture(gl.TEXTURE_2D, this.texV4Field);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, z1);
+      gl.bindTexture(gl.TEXTURE_2D, this.texSkyline);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, u1);
 
       this.meshData = new Float32Array((MESH_N + 1) * (MESH_N + 1) * 2);
       this.uploadedBase = false;
@@ -2518,6 +2553,21 @@
       if (v4f && v4f.rgba) {
         gl.uniform4f(u.uV4FieldBounds, v4f.gx0, v4f.gy0, 1.0 / Math.max(1e-6, v4f.gx1 - v4f.gx0), 1.0 / Math.max(1e-6, v4f.gy1 - v4f.gy0));
         gl.uniform1f(u.uV4Dim, v4f.dim || 160);
+      }
+
+      const sky = app.activeSkyline;
+      if (sky && sky.data && sky.id !== this.uploadedSkylineId) {
+        const sDim = sky.dim || 256;
+        gl.bindTexture(gl.TEXTURE_2D, this.texSkyline);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, sDim, sDim, 0, gl.RED, gl.UNSIGNED_BYTE, sky.data);
+        this.uploadedSkylineId = sky.id;
+      }
+      bind2D(15, this.texSkyline, u.uSkylineTex);
+      gl.uniform1i(u.uHasSkyline, (sky && sky.data) ? 1 : 0);
+      if (sky && sky.data) {
+        gl.uniform4f(u.uSkylineBounds, sky.gx0, sky.gy0, 1.0 / Math.max(1e-6, sky.gx1 - sky.gx0), 1.0 / Math.max(1e-6, sky.gy1 - sky.gy0));
+        const skyRamp = Math.max(0.0, Math.min(1.0, (curYear - (sky.sky_yr || 1900)) / 75.0));
+        gl.uniform1f(u.uSkylineScale, skyRamp);
       }
 
       gl.activeTexture(gl.TEXTURE5);
