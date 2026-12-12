@@ -2649,13 +2649,6 @@
         this.uploadedTerrainStruct = true;
       }
 
-      // Era-Aware Real Road Distance Field (3600x1350 RG8, GL_LINEAR, uploaded ONCE!)
-      if (!this.uploadedRoadSdf && app.roadSdf && app.roadSdf.length === cols * 2 * rows * 2 * 2) {
-        gl.bindTexture(gl.TEXTURE_2D, this.texRoadSdf);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, cols * 2, rows * 2, 0, gl.RG, gl.UNSIGNED_BYTE, app.roadSdf);
-        this.uploadedRoadSdf = true;
-      }
-
       // Active Polity Color Grid (1800x675 RGBA8, updated ONLY on decade change!)
       if (app.opts && app.opts.polities && typeof app.ensurePolityNetworks === "function") {
         app.ensurePolityNetworks(curYear);
