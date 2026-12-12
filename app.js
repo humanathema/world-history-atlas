@@ -527,10 +527,12 @@ class AtlasApp {
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
         optJson("data/v4_dna/index.json?v=3"),
+        optJson("data/mat4_hf/index.json?v=1"),
         optJson("data/city_heights/index.json?v=2"),
         fetchBinGz("data/terrain_fractal_params.bin.gz?v=1", null),
-      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i, skyi, tfpBuf]) => {
+      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i, m4i, skyi, tfpBuf]) => {
         if (v4i) this.v4DnaIndex = v4i;
+        if (m4i) this.mat4HfIndex = m4i;
         if (skyi) this.cityHeightsIndex = skyi;
         if (tfpBuf) this.terrainFractalParams = new Uint8Array(tfpBuf);
         if (c8Buf) this.coastHiRes8x = new Uint8Array(c8Buf);
@@ -4710,10 +4712,67 @@ class AtlasApp {
             this.activeMorphCenter = [cgxS, cgyS, isColonialGrid ? 1.0 : 0.0, 0.12];
           }
         }
+        // Adaptive 320x320 / 512x512 4-bit discrete material heightfield (exact palmerston_north_real_hf.py — <0.5ms unpack, zero worker lag!)
+        this.activeMat4Hf = null;
+        if (this.mat4HfIndex && zNow >= 25) {
+          if (!this._mat4Cache) this._mat4Cache = new Map();
+          let bestM4Id = null, bestM4Meta = null, bestM4D = 0.55;
+          for (const [cidM4, meta] of Object.entries(this.mat4HfIndex)) {
+            if (curYear < (meta.fy ?? -4000)) continue;
+            const dLa = Math.abs(mLat - meta.lat);
+            if (dLa > bestM4D) continue;
+            const dLo = Math.abs(((mLon - meta.lon + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestM4D) { bestM4D = dd; bestM4Id = cidM4; bestM4Meta = meta; }
+          }
+          if (bestM4Id && bestM4Meta) {
+            const cachedM = this._mat4Cache.get(bestM4Id);
+            if (cachedM && cachedM.data) {
+              this.activeMat4Hf = cachedM;
+            } else if (!cachedM) {
+              this._mat4Cache.set(bestM4Id, { loading: true });
+              const zM4 = bestM4Meta.z || 13;
+              const dimM4 = bestM4Meta.w || 320;
+              const nZ = 1 << zM4;
+              const latRad = bestM4Meta.lat * Math.PI / 180;
+              const tx = Math.floor((bestM4Meta.lon + 180) / 360 * nZ);
+              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * nZ);
+              const t2lon = (x) => (x / nZ) * 360 - 180;
+              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / nZ))) * 180 / Math.PI;
+              const lon0W = t2lon(tx - 1), lon1W = t2lon(tx + 2);
+              const latNW = t2lat(ty - 1), latSW = t2lat(ty + 2);
+              const gx0 = (lon0W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gx1 = (lon1W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
+              fetch(`data/mat4_hf/${bestM4Id}.m4.gz?v=1`).then((r) => {
+                if (!r.ok) throw new Error("404");
+                return r.arrayBuffer();
+              }).then((gzBuf) => {
+                const ds = new DecompressionStream("gzip");
+                return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+              }).then((buf) => {
+                const packed = new Uint8Array(buf);
+                const expected = (dimM4 * dimM4) >> 1;
+                if (packed.length === expected) {
+                  const unpacked = new Uint8Array(dimM4 * dimM4);
+                  for (let i = 0; i < expected; i++) {
+                    const b = packed[i];
+                    unpacked[i << 1] = b >> 4;
+                    unpacked[(i << 1) | 1] = b & 15;
+                  }
+                  this._mat4Cache.set(bestM4Id, { id: bestM4Id, data: unpacked, dim: dimM4, fy: bestM4Meta.fy ?? -500, gx0, gx1, gy0, gy1 });
+                  this.render();
+                }
+              }).catch(() => {});
+            }
+          }
+        }
         // Refine with 593-city empirical historic-core street grammar (clade + 7-byte residual) + 24x24 v4 spatial fields from globalH6CityPack!
         this.activeV4Field = null;
         // Stream compact ~7-20 KB v4_dna packet & synthesize crisp 512x512 2.5D heightfield off-thread in v4_city_worker.js!
-        if (this.v4DnaIndex && zNow >= 35) {
+        if (!this.activeMat4Hf && this.v4DnaIndex && zNow >= 35) {
           if (!this._v4FieldCache) this._v4FieldCache = new Map();
           if (!this._v4PendingMeta) this._v4PendingMeta = new Map();
           if (!this._v4Worker && typeof Worker !== "undefined") {

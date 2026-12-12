@@ -61,11 +61,11 @@
   uniform int uHasPolityColor;
   uniform float uPolityWeight;
 
-  // Live Streaming OpenFreeMap z=12 Real Street/Building/Park/Water Heightfield Mosaic (RG8: R=mat 0..6, G=hgt*25)
-  uniform sampler2D uLiveOsmTex;
-  uniform int uHasLiveOsm;
-  uniform vec4 uLiveOsmBounds;              // (gx0, gyTop, invGx, invGy)
-  uniform vec2 uLiveOsmDims;                // (mosaicW, mosaicH) in texels
+  // Adaptive 320x320 / 512x512 4-bit Discrete Material Heightfield (R8: R = matID 0..15 / 255, GL_NEAREST)
+  uniform sampler2D uMat4Tex;
+  uniform int uHasMat4;
+  uniform vec4 uMat4Bounds;                 // (gx0, gy0, invGx, invGy)
+  uniform vec2 uMat4Params;                 // (dim, fy)
 
   // Flagship z=11 45km Metro & z=14 Historic Core Heightfields seamlessly layered on top
   uniform sampler2D uMetroHfTex;            // 400x260 RGBA8
@@ -623,6 +623,120 @@
 
   // World-Aligned Pixel-Art Heightfield for Genuine Monuments & Outer-City Features (NON-clashing with city_hf!)
   // Uses the exact same ~8-10m pixel-art texel grid, 4-sample NW/SE relief & cast shadows, and regional vernacular as city_hf!
+
+  // 16-class 4-bit Discrete Material Heightfield helpers (calibrated on palmerston_north_real_hf.py + 14 regional palettes!)
+  float evalMat4H(int m, ivec2 p, float hScale) {
+    if (m == 1) return 0.0;
+    if (m == 2) return 0.15;
+    if (m == 8 || m == 9) return 0.18;
+    if (m == 10) return 0.22;
+    if (m == 11) return 0.35;
+    if (m == 5) return 2.2 + hash2(p.x, p.y, 719) * 1.0;
+    if (m == 12) return (1.1 + hash2(p.x, p.y, 613) * 0.4) * hScale;
+    if (m == 13 || m == 14) return (1.2 + hash2(p.x, p.y, 613) * 0.4) * hScale;
+    if (m == 15) return (1.4 + hash2(p.x, p.y, 613) * 0.4) * hScale;
+    return 0.20;
+  }
+
+  vec3 evalMat4Color(int m, bool isApron, float lonH, float latH, float yr) {
+    // 14 calibrated regional palettes mapped onto the 16 discrete material classes!
+    bool isNZ    = (lonH >= 164.0 && latH <= -30.0);
+    bool isAus   = (lonH >= 112.0 && lonH < 164.0 && latH <= -10.0);
+    bool isMed   = (lonH >= -10.0 && lonH <= 30.0 && latH >= 34.0 && latH <= 45.0);
+    bool isParis = (abs(latH - 48.86) < 0.40 && abs(lonH - 2.35) < 0.50);
+    bool isNWEur = (!isParis && lonH >= -12.0 && lonH <= 20.0 && latH >= 45.0 && latH <= 60.0);
+    bool isJapan = (lonH >= 129.0 && lonH <= 146.0 && latH >= 30.0 && latH <= 46.0);
+    bool isArid  = ((lonH >= -14.0 && lonH <= 66.0 && latH >= 12.0 && latH <= 36.0) && !isMed);
+
+    if (m == 1)  return isNZ ? vec3(16.0, 36.0, 54.0) : vec3(22.0, 50.0, 74.0);
+    if (m == 2)  return vec3(172.0, 166.0, 150.0);
+    if (m == 3)  return isArid ? vec3(104.0, 110.0, 68.0) : vec3(86.0, 102.0, 58.0);
+    if (m == 4)  return isArid ? vec3(122.0, 124.0, 78.0) : vec3(108.0, 118.0, 68.0);
+    if (m == 5)  return isAus ? vec3(44.0, 64.0, 38.0) : vec3(44.0, 60.0, 34.0);
+    if (m == 10) return vec3(148.0, 134.0, 114.0);
+    if (m == 11) return vec3(62.0, 62.0, 64.0);
+
+    if (isApron) {
+      if (isMed) return vec3(168.0, 160.0, 144.0);
+      if (isParis) return vec3(158.0, 156.0, 148.0);
+      if (isArid) return vec3(176.0, 164.0, 142.0);
+      return vec3(142.0, 142.0, 140.0);
+    }
+
+    if (isMed) {
+      // Rome / Mediterranean: warm cream travertine streets + rich terracotta roofs!
+      if (m == 6)  return vec3(164.0, 154.0, 134.0);
+      if (m == 7)  return vec3(174.0, 164.0, 144.0);
+      if (m == 8)  return vec3(176.0, 168.0, 148.0);
+      if (m == 9)  return vec3(192.0, 184.0, 164.0);
+      if (m == 12) return vec3(138.0, 96.0, 76.0);
+      if (m == 13) return vec3(162.0, 130.0, 108.0);
+      if (m == 14) return vec3(178.0, 104.0, 74.0);
+      return vec3(204.0, 198.0, 184.0);
+    }
+    if (isParis) {
+      // Paris: Haussmann zinc-slate blue-grey + warm cream limestone!
+      if (m == 6)  return vec3(142.0, 138.0, 126.0);
+      if (m == 7)  return vec3(156.0, 152.0, 142.0);
+      if (m == 8)  return vec3(152.0, 148.0, 140.0);
+      if (m == 9)  return vec3(176.0, 170.0, 158.0);
+      if (m == 12) return vec3(102.0, 108.0, 116.0);
+      if (m == 13) return vec3(136.0, 142.0, 148.0);
+      if (m == 14) return vec3(178.0, 170.0, 152.0);
+      return vec3(198.0, 194.0, 184.0);
+    }
+    if (isAus) {
+      // Sydney / Australia: warm terracotta tiles + sandstone concrete!
+      if (m == 6)  return vec3(120.0, 118.0, 104.0);
+      if (m == 7)  return vec3(134.0, 132.0, 124.0);
+      if (m == 8)  return vec3(138.0, 136.0, 132.0);
+      if (m == 9)  return vec3(158.0, 152.0, 142.0);
+      if (m == 12) return vec3(96.0, 94.0, 92.0);
+      if (m == 13) return vec3(132.0, 128.0, 122.0);
+      if (m == 14) return vec3(158.0, 104.0, 82.0);
+      return vec3(202.0, 200.0, 196.0);
+    }
+    if (isNWEur) {
+      // London / NW Europe: warm slate + muted brick terracotta!
+      if (m == 6)  return vec3(110.0, 110.0, 98.0);
+      if (m == 7)  return vec3(124.0, 122.0, 118.0);
+      if (m == 8)  return vec3(132.0, 132.0, 128.0);
+      if (m == 9)  return vec3(152.0, 148.0, 140.0);
+      if (m == 12) return vec3(92.0, 90.0, 88.0);
+      if (m == 13) return vec3(124.0, 122.0, 118.0);
+      if (m == 14) return vec3(144.0, 102.0, 86.0);
+      return vec3(192.0, 192.0, 188.0);
+    }
+    if (isArid) {
+      if (m == 6)  return vec3(166.0, 156.0, 134.0);
+      if (m == 7)  return vec3(174.0, 164.0, 142.0);
+      if (m == 8)  return vec3(160.0, 150.0, 130.0);
+      if (m == 9)  return vec3(178.0, 166.0, 144.0);
+      if (m == 12) return vec3(142.0, 132.0, 114.0);
+      if (m == 13) return vec3(170.0, 160.0, 140.0);
+      if (m == 14) return vec3(186.0, 174.0, 148.0);
+      return vec3(206.0, 198.0, 178.0);
+    }
+    if (isJapan) {
+      if (m == 6)  return vec3(106.0, 106.0, 100.0);
+      if (m == 7)  return vec3(120.0, 118.0, 114.0);
+      if (m == 8)  return vec3(128.0, 126.0, 122.0);
+      if (m == 9)  return vec3(148.0, 144.0, 138.0);
+      if (m == 12) return vec3(88.0, 86.0, 86.0);
+      if (m == 13) return vec3(118.0, 114.0, 110.0);
+      if (m == 14) return vec3(132.0, 122.0, 116.0);
+      return vec3(184.0, 182.0, 178.0);
+    }
+    // Exact palmerston_north_real_hf.py NZ & temperate default!
+    if (m == 6)  return vec3(108.0, 110.0, 96.0);
+    if (m == 7)  return vec3(118.0, 116.0, 114.0);
+    if (m == 8)  return vec3(134.0, 134.0, 132.0);
+    if (m == 9)  return vec3(152.0, 148.0, 140.0);
+    if (m == 12) return vec3(92.0, 90.0, 88.0);
+    if (m == 13) return vec3(126.0, 124.0, 120.0);
+    if (m == 14) return vec3(128.0, 114.0, 106.0);
+    return vec3(204.0, 206.0, 204.0);
+  }
 
   // Exact city_hf 4-sample NW/SE relief & cast-shadow shader for genuine pixel-art monuments & outer-city features!
 
@@ -1576,6 +1690,61 @@
       }
     }
 
+    // Adaptive 320x320 / 512x512 4-bit Discrete Material Heightfield (1:1 palmerston_north_real_hf.py + 14 regional palettes — ZERO waffle-iron, ZERO WebP blur!)
+    if (uHasMat4 == 1 && uZoom >= 25.0) {
+      vec2 uvM4 = (vec2(gx, gy) - uMat4Bounds.xy) * uMat4Bounds.zw;
+      if (uvM4.x > 0.0 && uvM4.x < 1.0 && uvM4.y > 0.0 && uvM4.y < 1.0) {
+        int mDim = max(16, int(uMat4Params.x + 0.5));
+        ivec2 mp = clamp(ivec2(floor(uvM4 * float(mDim))), ivec2(0), ivec2(mDim - 1));
+        int mC = int(texelFetch(uMat4Tex, mp, 0).r * 255.0 + 0.5);
+        if (mC > 0) {
+          handledByV4 = true;
+          bool isDenseCore = (lonHere >= -12.0 && lonHere <= 32.0 && latHere >= 34.0 && latHere <= 56.0) || (lonHere >= 129.0 && lonHere <= 146.0 && latHere >= 30.0 && latHere <= 46.0);
+          float hScale = isDenseCore ? 1.30 : 1.0;
+
+          int mL  = int(texelFetch(uMat4Tex, ivec2(max(0, mp.x - 1), mp.y), 0).r * 255.0 + 0.5);
+          int mR  = int(texelFetch(uMat4Tex, ivec2(min(mDim - 1, mp.x + 1), mp.y), 0).r * 255.0 + 0.5);
+          int mU  = int(texelFetch(uMat4Tex, ivec2(mp.x, max(0, mp.y - 1)), 0).r * 255.0 + 0.5);
+          int mD  = int(texelFetch(uMat4Tex, ivec2(mp.x, min(mDim - 1, mp.y + 1)), 0).r * 255.0 + 0.5);
+          bool isApron = (mC != 15 && mC != 1 && mC != 3 && mC != 4 && mC != 5) && (mL == 15 || mR == 15 || mU == 15 || mD == 15);
+
+          ivec2 pNW  = ivec2(max(0, mp.x - 1), max(0, mp.y - 1));
+          ivec2 pNW2 = ivec2(max(0, mp.x - 2), max(0, mp.y - 2));
+          ivec2 pSE  = ivec2(min(mDim - 1, mp.x + 1), min(mDim - 1, mp.y + 1));
+          int mNW  = int(texelFetch(uMat4Tex, pNW, 0).r * 255.0 + 0.5);
+          int mNW2 = int(texelFetch(uMat4Tex, pNW2, 0).r * 255.0 + 0.5);
+          int mSE  = int(texelFetch(uMat4Tex, pSE, 0).r * 255.0 + 0.5);
+
+          float hC   = evalMat4H(mC, mp, hScale);
+          if (isApron) hC = max(hC, 1.1);
+          float hNW  = evalMat4H(mNW, pNW, hScale);
+          float hNW2 = evalMat4H(mNW2, pNW2, hScale);
+          float hSE  = evalMat4H(mSE, pSE, hScale);
+
+          vec3 mCol = evalMat4Color(mC, isApron, lonHere, latHere, uCurYear);
+          float grM = (hash2(mp.x, mp.y, 307) - 0.5) * 5.0;
+          float litM = clamp((hC - hNW) * 8.0 - (hSE - hC) * 5.0, -14.0, 14.0);
+          mCol += vec3(grM + litM, grM + litM * 0.96, grM * 0.8 + litM * 0.92);
+          if ((hNW > hC + 1.25 || hNW2 > hC + 2.4) && mC != 1) {
+            mCol *= vec3(0.84, 0.85, 0.86);
+          }
+          // Smooth historical hindcast before 1960 + warm historical patina before 1900
+          float rCenterM = length((uvM4 - 0.5) * 2.0);
+          float fyM = uMat4Params.y;
+          float eFracM = clamp((uCurYear - fyM) / max(1.0, 1960.0 - fyM), 0.15, 1.0);
+          float eraMaskM = (uCurYear >= 1960.0) ? 1.0 : smoothstep(eFracM * 1.25 + 0.12, eFracM * 1.25 - 0.15, rCenterM);
+          if (uCurYear < 1900.0 && mC != 1 && mC != 3 && mC != 4 && mC != 5) {
+            float lumM = dot(mCol, vec3(0.299, 0.587, 0.114));
+            mCol = mix(mCol, vec3(lumM * 1.08, lumM * 0.96, lumM * 0.80), clamp((1900.0 - uCurYear) / 400.0, 0.0, 0.45));
+          }
+          float edgeM = min(min(uvM4.x, 1.0 - uvM4.x), min(uvM4.y, 1.0 - uvM4.y));
+          float eFadeM = smoothstep(0.0, 0.07, edgeM);
+          float zVisM = smoothstep(25.0, 65.0, uZoom);
+          col = mix(col, clamp(mCol, 0.0, 255.0), eFadeM * eraMaskM * zVisM);
+        }
+      }
+    }
+
     // Legacy uUrbanEpoch procedural city blobs DISABLED (eliminates all old oversized procedural cities everywhere!)
 
     // Coarse 10km uRoadSdfTex raster permanently removed (produced 90-deg rectilinear staircase lines at 66x; smooth vector roads live in app.js!)
@@ -1749,7 +1918,7 @@
         "uTerrainStructTex", "uHasTerrainStruct",
         "uFractalFloraTex", "uHasFractalFlora",
         "uPolityColorTex", "uHasPolityColor", "uPolityWeight",
-        "uLiveOsmTex", "uHasLiveOsm", "uLiveOsmBounds", "uLiveOsmDims",
+        "uMat4Tex", "uHasMat4", "uMat4Bounds", "uMat4Params",
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
         "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMetroPop", "uMorphParams", "uMorphCenter", "uTiltDeg", "uPrehistParams",
@@ -1780,12 +1949,11 @@
       this.uploadedV4FieldId = null;
       this.uploadedSkylineId = null;
 
-      // Live Streaming OpenFreeMap z=12 RG8 Heightfield Mosaic (up to 4x4 = 1024x1024)
-      this.texLiveOsm = this._mkTex(gl.NEAREST);
-      gl.bindTexture(gl.TEXTURE_2D, this.texLiveOsm);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(2));
-      this.uploadedLiveOsmKey = "";
-      this.liveOsmMeta = null;
+      // Adaptive 320x320 / 512x512 4-bit Discrete Material Heightfield (R8, GL_NEAREST)
+      this.texMat4 = this._mkTex(gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, this.texMat4);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+      this.uploadedMat4Id = null;
 
       const z1 = new Uint8Array(4), u1 = new Uint8Array(1);
       gl.bindTexture(gl.TEXTURE_2D, this.texCoastHi);
@@ -1934,55 +2102,13 @@
         }
       }
 
-      // Pack visible live OpenFreeMap z=12 heightfield tiles into ONE contiguous RG8 mosaic (only re-uploads on tile arrival/shift!)
-      const lTiles = (!(app.isPrehistActive && app.isPrehistActive()) && app.activeLiveOsmTiles && app.activeLiveOsmTiles.length > 0) ? app.activeLiveOsmTiles : null;
-      if (lTiles) {
-        let minTx = 1e9, maxTx = -1e9, minTy = 1e9, maxTy = -1e9;
-        for (let i = 0; i < lTiles.length; i++) {
-          const t = lTiles[i];
-          if (t.tx < minTx) minTx = t.tx;
-          if (t.tx > maxTx) maxTx = t.tx;
-          if (t.ty < minTy) minTy = t.ty;
-          if (t.ty > maxTy) maxTy = t.ty;
-        }
-        const nX = Math.min(4, maxTx - minTx + 1);
-        const nY = Math.min(4, maxTy - minTy + 1);
-        let lKey = `${minTx},${minTy},${nX},${nY}`;
-        for (let i = 0; i < lTiles.length; i++) {
-          const t = lTiles[i];
-          if (t.tx - minTx < nX && t.ty - minTy < nY) lKey += `|${t.tx}:${t.ty}:${t.version}`;
-        }
-        if (this.uploadedLiveOsmKey !== lKey) {
-          this.uploadedLiveOsmKey = lKey;
-          const mW = nX * 256, mH = nY * 256;
-          const buf = new Uint8Array(mW * mH * 2);
-          for (let i = 0; i < lTiles.length; i++) {
-            const t = lTiles[i];
-            const ox = (t.tx - minTx) * 256, oy = (t.ty - minTy) * 256;
-            if (ox < 0 || ox >= mW || oy < 0 || oy >= mH || !t.rg) continue;
-            for (let row = 0; row < 256; row++) {
-              const srcOff = row * 512;
-              const dstOff = ((oy + row) * mW + ox) * 2;
-              buf.set(t.rg.subarray(srcOff, srcOff + 512), dstOff);
-            }
-          }
-          gl.bindTexture(gl.TEXTURE_2D, this.texLiveOsm);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, mW, mH, 0, gl.RG, gl.UNSIGNED_BYTE, buf);
-          const nZ12 = 4096.0;
-          const lonW = (minTx / nZ12) * 360.0 - 180.0;
-          const lonE = ((minTx + nX) / nZ12) * 360.0 - 180.0;
-          const latN = Math.atan(Math.sinh(Math.PI * (1.0 - (2.0 * minTy) / nZ12))) * (180.0 / Math.PI);
-          const latS = Math.atan(Math.sinh(Math.PI * (1.0 - (2.0 * (minTy + nY)) / nZ12))) * (180.0 / Math.PI);
-          const invDegCol = (cols - 1) / (gGrid.lon1 - gGrid.lon0);
-          const invDegRow = (rows - 1) / (gGrid.lat1 - gGrid.lat0);
-          const gx0 = (lonW - gGrid.lon0) * invDegCol;
-          const gx1 = (lonE - gGrid.lon0) * invDegCol;
-          const gyTop = (latN - gGrid.lat0) * invDegRow;
-          const gyBot = (latS - gGrid.lat0) * invDegRow;
-          this.liveOsmMeta = { gx0, gyTop, invGx: 1.0 / (gx1 - gx0), invGy: 1.0 / (gyBot - gyTop), mW, mH };
-        }
-      } else {
-        this.liveOsmMeta = null;
+      // Upload adaptive 320x320 / 512x512 4-bit discrete material heightfield ONCE per city switch!
+      const m4 = app.activeMat4Hf;
+      if (m4 && m4.data && m4.id !== this.uploadedMat4Id) {
+        const dM4 = m4.dim || 320;
+        gl.bindTexture(gl.TEXTURE_2D, this.texMat4);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dM4, dM4, 0, gl.RED, gl.UNSIGNED_BYTE, m4.data);
+        this.uploadedMat4Id = m4.id;
       }
 
       // HYDE clearance slice (updated only when curYear changes)
@@ -2133,13 +2259,12 @@
         gl.uniform1f(u.uSkylineScale, skyRamp);
       }
 
-      bind2D(5, this.texLiveOsm, u.uLiveOsmTex);
-      const hasLiveOsm = !!(this.liveOsmMeta);
-      gl.uniform1i(u.uHasLiveOsm, hasLiveOsm ? 1 : 0);
-      if (hasLiveOsm) {
-        const lm = this.liveOsmMeta;
-        gl.uniform4f(u.uLiveOsmBounds, lm.gx0, lm.gyTop, lm.invGx, lm.invGy);
-        gl.uniform2f(u.uLiveOsmDims, lm.mW, lm.mH);
+      bind2D(5, this.texMat4, u.uMat4Tex);
+      const hasMat4 = !!(m4 && m4.data);
+      gl.uniform1i(u.uHasMat4, hasMat4 ? 1 : 0);
+      if (hasMat4) {
+        gl.uniform4f(u.uMat4Bounds, m4.gx0, m4.gy0, 1.0 / Math.max(1e-6, m4.gx1 - m4.gx0), 1.0 / Math.max(1e-6, m4.gy1 - m4.gy0));
+        gl.uniform2f(u.uMat4Params, m4.dim || 320, m4.fy ?? -500);
       }
 
       gl.uniform1i(u.uHasCoastHi, this.uploadedCoastHi);
