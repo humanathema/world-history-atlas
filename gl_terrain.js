@@ -1805,15 +1805,15 @@
     float lonHere = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
     float latHere = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
 
-    // Authentic post-1840 New Zealand lowland pasture clearance (Waikato, Manawatu, Taranaki, Hawke's Bay, Canterbury Plains)
-    // while keeping Tararua/Ruahine/Southern Alps/Fiordland/Urewera mountains cloaked in native podocarp bush!
+    // Authentic post-1840 New Zealand lowland pasture clearance (Waikato elev=13, Manawatu elev=20, Canterbury elev=7)
+    // gated by elevBi (NOT roughBi, which is 64-192 on flat NZ plains near mountains!) so Tararua/Southern Alps (elev>45) stay native bush!
     bool isNZ = (lonHere >= 165.0 && latHere <= -34.0 && latHere >= -48.0);
-    if (isNZ && uCurYear >= 1840.0 && roughBi < 52.0 && elevBi < 62.0) {
+    if (isNZ && uCurYear >= 1840.0 && elevBi < 42.0) {
       float nzProg = smoothstep(1840.0, 1930.0, uCurYear);
-      float nzLow = (1.0 - smoothstep(26.0, 52.0, roughBi)) * (1.0 - smoothstep(30.0, 62.0, elevBi));
+      float nzLow = 1.0 - smoothstep(22.0, 42.0, elevBi);
       float nzClr = nzProg * nzLow;
       hClear = max(hClear, nzClr * 0.96);
-      fPot *= mix(1.0, 0.14, nzClr);
+      fPot *= mix(1.0, 0.10, nzClr);
     }
 
     // Australia arid Outback / Kimberley / Arnhem savanna: suppress excess dark forest & keep true red-ochre desert!
@@ -1841,12 +1841,13 @@
     // Woodland Canopy + Multi-Variant Vegetation with Natural Fractal Ecotones
     bool isForested = false;
     if (fPot > 0.10) {
-      float clearMul = (uCurYear >= 1820.0 && roughBi < 55.0) ? 0.96 : 0.56;
+      float clearMul = (uCurYear >= 1820.0 && elevBi < 48.0) ? 0.96 : 0.56;
       float locCut = 0.26 + hClear * clearMul;
       float ecotoneWarp = (fbm1 - 0.5) * 0.36 + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.16
                         + ((fbm4 - 0.5) * 0.12 + (fbm5 - 0.5) * 0.09 + (fbm6 - 0.5) * 0.07) * macroGrain;
       float valleyMoist = -microElev * 0.22;
-      float mtnBushBoost = clamp((roughBi - 34.0) / 55.0, 0.0, 0.38) * (isAusInland ? 0.15 : 1.0);
+      // Gate mountain bush boost by elevBi so flat lowland plains near mountains (Po, Sichuan, Canterbury, Manawatu) NEVER get false forest!
+      float mtnBushBoost = clamp((roughBi - 34.0) / 55.0, 0.0, 0.38) * smoothstep(24.0, 52.0, elevBi) * (isAusInland ? 0.15 : 1.0);
       float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.52) : 0.0;
       float fVal = fPot + mtnBushBoost + ridgeForestBias + valleyMoist + ecotoneWarp;
       if (fVal > locCut) {
