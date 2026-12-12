@@ -351,30 +351,22 @@
     vec3 origFCol = (roughBi > 44.0 || elevBi > 46.0)
       ? vec3(18.0 + crownN * 0.44 + shade * 0.28, 48.0 + crownN * 0.62 + shade * 0.36, 26.0 + crownN * 0.36 + shade * 0.22)
       : vec3(38.0 + crownN * 0.62 + shade * 0.32, 68.0 + crownN * 0.78 + shade * 0.42, 34.0 + crownN * 0.44 + shade * 0.25);
+    // Clean, non-blocky multi-scale woodland canopy (removed ugly L-system programmer-art sprites & Minecraft-block extrusion!)
     if (uZoom < 140.0) return clamp(origFCol, 0.0, 255.0);
+    float fine1 = (sNoise(gx, gy, 240.0, 313) - 0.5) * 22.0;
+    float fine2 = (sNoise(gx, gy, 620.0, 419) - 0.5) * 16.0;
+    float fineNW = (sNoise(gx - 0.0014, gy - 0.0014, 240.0, 313) - 0.5) * 22.0;
+    float canopyLit = clamp((fine1 - fineNW) * 1.4, -18.0, 18.0);
+    float microBlend = smoothstep(140.0, 600.0, uZoom);
+    vec3 satCanopy = origFCol + vec3((fine1 * 0.65 + fine2 * 0.55 + canopyLit) * microBlend,
+                                     (fine1 * 0.95 + fine2 * 0.75 + canopyLit * 1.05) * microBlend,
+                                     (fine1 * 0.50 + fine2 * 0.45 + canopyLit * 0.75) * microBlend);
+    return clamp(satCanopy, 0.0, 255.0);
+  }
 
-    float zoomBlend = smoothstep(140.0, 380.0, uZoom);
-    // Use REAL 3D recursive L-system Hallé-Oldeman tree atlas driven by Beck et al. (2023) Köppen-Geiger climate zones!
-    // FIXED physical world scale (tFreq = 680.0 -> ~18-24m real canopy crown; trees GROW as you zoom in instead of shrinking!)
-    if (uHasFractalFlora == 1) {
-      vec4 fpMeta = sampleFractalParams(vec2(gx, gy));
-      int cladeId = clamp(int(floor(fpMeta.r * 255.0 + 0.5)), 0, 7);
-      float tFreq = 680.0;
-      vec4 treeS  = sampleLSystemCanopy(vec2(gx, gy), cladeId, tFreq);
-      // Real SE cast shadow ONLY on forest floor (L-system RGB already has baked 3D NW lighting & branch occlusion — no hollow donuts!)
-      vec3 microCol;
-      if (treeS.a > 0.08) {
-        microCol = treeS.rgb * 1.14 + vec3(shade * 0.14);
-      } else {
-        vec4 treeNW = sampleLSystemCanopy(vec2(gx, gy) - vec2(0.18 / tFreq, 0.18 / tFreq), cladeId, tFreq);
-        vec3 floorCol = mix(baseCol * 0.76, vec3(32.0, 50.0, 24.0), 0.50);
-        if (treeNW.a > 0.12) floorCol *= 0.48;
-        microCol = floorCol;
-      }
-      // Smooth macro-to-micro blend: textured canopy at 140-600x -> full crisp 64x64 L-system trees at >= 800x
-      float microBlend = smoothstep(160.0, 900.0, uZoom);
-      return clamp(mix(origFCol, microCol, microBlend * 0.96), 0.0, 255.0);
-    }
+  vec3 _unused_shadeFloraLegacy(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
+    vec3 origFCol = baseCol;
+    float zoomBlend = 0.0;
 
     vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
     float aspect = 0.95, porosity = 0.08, shM = 0.72, cellScale = 1.0;
@@ -1335,18 +1327,7 @@
     }
     float hPx = clamp((eBi - 14.0) / 185.0 + peakSculpt, 0.0, 1.15) * clamp((land - 0.35) / 0.45, 0.0, 1.0) * mtnLiftPx;
 
-    // True 3D L-System Tree Canopy Extrusion in 2.5D tilt (fixed physical world scale tFreq = 680.0 matching shadeFloraCanopy25D!)
-    if (uHasFractalFlora == 1 && uZoom >= 140.0 && bldgLiftPx > 0.5) {
-      float fPotH = texelFetch(uTactileTex, c0, 0).a;
-      if (fPotH > 0.28) {
-        vec4 fpT = sampleFractalParams(gc);
-        int cidH = clamp(int(floor(fpT.r * 255.0 + 0.5)), 0, 7);
-        vec4 trS = sampleLSystemCanopy(gc, cidH, 680.0);
-        if (trS.a > 0.10) {
-          hPx = max(hPx, trS.a * bldgLiftPx * 0.65);
-        }
-      }
-    }
+    // Removed blocky vertical tree-column extrusion in 2.5D tilt
 
     // Full-City Procedural Building Heightfield (calls the EXACT same evalProcHfVal & neighborhood angle as shadeProcHeightfield!)
     if (bldgLiftPx > 0.5) {
@@ -2213,20 +2194,27 @@
       }
     }
 
-    // Standalone 593-city real v4 DNA procedural 2.5D heightfield renderer (crisp street blocks & roofs at 40x..18500x — ZERO blurry WebP blobs!)
+    // Standalone 593-city 1:1 Trends+Exceptions Worker-Synthesized 512x512 2.5D Heightfield (crisp NEAREST pixel-art roofs/streets/trees/rail/shadows — ZERO waffle-iron, ZERO WebP blur, ZERO OSM streaming!)
     bool handledByV4 = false;
-    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 40.0) {
+    if (uHasV4Field == 1 && uZoom >= 35.0) {
       vec2 uv4S = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
       if (uv4S.x > 0.0 && uv4S.x < 1.0 && uv4S.y > 0.0 && uv4S.y < 1.0) {
-        handledByV4 = true;
-        bool isOceaniaV = (latHere < -10.0 && lonHere > 110.0);
-        int regStV = isOceaniaV ? 1
-          : ((lonHere >= 98.0 && latHere < 45.0) ? 2
-          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
-          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
-          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
-        bool isAmerV = (lonHere < -30.0) || isOceaniaV;
-        col = evalV4TrendsCity(vec2(gx, gy), 0.85, regStV, isAmerV, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+        int dV4I = max(16, int(uV4Dim + 0.5));
+        ivec2 txy4 = clamp(ivec2(floor(uv4S * float(dV4I))), ivec2(0), ivec2(dV4I - 1));
+        vec4 s4 = texelFetch(uV4FieldTex, txy4, 0);
+        if (s4.a > 0.02) {
+          handledByV4 = true;
+          vec3 cityRgb = s4.rgb * 255.0;
+          // Smooth historical hindcast before 1960 (shrink organically toward center + warm historical patina before 1900)
+          float rCenter = length((uv4S - 0.5) * 2.0);
+          float eraMask = (uCurYear >= 1960.0) ? 1.0 : smoothstep(clamp((uCurYear - 1800.0) / 160.0, 0.15, 1.0) * 1.25 + 0.12, clamp((uCurYear - 1800.0) / 160.0, 0.15, 1.0) * 1.25 - 0.15, rCenter);
+          if (uCurYear < 1900.0) {
+            float lumC = dot(cityRgb, vec3(0.299, 0.587, 0.114));
+            cityRgb = mix(cityRgb, vec3(lumC * 1.08, lumC * 0.96, lumC * 0.80), clamp((1900.0 - uCurYear) / 400.0, 0.0, 0.45));
+          }
+          float zVis = smoothstep(35.0, 75.0, uZoom);
+          col = mix(col, cityRgb, s4.a * eraMask * zVis);
+        }
       }
     }
 
@@ -2332,62 +2320,6 @@
           float wv = (fbm5 - 0.5) * 14.0;
           vec3 watCol = vec3(32.0 + wv * 0.5, 82.0 + wv * 0.8, 122.0 + wv);
           col = mix(col, watCol, clamp((watBi - 0.46) * 6.0, 0.0, 1.0) * boxFade * metroVis);
-        }
-      }
-    }
-
-    // Live Streaming OpenFreeMap z=12 Real Street/Building/Park/River 2.5D Heightfield Mosaic (London, Paris, Palmerston North & every city on Earth!)
-    if (uHasLiveOsm == 1 && uZoom >= 140.0 && uCurYear >= 1800.0) {
-      float ufO = (gx - uLiveOsmBounds.x) * uLiveOsmBounds.z;
-      float vfO = (gy - uLiveOsmBounds.y) * uLiveOsmBounds.w;
-      if (ufO >= 0.0 && ufO <= 1.0 && vfO >= 0.0 && vfO <= 1.0) {
-        ivec2 od = ivec2(uLiveOsmDims);
-        int ox = clamp(int(floor(ufO * uLiveOsmDims.x)), 0, od.x - 1);
-        int oy = clamp(int(floor(vfO * uLiveOsmDims.y)), 0, od.y - 1);
-        vec2 opx = texelFetch(uLiveOsmTex, ivec2(ox, oy), 0).rg * 255.0;
-        int omat = int(opx.r + 0.5);
-        if (omat > 0) {
-          float hValO = opx.g / 25.0;
-          float hNWO  = texelFetch(uLiveOsmTex, ivec2(max(0, ox - 1), max(0, oy - 1)), 0).g * (255.0 / 25.0);
-          float hSEO  = texelFetch(uLiveOsmTex, ivec2(min(od.x - 1, ox + 1), min(od.y - 1, oy + 1)), 0).g * (255.0 / 25.0);
-          float hNW2O = texelFetch(uLiveOsmTex, ivec2(max(0, ox - 2), max(0, oy - 2)), 0).g * (255.0 / 25.0);
-          float oGr   = (hash2(ox, oy, 19) - 0.5) * 14.0;
-          float oLit  = clamp((hValO - hNWO) * 15.0 - (hSEO - hValO) * 9.0, -34.0, 34.0);
-          int regStO = (latHere < -10.0 && lonHere > 110.0) ? 1
-            : ((lonHere >= 98.0 && latHere < 45.0) ? 2
-            : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
-            : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
-            : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
-          vec3 oCol;
-          if (omat == 1) {
-            float wvO = (fbm5 - 0.5) * 14.0;
-            oCol = vec3(32.0 + wvO * 0.5, 82.0 + wvO * 0.8, 122.0 + wvO);
-          } else if (omat == 2) {
-            float tHO = hash2(ox, oy, 719);
-            oCol = (tHO > 0.56 ? vec3(44.0, 82.0, 38.0) : vec3(70.0, 104.0, 52.0)) + vec3(oGr * 0.7);
-          } else if (omat == 3) {
-            oCol = vec3(154.0, 152.0, 146.0) + vec3(oGr * 0.5);
-          } else if (omat == 4) {
-            oCol = vec3(196.0, 192.0, 184.0) + vec3(oGr * 0.5);
-          } else if (omat == 5) {
-            float hRO = hash2(ox >> 1, oy >> 1, 983);
-            oCol = subregionalEraRoofColor(vec2(gx, gy), regStO, hRO > 0.52 ? 1 : 0, uCurYear);
-            oCol += vec3(oGr + oLit, oGr + oLit * 0.94, oGr * 0.85 + oLit * 0.82);
-            if (hNWO > hValO + 0.9 || hNW2O > hValO + 2.2) oCol *= vec3(0.66, 0.66, 0.68);
-          } else {
-            // mat == 6: real OSM urban landuse blocks between real streets (varied pixel-art rooftops + garden trees!)
-            float hBO = hash2(ox, oy, 613);
-            float hRO = hash2(ox, oy, 983);
-            if (hBO < 0.22) {
-              oCol = vec3(48.0, 78.0, 38.0) + vec3(oGr * 0.7);
-            } else {
-              oCol = subregionalEraRoofColor(vec2(gx, gy), regStO, hRO > 0.50 ? 1 : 0, uCurYear);
-              oCol += vec3(oGr + oLit * 0.75, oGr + oLit * 0.70, oGr * 0.85 + oLit * 0.62);
-              if (hNWO > hValO + 1.1 || hNW2O > hValO + 2.4) oCol *= vec3(0.72, 0.72, 0.74);
-            }
-          }
-          float osmVis = smoothstep(140.0, 260.0, uZoom) * smoothstep(1800.0, 1880.0, uCurYear);
-          col = mix(col, clamp(oCol, 0.0, 255.0), osmVis);
         }
       }
     }

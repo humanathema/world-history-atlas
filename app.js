@@ -5758,31 +5758,10 @@ class AtlasApp {
         }
       }
 
-      // Pre-fetch & pre-index visible live z=12 OpenFreeMap real street/building/park/river heightfield tiles (WebGL2 + CPU, Globe + Flat!)
+      // Live OSM tile streaming disabled — cities are synthesized bottom-up from compact v4_dna packets via v4_city_worker.js!
       let activeLiveTiles = [];
-      const liveVis = zNow <= 140 ? 0.0 : Math.min(1.0, (zNow - 140) / 80.0);
-      if (zNow >= 140 && curYear >= 1800 && this.liveOsm) {
-        const [cgxL, cgyL] = this.screenToGrid(W * 0.5, H * 0.5);
-        const [vgx0, vgy0] = this.screenToGrid(0, 0);
-        const [vgx1, vgy1] = this.screenToGrid(W, H);
-        let lon0L, lon1L, lat0L, lat1L;
-        if (Number.isFinite(vgx0) && Number.isFinite(vgx1) && Number.isFinite(vgy0) && Number.isFinite(vgy1)) {
-          lon0L = gGrid.lon0 + Math.min(vgx0, vgx1) * degPerColG;
-          lon1L = gGrid.lon0 + Math.max(vgx0, vgx1) * degPerColG;
-          lat0L = gGrid.lat0 + Math.min(vgy0, vgy1) * degPerRowG;
-          lat1L = gGrid.lat0 + Math.max(vgy0, vgy1) * degPerRowG;
-        } else if (Number.isFinite(cgxL) && Number.isFinite(cgyL)) {
-          const cLonL = gGrid.lon0 + cgxL * degPerColG;
-          const cLatL = gGrid.lat0 + cgyL * degPerRowG;
-          const spanD = Math.min(0.22, 24.0 / Math.max(140, zNow));
-          lon0L = cLonL - spanD; lon1L = cLonL + spanD;
-          lat0L = cLatL - spanD * 0.65; lat1L = cLatL + spanD * 0.65;
-        }
-        if (Number.isFinite(lon0L) && Number.isFinite(lat0L)) {
-          activeLiveTiles = this.liveOsm.getVisibleTiles(lon0L, lat0L, lon1L, lat1L, gGrid, cols, rows, !isMoving);
-        }
-      }
-      this.activeLiveOsmTiles = activeLiveTiles;
+      const liveVis = 0.0;
+      this.activeLiveOsmTiles = [];
 
       // Prepare 840 Low-Res Real-OSM World City Heightfields — only when cities are >= 6px wide on screen (zNow >= 10x) so regional zoom stays 60fps!
       const activeMiniHfs = [];
@@ -6057,9 +6036,23 @@ class AtlasApp {
             ];
           }
         }
-        // Stream & cache exact 160x160 v4 DNA packet (independent of globalH6CityPack, using live gGrid bounds!)
-        if (this.v4DnaIndex && zNow >= 55) {
+        // Stream compact ~7-20 KB v4_dna packet & synthesize crisp 512x512 2.5D heightfield off-thread in v4_city_worker.js!
+        if (this.v4DnaIndex && zNow >= 35) {
           if (!this._v4FieldCache) this._v4FieldCache = new Map();
+          if (!this._v4PendingMeta) this._v4PendingMeta = new Map();
+          if (!this._v4Worker && typeof Worker !== "undefined") {
+            try {
+              this._v4Worker = new Worker("v4_city_worker.js?v=1");
+              this._v4Worker.onmessage = (ev) => {
+                const { id, out, size } = ev.data || {};
+                const pm = this._v4PendingMeta.get(id);
+                this._v4PendingMeta.delete(id);
+                if (!pm || !out) return;
+                this._v4FieldCache.set(id, { id, rgba: new Uint8Array(out), dim: size || 512, fy: pm.fy, gx0: pm.gx0, gx1: pm.gx1, gy0: pm.gy0, gy1: pm.gy1 });
+                this.render();
+              };
+            } catch (_) { this._v4Worker = null; }
+          }
           let bestV4Id = null, bestV4Meta = null, bestV4D = 0.45;
           for (const [cidV4, meta] of Object.entries(this.v4DnaIndex)) {
             if (curYear < (meta.fy ?? -4000)) continue;
@@ -6091,6 +6084,9 @@ class AtlasApp {
               const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
               const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
+              const fyV4 = bestV4Meta.fy ?? -500;
+              const axV4 = this.activeMorphParams ? this.activeMorphParams[0] : 0.42;
+              const grV4 = this.activeMorphParams ? this.activeMorphParams[1] : 0.50;
               fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=2`).then((r) => {
                 if (!r.ok) throw new Error("404");
                 return r.arrayBuffer();
@@ -6099,9 +6095,13 @@ class AtlasApp {
                 return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
               }).then((buf) => {
                 const rgba = new Uint8Array(buf);
-                if (rgba.length === dimV4 * dimV4 * 4) {
-                  this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, dim: dimV4, fy: bestV4Meta.fy ?? -500, gx0, gx1, gy0, gy1 });
-                  this.render();
+                if (rgba.length === dimV4 * dimV4 * 4 && this._v4Worker) {
+                  this._v4PendingMeta.set(bestV4Id, { fy: fyV4, gx0, gx1, gy0, gy1 });
+                  this._v4Worker.postMessage({
+                    id: bestV4Id, rgba: rgba.buffer, dim: dimV4,
+                    lat: bestV4Meta.lat, lon: bestV4Meta.lon,
+                    axisRad: axV4, gridness: grV4, seed: 42,
+                  }, [rgba.buffer]);
                 }
               }).catch(() => {});
             }
@@ -6378,7 +6378,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v329 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v330 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7493,7 +7493,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v329 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v330 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
