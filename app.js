@@ -421,7 +421,7 @@ class AtlasApp {
 
     // Stage 2 (non-blocking): stream polities, nodeMap, rivers, roads, HYDE & substrate right onto the live full-res Earth!
     const loadPhase2 = async () => {
-      const [nmapRes, rleRes, tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes] = await Promise.all([
+      const [nmapRes, rleRes, tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes, polarRes] = await Promise.all([
         this.fetchRetry("data/node_map.bin"),
         this.fetchRetry("data/polity_rle.bin"),
         usedFractalEarth ? Promise.resolve(null) : this.fetchRetry("data/tactile_earth.bin?v=3"),
@@ -433,6 +433,7 @@ class AtlasApp {
         this.fetchRetry("data/corridor_weights.json"),
         this.fetchRetry("data/modern_transport.json?v=2"),
         this.fetchRetry("data/estuary_mouths.json?v=1"),
+        typeof DecompressionStream !== "undefined" ? this.fetchRetry("data/polar_caps.bin.gz?v=1") : Promise.resolve(null),
       ]);
       if (nmapRes && nmapRes.ok) this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
       if (rleRes && rleRes.ok) {
@@ -451,6 +452,12 @@ class AtlasApp {
       if (corrWRes && corrWRes.ok) { const cd = await corrWRes.json(); this.corrWeights = cd.edge_weights || {}; }
       if (modTrRes && modTrRes.ok) this.modernTransport = await modTrRes.json();
       if (estRes && estRes.ok) { const e = await estRes.json(); if (Array.isArray(e)) this.estuaries = e; }
+      if (polarRes && polarRes.ok) {
+        try {
+          const dsP = new DecompressionStream("gzip");
+          this.polarCaps = new Uint8Array(await new Response(polarRes.body.pipeThrough(dsP)).arrayBuffer());
+        } catch (e) { console.warn("polar_caps decode:", e); }
+      }
       this.overlayDirty = true;
       this._satTerrainKey = null;
       this.staticFrameKey = null;
@@ -6286,7 +6293,7 @@ class AtlasApp {
     if (isFastMove) {
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v308 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v309 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7397,7 +7404,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v308 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v309 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)

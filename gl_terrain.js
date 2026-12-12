@@ -87,6 +87,8 @@
   uniform vec4 uMorphCenter;                // (centerGx, centerGy, planType, cbdRadiusG) — 4-byte city plan DNA!
   uniform float uTiltDeg;                   // Discrete 2.5D tilt angle: 90 (top-down), 60, 45, 30 (oblique)
   uniform vec2 uPrehistParams;              // (iceAgeLevel 0..1 at LGM -120m, greenSaharaLevel 0..1 at 10k-5k BCE)
+  uniform sampler2D uPolarTex;              // 3600x452 R8 real Natural Earth Arctic (74.9..90N) + Antarctica (-59.9..-90S)
+  uniform int uHasPolar;
   uniform int uFeatCount;                   // Genuine non-clashing pixel-art monuments & outer-city features (0..8)
   uniform vec4 uFeatPos[8];                 // (gx, gy, rGridX, rGridY)
   uniform vec4 uFeatMeta[8];                // (kindId, rotRad, styleId, eraFlag)
@@ -1417,52 +1419,49 @@
 
     if (gx < -500.0 || gy < -500.0 || gx < 0.0 || gx >= uGridDims.x - 1.0 || gy < 0.0 || gy >= uGridDims.y - 1.0) {
       if (uIsGlobe == 1 && gx >= 0.0 && gx < uGridDims.x - 1.0 && gy > -500.0) {
-        // Seamless 3D-sphere-projected polar cap matching tactile NW-lit pixel-art terrain texture (ZERO flat white pancake or Greenland seam!)
+        // Real Natural Earth 0.1-deg Polar Caps (Northern Greenland fjords, Ellesmere, Svalbard, Franz Josef Land, Severnaya Zemlya & Antarctica!)
         float latP = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / (uGridDims.y - 1.0);
         float lonP = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / (uGridDims.x - 1.0);
         float latR = latP * 0.01745329;
         float lonR = lonP * 0.01745329;
-        // Polar stereographic tangent-plane coordinates (x, y) -> 100% isotropic around both poles
         float pRad = cos(latR) * 20.0;
         float px = pRad * cos(lonR);
         float py = pRad * sin(lonR);
-        float pN1 = sNoise(px, py, 0.55, 41) - 0.5;
-        float pN2 = sNoise(px, py, 1.85, 67) - 0.5;
-        float pN3 = sNoise(px, py, 5.2, 97) - 0.5;
-        float pN4 = sNoise(px, py, 14.0, 131) - 0.5;
-        // NW directional relief matching the rest of the globe's hillshade!
-        float pNW = (sNoise(px - 0.14, py - 0.14, 1.85, 67) - 0.5) + (sNoise(px - 0.06, py - 0.06, 5.2, 97) - 0.5) * 0.55;
-        float pLit = clamp(((pN2 + pN3 * 0.55) - pNW) * 48.0, -24.0, 24.0);
+        float pN1 = sNoise(px, py, 0.85, 41) - 0.5;
+        float pN2 = sNoise(px, py, 2.8, 67) - 0.5;
+        float pN3 = sNoise(px, py, 9.5, 97) - 0.5;
+        float pN4 = sNoise(px, py, 28.0, 131) - 0.5;
+        float pNW = (sNoise(px - 0.09, py - 0.09, 2.8, 67) - 0.5) + (sNoise(px - 0.03, py - 0.03, 9.5, 97) - 0.5) * 0.65;
+        float pLit = clamp(((pN2 + pN3 * 0.65) - pNW) * 56.0, -28.0, 28.0);
 
-        // Northern Greenland continuation (matches southern Greenland's warm ivory icecap + dark rocky coastal rim seamlessly at 74.9N!)
-        float dGr = length(vec2((lonP + 38.0) * 0.052, (latP - 76.2) * 0.142)) + pN1 * 0.34 + pN2 * 0.15 + pN3 * 0.06;
-        bool isGreenland = (latP > 74.5 && dGr < 0.94);
-        // Natural fractured Arctic sea-ice pack & Antarctica (expands slightly during glacials)
-        float iceBoost = clamp(uPrehistParams.x, 0.0, 1.0) * 3.5;
-        float arcEdge = 85.2 - iceBoost + pN1 * 4.2 + pN2 * 1.8 + pN3 * 0.7;
-        bool isArcticIce = (!isGreenland) && (latP > arcEdge);
-        float antEdge = -67.5 + pN1 * 5.2 + pN2 * 2.0 + sin(lonR * 3.0) * 2.4;
-        bool isAntarctica = latP < antEdge;
-
-        if (isGreenland) {
-          float grRim = smoothstep(0.76, 0.94, dGr);
-          vec3 iceCap = vec3(212.0 + pLit * 0.85 + pN4 * 12.0, 208.0 + pLit * 0.80 + pN4 * 11.0, 194.0 + pLit * 0.65 + pN4 * 9.0);
-          vec3 rockRim = vec3(114.0 + pLit * 0.9 + pN3 * 18.0, 110.0 + pLit * 0.85 + pN3 * 16.0, 96.0 + pLit * 0.75 + pN3 * 14.0);
-          outColor = vec4(clamp(mix(iceCap, rockRim, grRim), 0.0, 255.0) / 255.0, 1.0);
+        float pVal = 0.0;
+        if (uHasPolar == 1) {
+          float pu = fract((lonP + 180.0) / 360.0);
+          float pv = (latP >= 74.9)
+            ? (clamp((latP - 74.9) / 15.1, 0.0, 1.0) * (150.0 / 451.0))
+            : ((151.0 + clamp((-59.9 - latP) / 30.1, 0.0, 1.0) * 300.0) / 451.0);
+          pVal = texture(uPolarTex, vec2(pu, pv)).r;
+        }
+        // Real coastal fjord micro-detail matching southern Greenland's exact crisp pixel-art aesthetic!
+        float coastH = pVal + (pN3 * 0.028 + pN4 * 0.014);
+        if (coastH > 0.018) {
+          bool isSouth = latP < 0.0;
+          bool isGrLon = (!isSouth) && (lonP > -74.0 && lonP < -10.0);
+          // Rocky coastal fjord rim transitioning smoothly into warm-ivory icecap interior (exact match to lat <= 74.9N!)
+          float iceIn = isSouth ? smoothstep(0.05, 0.24, pVal) : (isGrLon ? smoothstep(0.07, 0.30, pVal) : smoothstep(0.20, 0.55, pVal));
+          float grain = pN3 * 14.0 + pN4 * 11.0;
+          vec3 rockCol = vec3(132.0 + pLit * 0.95 + grain, 126.0 + pLit * 0.90 + grain * 0.92, 104.0 + pLit * 0.78 + grain * 0.78);
+          vec3 iceCol = isSouth
+            ? vec3(216.0 + pLit * 0.75 + grain * 0.65, 222.0 + pLit * 0.72 + grain * 0.62, 228.0 + pLit * 0.62 + grain * 0.52)
+            : vec3(212.0 + pLit * 0.78 + grain * 0.75, 208.0 + pLit * 0.74 + grain * 0.70, 194.0 + pLit * 0.62 + grain * 0.58);
+          vec3 landC = mix(rockCol, iceCol, iceIn);
+          // Crisp 1px coastal shadow rim on fjord edges
+          if (coastH < 0.042) landC *= vec3(0.76, 0.78, 0.80);
+          outColor = vec4(clamp(landC, 0.0, 255.0) / 255.0, 1.0);
           return;
         }
-        if (isArcticIce || isAntarctica) {
-          float edgeSoft = isAntarctica ? smoothstep(antEdge, antEdge - 1.6, latP) : smoothstep(arcEdge, arcEdge + 1.8, latP);
-          vec3 seaBg = vec3(22.0, 46.0, 78.0);
-          vec3 packCol = isAntarctica
-            ? vec3(214.0 + pLit * 0.9 + pN4 * 12.0, 220.0 + pLit * 0.85 + pN4 * 11.0, 224.0 + pLit * 0.7 + pN4 * 9.0)
-            : vec3(196.0 + pLit * 0.9 + pN3 * 16.0 + pN4 * 12.0, 208.0 + pLit * 0.85 + pN3 * 15.0 + pN4 * 11.0, 218.0 + pLit * 0.75 + pN3 * 12.0);
-          // Subtle dark leads / cracks in sea ice matching our tactile pixel grain
-          if (!isAntarctica && pN3 < -0.28) packCol = mix(packCol, vec3(74.0, 108.0, 138.0), 0.45);
-          outColor = vec4(clamp(mix(seaBg, packCol, clamp(edgeSoft * 1.15, 0.25, 1.0)), 0.0, 255.0) / 255.0, 1.0);
-          return;
-        }
-        float wv = pN2 * 6.0 + pN3 * 3.0;
+        // Clean deep Arctic / Southern Ocean (no fake white pancake at North Pole!)
+        float wv = pN2 * 5.0 + pN3 * 3.0;
         outColor = vec4(clamp(vec3(20.0 + wv, 44.0 + wv, 76.0 + wv), 0.0, 255.0) / 255.0, 1.0);
         return;
       }
@@ -2498,6 +2497,7 @@
         "uMetroHfTex", "uHasMetroHf", "uMetroBounds", "uMetroDims", "uMetroParams",
         "uCoreHfTex", "uHasCoreHf", "uCoreBounds", "uCoreDims", "uCoreParams",
         "uMetroDensTex", "uHasMetroDens", "uMetroDensBounds", "uMetroDensFy", "uMetroPop", "uMorphParams", "uMorphCenter", "uTiltDeg", "uPrehistParams",
+        "uPolarTex", "uHasPolar",
         "uFeatCount", "uFeatPos", "uFeatMeta"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
@@ -2514,7 +2514,9 @@
       this.texMetroHf = this._mkTex(gl.NEAREST);
       this.texCoreHf = this._mkTex(gl.NEAREST);
       this.texMetroDens = this._mkTex(gl.LINEAR);
+      this.texPolar = this._mkTex(gl.LINEAR);
       this.texProjMesh = this._mkTex(gl.NEAREST);
+      this.uploadedPolar = false;
 
       // 256x256x6 RGBA8 Calibrated Urban Fabric Atlas Texture2DArray
       this.texFabricArr = gl.createTexture();
@@ -2786,6 +2788,13 @@
       bind2D(10, this.texRoadSdf, u.uRoadSdfTex);
       bind2D(11, this.texPolityColor, u.uPolityColorTex);
       bind2D(12, this.texMetroDens, u.uMetroDensTex);
+      if (!this.uploadedPolar && app.polarCaps && app.polarCaps.length === 3600 * 452) {
+        gl.bindTexture(gl.TEXTURE_2D, this.texPolar);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 3600, 452, 0, gl.RED, gl.UNSIGNED_BYTE, app.polarCaps);
+        this.uploadedPolar = true;
+      }
+      bind2D(13, this.texPolar, u.uPolarTex);
+      gl.uniform1i(u.uHasPolar, this.uploadedPolar ? 1 : 0);
 
       gl.activeTexture(gl.TEXTURE5);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texFabricArr);
