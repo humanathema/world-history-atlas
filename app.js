@@ -5330,9 +5330,10 @@ class AtlasApp {
         traceMeander(mx, my, x1, y1, (seed * 2 + 2) & 65535, depth - 1);
       };
 
-      // Clip Pass 2 coarse regional rivers cleanly outside loaded OSM metro_hf & city_hf interiors
-      // so mismatched coarse river stripes NEVER double-draw over real OSM rivers (Tiber in Rome, Thames in London, etc.)!
-      const hasRivClip = (loadedMetros.length > 0 || loadedCores.length > 0) && z >= 20;
+      // Clip Pass 2 coarse regional rivers cleanly outside loaded OSM metro_hf, city_hf & v4_dna interiors
+      // so mismatched coarse river stripes NEVER double-draw over real OSM rivers (Manawatu, Tiber, Thames, etc.)!
+      const v4Riv = (this.activeV4Field && this.activeV4Field.rgba && z >= 50) ? this.activeV4Field : null;
+      const hasRivClip = (loadedMetros.length > 0 || loadedCores.length > 0 || !!v4Riv) && z >= 20;
       if (hasRivClip) {
         ctx.save();
         ctx.beginPath();
@@ -5357,6 +5358,10 @@ class AtlasApp {
         for (let ci = 0; ci < loadedCores.length; ci++) {
           const lc = loadedCores[ci], cm = lc.cm;
           addCutQuad(cm.gx0 + lc.padX, cm.gy0 + lc.padY, cm.gx1 - lc.padX, cm.gy1 - lc.padY);
+        }
+        if (v4Riv) {
+          const px4 = (v4Riv.gx1 - v4Riv.gx0) * 0.03, py4 = (v4Riv.gy1 - v4Riv.gy0) * 0.03;
+          addCutQuad(v4Riv.gx0 + px4, v4Riv.gy0 + py4, v4Riv.gx1 - px4, v4Riv.gy1 - py4);
         }
         ctx.clip("evenodd");
       }
