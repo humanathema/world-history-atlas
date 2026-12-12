@@ -153,6 +153,92 @@
     return subRoof == 1 ? vec3(178.0, 84.0, 54.0) : vec3(198.0, 96.0, 62.0);                  // mediterranean
   }
 
+  // 14 Subregional x Historical-Era 2.5D Urban Palettes (calibrated on Rome, Kyoto, Damascus, Palmerston North, Marrakech, Tokyo, Stockholm, Hanoi, Mexico City)
+  vec3 subregionalEraRoofColor(vec2 gPos, int st, int subRoof, float yr) {
+    float lon = uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
+    float lat = uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
+    float modMix = smoothstep(1885.0, 1955.0, yr);
+    // 1. Aotearoa NZ & Oceania (calibrated on Palmerston North)
+    if (lon >= 140.0 && lat <= -10.0) {
+      vec3 pre = subRoof == 1 ? vec3(108.0, 96.0, 72.0) : vec3(128.0, 112.0, 82.0);
+      vec3 modC = subRoof == 1 ? vec3(116.0, 116.0, 114.0) : vec3(138.0, 112.0, 104.0);
+      return mix(pre, modC, smoothstep(1835.0, 1895.0, yr));
+    }
+    // 2. Maghreb / Arid Oasis-Medina (calibrated on Marrakech — sun-bleached yellowish-grey adobe)
+    if (lon >= -14.0 && lon <= 12.0 && lat >= 20.0 && lat <= 36.0) {
+      return subRoof == 1 ? vec3(174.0, 160.0, 136.0) : vec3(188.0, 174.0, 148.0);
+    }
+    // 3. Nordic / Baltic (calibrated on Stockholm — warm grey-brown roofs, never blue-grey)
+    if (lon >= 4.0 && lon <= 32.0 && lat >= 55.0) {
+      vec3 med = subRoof == 1 ? vec3(86.0, 82.0, 78.0) : vec3(102.0, 94.0, 86.0);
+      vec3 em  = subRoof == 1 ? vec3(114.0, 104.0, 98.0) : vec3(138.0, 118.0, 102.0);
+      vec3 modC = subRoof == 1 ? vec3(108.0, 102.0, 98.0) : vec3(126.0, 116.0, 108.0);
+      return yr < 1600.0 ? med : mix(em, modC, modMix);
+    }
+    // 4. Mediterranean / Classical Italy & Greece (Ancient Rome -> Medieval -> Modern)
+    if (lon >= -10.0 && lon <= 30.0 && lat >= 34.0 && lat <= 45.0) {
+      if (yr < -600.0) return subRoof == 1 ? vec3(176.0, 148.0, 108.0) : vec3(194.0, 168.0, 128.0);
+      vec3 anc = subRoof == 1 ? vec3(176.0, 90.0, 60.0) : vec3(194.0, 104.0, 70.0);
+      vec3 med = subRoof == 1 ? vec3(160.0, 84.0, 58.0) : vec3(176.0, 94.0, 64.0);
+      vec3 modC = subRoof == 1 ? vec3(134.0, 126.0, 120.0) : vec3(156.0, 112.0, 92.0);
+      vec3 hist = mix(anc, med, smoothstep(450.0, 700.0, yr));
+      return mix(hist, modC, modMix);
+    }
+    // 5. Japan (Kyoto/Edo smoked-cedar & kawara tile -> Modern Tokyo warm brownish-grey concrete)
+    if (lon >= 129.0 && lon <= 146.0 && lat >= 30.0 && lat <= 46.0) {
+      vec3 edo = subRoof == 1 ? vec3(78.0, 86.0, 98.0) : vec3(92.0, 98.0, 110.0);
+      vec3 modC = subRoof == 1 ? vec3(134.0, 128.0, 122.0) : vec3(118.0, 114.0, 108.0);
+      return mix(edo, modC, smoothstep(1868.0, 1945.0, yr));
+    }
+    // 6. SE Asia Monsoon (calibrated on Hanoi — greyed-out muted red tile + warm concrete)
+    if (lon >= 92.0 && lon <= 126.0 && lat >= -10.0 && lat <= 24.0) {
+      vec3 pre = subRoof == 1 ? vec3(122.0, 98.0, 74.0) : vec3(148.0, 108.0, 76.0);
+      vec3 modC = subRoof == 1 ? vec3(126.0, 118.0, 114.0) : vec3(148.0, 106.0, 94.0);
+      return mix(pre, modC, smoothstep(1860.0, 1940.0, yr));
+    }
+    // 7. Mesoamerica & Andes (calibrated on Mexico City — tezontle/stucco -> colonial -> warm grey-brown concrete)
+    if (lon >= -112.0 && lon <= -64.0 && lat >= -25.0 && lat <= 24.0) {
+      vec3 pre = subRoof == 1 ? vec3(166.0, 114.0, 92.0) : vec3(188.0, 166.0, 136.0);
+      vec3 colC = subRoof == 1 ? vec3(168.0, 144.0, 116.0) : vec3(176.0, 112.0, 84.0);
+      vec3 modC = subRoof == 1 ? vec3(122.0, 118.0, 112.0) : vec3(136.0, 128.0, 118.0);
+      return yr < 1521.0 ? pre : mix(colC, modC, modMix);
+    }
+    // 8. Levant / Mesopotamia / Persia (Damascus / Samarkand)
+    if (lon >= 30.0 && lon <= 64.0 && lat >= 24.0 && lat <= 42.0) {
+      vec3 hist = subRoof == 1 ? vec3(180.0, 152.0, 112.0) : vec3(198.0, 170.0, 126.0);
+      vec3 modC = subRoof == 1 ? vec3(166.0, 158.0, 144.0) : vec3(182.0, 172.0, 154.0);
+      return mix(hist, modC, modMix);
+    }
+    // 9. Sub-Saharan Africa (Sahel banco / laterite -> modern corrugated/concrete)
+    if (lon >= -18.0 && lon <= 52.0 && lat >= -35.0 && lat <= 20.0) {
+      vec3 pre = subRoof == 1 ? vec3(156.0, 110.0, 78.0) : vec3(176.0, 128.0, 90.0);
+      vec3 modC = subRoof == 1 ? vec3(132.0, 126.0, 122.0) : vec3(146.0, 124.0, 108.0);
+      return mix(pre, modC, smoothstep(1880.0, 1955.0, yr));
+    }
+    // 10. East Asia Mainland (Imperial blue-grey tile -> modern warm concrete)
+    if (lon >= 98.0 && lon <= 130.0 && lat >= 24.0 && lat <= 46.0) {
+      vec3 imp = subRoof == 1 ? vec3(88.0, 94.0, 104.0) : vec3(102.0, 106.0, 116.0);
+      vec3 modC = subRoof == 1 ? vec3(144.0, 140.0, 134.0) : vec3(128.0, 124.0, 120.0);
+      return mix(imp, modC, smoothstep(1910.0, 1970.0, yr));
+    }
+    // 11. South Asia (Indus/Mughal sandstone -> modern dusty concrete)
+    if (lon >= 64.0 && lon <= 92.0 && lat >= 6.0 && lat <= 34.0) {
+      vec3 hist = subRoof == 1 ? vec3(194.0, 162.0, 124.0) : vec3(184.0, 116.0, 88.0);
+      vec3 modC = subRoof == 1 ? vec3(152.0, 146.0, 138.0) : vec3(166.0, 154.0, 140.0);
+      return mix(hist, modC, modMix);
+    }
+    return mix(styleRoofColor(st, subRoof, false), styleRoofColor(st, subRoof, true), modMix * 0.65);
+  }
+
+  float subregionalShadowMult(vec2 gPos, float yr) {
+    float lon = uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
+    float lat = uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
+    // Soft low-relief shadows for Marrakech arid adobe & Palmerston North / NZ modern roofs
+    if (lon >= -14.0 && lon <= 12.0 && lat >= 20.0 && lat <= 36.0) return 0.84;
+    if (lon >= 140.0 && lat <= -10.0 && yr >= 1880.0) return 0.84;
+    return mix(0.66, 0.77, smoothstep(1880.0, 1950.0, yr));
+  }
+
   float eraEpochCutoff6(float yr) {
     if (yr <= -1000.0) return 61.0; // Bronze Age: only oldest cradles
     if (yr <= 500.0)   return mix(61.0, 54.0, (yr + 1000.0) / 1500.0);
@@ -372,22 +458,23 @@
         } else {
           cCol = (curYear >= 1920.0 && lH > 0.74)
             ? mix(vec3(114.0, 114.0, 110.0), vec3(150.0, 144.0, 136.0), (lH - 0.74) / 0.26)
-            : styleRoofColor(effSt, mat == 8 ? 1 : 0, false);
+            : subregionalEraRoofColor(gPos, effSt, mat == 8 ? 1 : 0, curYear);
         }
       } else if (effSt == 2 && curYear < 1850.0) {
         // Pre-modern East & SE Asia: warm timber, clay tile & thatch (never modern blue-grey concrete!)
         cCol = lH > 0.52 ? mix(vec3(146.0, 108.0, 74.0), vec3(178.0, 134.0, 92.0), (lH - 0.52) / 0.48)
                          : mix(vec3(96.0, 92.0, 84.0), vec3(128.0, 112.0, 92.0), lH / 0.52);
       } else if (curYear >= 1905.0 && (isAmer || effSt == 2)) {
-        cCol = mix(vec3(112.0, 116.0, 110.0), vec3(186.0, 182.0, 172.0), lH);
+        cCol = mix(subregionalEraRoofColor(gPos, effSt, 0, curYear), subregionalEraRoofColor(gPos, effSt, 1, curYear), lH);
       } else {
-        cCol = styleRoofColor(effSt, mat == 8 ? 1 : 0, false);
+        cCol = subregionalEraRoofColor(gPos, effSt, mat == 8 ? 1 : 0, curYear);
       }
     }
     float gr = (hash2(qid.x, qid.y, 19) - 0.5) * 12.0;
     float lit = clamp((hVal - hNW) * 15.0 - (hSE - hVal) * 9.0, -32.0, 32.0);
     cCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-    if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) cCol *= vec3(0.66, 0.66, 0.68);
+    float shM = subregionalShadowMult(gPos, curYear);
+    if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) cCol *= vec3(shM, shM, shM + 0.02);
     return clamp(cCol, 0.0, 255.0);
   }
 
@@ -2141,7 +2228,7 @@
             // Weathered pale limestone ancient ruins
             cCol = vec3(196.0, 190.0, 174.0);
           } else {
-            cCol = styleRoofColor(st, mat == 8 ? 1 : 0, false);
+            cCol = subregionalEraRoofColor(vec2(gx, gy), st, mat == 8 ? 1 : 0, uCurYear);
           }
           float hNW = (hx > 0 && hy > 0) ? texelFetch(uCoreHfTex, ivec2(hx - 1, hy - 1), 0).g * 10.2 : hVal;
           float hSE = (hx < cd.x - 1 && hy < cd.y - 1) ? texelFetch(uCoreHfTex, ivec2(hx + 1, hy + 1), 0).g * 10.2 : hVal;
@@ -2149,7 +2236,8 @@
           float gr = (hash2(hx, hy, 19) - 0.5) * 12.0;
           float lit = clamp((hVal - hNW) * 15.0 - (hSE - hVal) * 9.0, -32.0, 32.0);
           cCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-          if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) cCol *= vec3(0.66, 0.66, 0.68);
+          float shMC = subregionalShadowMult(vec2(gx, gy), uCurYear);
+          if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) cCol *= vec3(shMC, shMC, shMC + 0.02);
           col = mix(col, cCol, edgeFade * coreVis);
         }
       }

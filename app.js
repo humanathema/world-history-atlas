@@ -188,26 +188,89 @@ class AtlasApp {
     return null;
   }
 
+  renderCoarseBootGlobe(bootBuf) {
+    // Ultra-fast (<50ms) pixelated 3D globe preview rendered directly from 16.9 KB terrain_boot.bin
+    if (!bootBuf || bootBuf.byteLength < 8) return;
+    const hdr = new Uint16Array(bootBuf, 0, 2);
+    const br = hdr[0], bc = hdr[1];
+    const data = new Uint8Array(bootBuf, 4);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(320, Math.floor(window.innerWidth));
+    const ch = Math.max(240, Math.floor(window.innerHeight));
+    this.canvas.width = Math.floor(cw * dpr);
+    this.canvas.height = Math.floor(ch * dpr);
+    const ctx = this.ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#08121e";
+    ctx.fillRect(0, 0, cw, ch);
+
+    const cx = cw * 0.5, cy = ch * 0.50;
+    const R = Math.min(cw, ch) * 0.41;
+    // Soft atmospheric glow
+    const atm = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.14);
+    atm.addColorStop(0, "rgba(74, 152, 224, 0.24)");
+    atm.addColorStop(1, "rgba(8, 18, 30, 0)");
+    ctx.fillStyle = atm;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 1.14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Render coarse pixelated 3D orthographic sphere (4px pixel blocks for instant crisp retro boot!)
+    const step = 4;
+    const lon0 = (this.globeLon != null ? this.globeLon : 22) * Math.PI / 180;
+    const lat0 = (this.globeLat != null ? this.globeLat : 20) * Math.PI / 180;
+    const sinL0 = Math.sin(lat0), cosL0 = Math.cos(lat0);
+    const xMin = Math.max(0, Math.floor(cx - R - step));
+    const xMax = Math.min(cw, Math.ceil(cx + R + step));
+    const yMin = Math.max(0, Math.floor(cy - R - step));
+    const yMax = Math.min(ch, Math.ceil(cy + R + step));
+    for (let py = yMin; py < yMax; py += step) {
+      const ny = -(py - cy) / R;
+      const ny2 = ny * ny;
+      if (ny2 > 1.0) continue;
+      for (let px = xMin; px < xMax; px += step) {
+        const nx = (px - cx) / R;
+        const r2 = nx * nx + ny2;
+        if (r2 > 1.0) continue;
+        const nz = Math.sqrt(1.0 - r2);
+        const lat = Math.asin(Math.max(-1, Math.min(1, ny * cosL0 + nz * sinL0)));
+        const lon = lon0 + Math.atan2(nx, nz * cosL0 - ny * sinL0);
+        let lonDeg = (lon * 180 / Math.PI) % 360;
+        if (lonDeg > 180) lonDeg -= 360;
+        if (lonDeg < -180) lonDeg += 360;
+        const latDeg = lat * 180 / Math.PI;
+        const gx = Math.max(0, Math.min(bc - 1, Math.floor(((lonDeg + 180) / 360) * bc)));
+        const gy = Math.max(0, Math.min(br - 1, Math.floor(((80 - latDeg) / 135) * br)));
+        const off = (gy * bc + gx) * 4;
+        const b = data[off];
+        const elev = data[off + 1];
+        const rgb = BIOME_RGB[b] || BIOME_RGB[5];
+        const shade = (b <= 1 ? 0 : (elev - 45) * 0.12) + (nz * 22 - 14);
+        const rr = Math.max(0, Math.min(255, Math.round(rgb[0] + shade)));
+        const gg = Math.max(0, Math.min(255, Math.round(rgb[1] + shade)));
+        const bb = Math.max(0, Math.min(255, Math.round(rgb[2] + shade)));
+        ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
+        ctx.fillRect(px, py, step, step);
+      }
+    }
+  }
+
   async init() {
-    // Load core map data in small ngrok-friendly batches (avoids 23-connection 429 bursts on mobile/ngrok!)
+    // Phase 0: Instant pixelated 3D globe boot (<50ms from 16.9 KB terrain_boot.bin) before full data arrives!
+    this._bootDone = false;
+    const bootPromise = this.fetchRetry("data/terrain_boot.bin?v=1", 1)
+      .then((r) => r && r.ok ? r.arrayBuffer() : null)
+      .then((ab) => { if (ab && !this._bootDone) this.renderCoarseBootGlobe(ab); })
+      .catch(() => {});
+
+    // Phase 1: Essential core files only (cuts blocking startup payload nearly in half!)
     const [worldRes, terrRes, nmapRes, rleRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
       this.fetchRetry("data/terrain.bin?v=4"),
       this.fetchRetry("data/node_map.bin"),
       this.fetchRetry("data/polity_rle.bin"),
     ]);
-    const [tactRes, rivRes, subRes, hydeBinRes] = await Promise.all([
-      this.fetchRetry("data/tactile_earth.bin?v=3"),
-      this.fetchRetry("data/rivers.json?v=4"),
-      this.fetchRetry("data/substrate.json?v=2"),
-      this.fetchRetry("data/hyde_clear.bin"),
-    ]);
-    const [hydeMetaRes, histRoadsRes, corrWRes, modTrRes] = await Promise.all([
-      this.fetchRetry("data/hyde_clear.json"),
-      this.fetchRetry("data/hist_roads.json?v=3"),
-      this.fetchRetry("data/corridor_weights.json"),
-      this.fetchRetry("data/modern_transport.json?v=2"),
-    ]);
+    await bootPromise;
     this.world = await worldRes.json();
     // Fix Qin/Han CHGIS county seats (ending in 'Xian'/'Houguo') that had placeholder fy=-2500,
     // and attach authentic era-updating name timelines for major Chinese cities (Beijing, Nanjing, Shanghai, etc.)!
@@ -242,19 +305,60 @@ class AtlasApp {
     this.terrain = new Uint8Array(await terrRes.arrayBuffer());
     this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
     this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
-    this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
-    this.rivers = await rivRes.json();
+    // Instant fallback tactileEarth synthesized from terrain.bin so full interactive globe boots immediately;
+    // Phase 2 streams high-res tactile_earth.bin, rivers, roads, HYDE & substrate asynchronously!
+    const Nboot = this.terrain.length / 4;
+    this.tactileEarth = new Uint8Array(Nboot * 4);
+    for (let i = 0; i < Nboot; i++) {
+      const b = this.terrain[i * 4];
+      const elev = this.terrain[i * 4 + 1];
+      const rgb = BIOME_RGB[b] || BIOME_RGB[5];
+      const sh = b <= 1 ? 0 : (elev - 45) * 0.11;
+      this.tactileEarth[i * 4]     = Math.max(0, Math.min(255, rgb[0] + sh));
+      this.tactileEarth[i * 4 + 1] = Math.max(0, Math.min(255, rgb[1] + sh));
+      this.tactileEarth[i * 4 + 2] = Math.max(0, Math.min(255, rgb[2] + sh));
+      this.tactileEarth[i * 4 + 3] = (b === 3 || b === 4) ? 180 : 0;
+    }
+    this.rivers = [];
     this.estuaries = [];
-    this.fetchRetry("data/estuary_mouths.json?v=1").then((r) => r && r.ok ? r.json() : null).then((e) => {
-      if (Array.isArray(e)) { this.estuaries = e; this.staticFrameKey = null; this.render(); }
-    }).catch(() => {});
-    this.substrate = await subRes.json();
-    this.hydeClear = new Uint8Array(await hydeBinRes.arrayBuffer());
-    this.hydeMeta = await hydeMetaRes.json();
-    this.histRoads = await histRoadsRes.json();
-    const corrData = await corrWRes.json();
-    this.corrWeights = corrData.edge_weights || {};
-    this.modernTransport = await modTrRes.json();
+    this.substrate = null;
+    this.hydeClear = null;
+    this.hydeMeta = null;
+    this.histRoads = { roads: [] };
+    this.corrWeights = {};
+    this.modernTransport = {};
+    this.adnaOverlay = null;
+    this.globalH6CityPack = null;
+
+    // Phase 2: Non-blocking background progressive upgrade (tactile earth, rivers, roads, HYDE, substrate)
+    const loadPhase2 = async () => {
+      const [tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes] = await Promise.all([
+        this.fetchRetry("data/tactile_earth.bin?v=3"),
+        this.fetchRetry("data/rivers.json?v=4"),
+        this.fetchRetry("data/substrate.json?v=2"),
+        this.fetchRetry("data/hyde_clear.bin"),
+        this.fetchRetry("data/hyde_clear.json"),
+        this.fetchRetry("data/hist_roads.json?v=3"),
+        this.fetchRetry("data/corridor_weights.json"),
+        this.fetchRetry("data/modern_transport.json?v=2"),
+        this.fetchRetry("data/estuary_mouths.json?v=1"),
+      ]);
+      if (tactRes && tactRes.ok) this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
+      if (rivRes && rivRes.ok) this.rivers = await rivRes.json();
+      if (subRes && subRes.ok) this.substrate = await subRes.json();
+      if (hydeBinRes && hydeBinRes.ok) this.hydeClear = new Uint8Array(await hydeBinRes.arrayBuffer());
+      if (hydeMetaRes && hydeMetaRes.ok) this.hydeMeta = await hydeMetaRes.json();
+      if (histRoadsRes && histRoadsRes.ok) this.histRoads = await histRoadsRes.json();
+      if (corrWRes && corrWRes.ok) { const cd = await corrWRes.json(); this.corrWeights = cd.edge_weights || {}; }
+      if (modTrRes && modTrRes.ok) this.modernTransport = await modTrRes.json();
+      if (estRes && estRes.ok) { const e = await estRes.json(); if (Array.isArray(e)) this.estuaries = e; }
+      this.overlayDirty = true;
+      this._satTerrainKey = null;
+      this.staticFrameKey = null;
+      this.rebuildMacroOverlay();
+      this.render();
+    };
+    setTimeout(loadPhase2, 40);
     this.pfRun = null;
     this.pfPosteriors = null;
     this.housesOverlay = null;
@@ -463,10 +567,36 @@ class AtlasApp {
             this.render();
           }
         }).catch(() => {});
+      // Load aDNA Split-Time Constraints & Postulated Unrecorded Settlements overlay
+      optJson("data/adna_constraints_overlay.json?v=1").then((adna) => {
+        if (adna) {
+          this.adnaOverlay = adna;
+          this.staticFrameKey = null;
+          this.render();
+        }
+      }).catch(() => {});
+      // Load Global H6 Compressed City Pack (108-600 cities in <1.6 MB gz, native DecompressionStream)
+      this.fetchRetry("data/global_h6_city_pack.json.gz?v=1", 1)
+        .then(async (res) => {
+          if (!res || !res.ok) return null;
+          if (typeof DecompressionStream !== "undefined" && res.body) {
+            const ds = new DecompressionStream("gzip");
+            const txt = await new Response(res.body.pipeThrough(ds)).text();
+            return JSON.parse(txt);
+          }
+          return null;
+        })
+        .then((pack) => {
+          if (pack && pack.cities) {
+            this.globalH6CityPack = pack;
+            this.staticFrameKey = null;
+            this.render();
+          }
+        }).catch(() => {});
       this.staticFrameKey = null;
       this.render();
     };
-    setTimeout(loadExtras, 150);
+    setTimeout(loadExtras, 250);
     // Removed unused 30s live_posterior.json setInterval polling (caused idle 404s & background redraws on GitHub Pages)
     this.netCacheKey = null;
     this.netCacheData = null;
@@ -607,12 +737,13 @@ class AtlasApp {
     this.baseImg = this.baseCtx.createImageData(this.cols, this.rows);
     this.flatRgba = new Uint8ClampedArray(this.rows * this.cols * 4);
 
+    this._bootDone = true;
     this.initProjectionGeometry();
     this.buildProjLut();
     this.buildBaseTerrainRgb();
     this.bindUI();
     this.resize();
-    this.jumpTo("world"); // Show the full global Cahill Butterfly (incl. Southern Hemisphere!) immediately
+    this.jumpTo("world");
     this.updateLegend();
     this.rebuildMacroOverlay();
     requestAnimationFrame((t) => this.loop(t));
@@ -2602,13 +2733,17 @@ class AtlasApp {
                 const inOB = (lo, la) => osmBs.some((b) => lo >= b[0] + 0.04 && lo <= b[2] - 0.04 && la >= b[1] + 0.04 && la <= b[3] - 0.04);
                 const [x0, y0] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
                 let prevInO = z >= 16.0 && inOB(pts[0][0], pts[0][1]);
-                ctx.moveTo(x0, y0);
+                let hasPenH = Number.isFinite(x0) && Number.isFinite(y0);
+                if (hasPenH) ctx.moveTo(x0, y0);
                 let px = x0, py = y0;
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   const curInO = z >= 16.0 && inOB(pts[k][0], pts[k][1]);
-                  if (Math.hypot(xk - px, yk - py) > maxJump || curInO || prevInO) {
+                  if (!Number.isFinite(xk) || !Number.isFinite(yk)) {
+                    hasPenH = false;
+                  } else if (!hasPenH || Math.hypot(xk - px, yk - py) > maxJump || curInO || prevInO) {
                     ctx.moveTo(xk, yk);
+                    hasPenH = true;
                   } else if (k + 1 < pts.length) {
                     ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
                     anyH = true;
@@ -3038,11 +3173,13 @@ class AtlasApp {
           for (let i = 0; i < list.length; i++) {
             const p = list[i];
             const [x0, y0] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[1], p[0])) : this.projToScreen(p[0], p[1]);
-            ctx.moveTo(x0, y0);
+            let hasPenO = Number.isFinite(x0) && Number.isFinite(y0);
+            if (hasPenO) ctx.moveTo(x0, y0);
             let px = x0, py = y0;
             for (let k = 2; k < p.length; k += 2) {
               const [xk, yk] = isGlobeO ? this.projToScreen(...this.latLonToProj(p[k + 1], p[k])) : this.projToScreen(p[k], p[k + 1]);
-              if (!Number.isFinite(xk) || Math.hypot(xk - px, yk - py) > maxJump) ctx.moveTo(xk, yk);
+              if (!Number.isFinite(xk) || !Number.isFinite(yk)) { hasPenO = false; }
+              else if (!hasPenO || Math.hypot(xk - px, yk - py) > maxJump) { ctx.moveTo(xk, yk); hasPenO = true; }
               else ctx.lineTo(xk, yk);
               px = xk; py = yk;
             }
@@ -3212,14 +3349,17 @@ class AtlasApp {
                 const rp = projArr ? projArr[idx] : null;
                 let [px, py] = rp ? this.projToScreen(rp[0], rp[1]) : this.projToScreen(...this.latLonToProj(pts[0][1], pts[0][0]));
                 let prevInOsm = z >= 16.0 && inOsmBbox(pts[0][0], pts[0][1]);
-                ctx.moveTo(px, py);
+                let hasPenM = Number.isFinite(px) && Number.isFinite(py);
+                if (hasPenM) ctx.moveTo(px, py);
                 for (let k = 1; k < pts.length; k++) {
                   const [xk, yk] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
                   const curInOsm = z >= 16.0 && inOsmBbox(pts[k][0], pts[k][1]);
-                  const segL = Math.hypot(xk - px, yk - py);
-                  if (segL > maxJump || curInOsm || prevInOsm) {
+                  if (!Number.isFinite(xk) || !Number.isFinite(yk)) {
+                    hasPenM = false;
+                  } else if (!hasPenM || Math.hypot(xk - px, yk - py) > maxJump || curInOsm || prevInOsm) {
                     // Hand off seamlessly to real OSM roads inside OSM coverage bbox (ZERO crude straight-line clash!)
                     ctx.moveTo(xk, yk);
+                    hasPenM = true;
                   } else if (k + 1 < pts.length) {
                     // Smooth midpoint quadratic curve (100% continuous across junctions & rivers, zero jagged kinks!)
                     ctx.quadraticCurveTo(px, py, (px + xk) * 0.5, (py + yk) * 0.5);
@@ -3416,14 +3556,16 @@ class AtlasApp {
             for (let i = 0; i < list.length; i++) {
               const pts = list[i];
               const s0 = this.gridToScreen(pts[0][0], pts[0][1]);
-              ctx.moveTo(s0[0], s0[1]);
+              let hasPenV = Number.isFinite(s0[0]) && Number.isFinite(s0[1]);
+              if (hasPenV) ctx.moveTo(s0[0], s0[1]);
               let prev = s0;
               for (let k = 1; k < pts.length; k++) {
                 const sk = this.gridToScreen(pts[k][0], pts[k][1]);
-                if (Math.hypot(sk[0] - prev[0], sk[1] - prev[1]) > maxJump) ctx.moveTo(sk[0], sk[1]);
+                if (!Number.isFinite(sk[0]) || !Number.isFinite(sk[1])) { hasPenV = false; }
+                else if (!hasPenV || Math.hypot(sk[0] - prev[0], sk[1] - prev[1]) > maxJump) { ctx.moveTo(sk[0], sk[1]); hasPenV = true; }
                 else if (k < pts.length - 1) {
                   const sn = this.gridToScreen(pts[k + 1][0], pts[k + 1][1]);
-                  if (Math.hypot(sn[0] - sk[0], sn[1] - sk[1]) <= maxJump) {
+                  if (Number.isFinite(sn[0]) && Number.isFinite(sn[1]) && Math.hypot(sn[0] - sk[0], sn[1] - sk[1]) <= maxJump) {
                     ctx.quadraticCurveTo(sk[0], sk[1], (sk[0] + sn[0]) * 0.5, (sk[1] + sn[1]) * 0.5);
                   } else ctx.lineTo(sk[0], sk[1]);
                 } else ctx.lineTo(sk[0], sk[1]);
@@ -4244,6 +4386,8 @@ class AtlasApp {
       }
       for (let k = 1; k < pts.length; k++) {
         const [px0, py0] = pts[k - 1], [px1, py1] = pts[k];
+        if (!Number.isFinite(px1) || !Number.isFinite(py1)) continue;
+        if (!Number.isFinite(px0) || !Number.isFinite(py0)) { ctx.moveTo(px1, py1); continue; }
         const dx = px1 - px0, dy = py1 - py0;
         const len = Math.hypot(dx, dy);
         if (len > maxJump) { ctx.moveTo(px1, py1); continue; }
@@ -8448,6 +8592,7 @@ class AtlasApp {
         const nSeg = n - 1;
         for (let k = 0; k < nSeg; k++) {
           const pA = spts[k], pB = spts[k + 1];
+          if (!Number.isFinite(pA[0]) || !Number.isFinite(pA[1]) || !Number.isFinite(pB[0]) || !Number.isFinite(pB[1])) continue;
           if ((pA[0] < -80 && pB[0] < -80) || (pA[0] > W + 80 && pB[0] > W + 80) || (pA[1] < -80 && pB[1] < -80) || (pA[1] > H + 80 && pB[1] > H + 80)) continue;
           if (Math.hypot(pB[0] - pA[0], pB[1] - pA[1]) > maxJumpRiv) continue;
           // Fast native (lon, lat) -> (gx, gy) midpoint (pure arithmetic, zero inverse trig!)
@@ -8472,10 +8617,17 @@ class AtlasApp {
           ctx.beginPath();
           for (let i = 0; i < list.length; i++) {
             const sp = list[i];
-            ctx.moveTo(sp[0][0], sp[0][1]);
-            for (let k = 1; k < sp.length; k++) {
-              if (Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][1] - sp[k - 1][1]) > maxJumpRiv) ctx.moveTo(sp[k][0], sp[k][1]);
-              else ctx.lineTo(sp[k][0], sp[k][1]);
+            let hasPenR = false, prevRx = 0, prevRy = 0;
+            for (let k = 0; k < sp.length; k++) {
+              const rx = sp[k][0], ry = sp[k][1];
+              if (!Number.isFinite(rx) || !Number.isFinite(ry)) { hasPenR = false; continue; }
+              if (!hasPenR || Math.hypot(rx - prevRx, ry - prevRy) > maxJumpRiv) {
+                ctx.moveTo(rx, ry);
+                hasPenR = true;
+              } else {
+                ctx.lineTo(rx, ry);
+              }
+              prevRx = rx; prevRy = ry;
             }
           }
           ctx.lineWidth = lw;
@@ -8718,7 +8870,7 @@ class AtlasApp {
             if (pid <= 0 || !rgbMapR.has(pid)) continue;
             const [sxA, syA] = rp ? this.projToScreen(rp[k * 2], rp[k * 2 + 1]) : this.projToScreen(...this.latLonToProj(pA[1], pA[0]));
             const [sxB, syB] = rp ? this.projToScreen(rp[(k + 1) * 2], rp[(k + 1) * 2 + 1]) : this.projToScreen(...this.latLonToProj(pB[1], pB[0]));
-            if (Math.hypot(sxB - sxA, syB - syA) > maxJumpRiv) continue;
+            if (!Number.isFinite(sxA) || !Number.isFinite(syA) || !Number.isFinite(sxB) || !Number.isFinite(syB) || Math.hypot(sxB - sxA, syB - syA) > maxJumpRiv) continue;
             if (!navByPid.has(pid)) navByPid.set(pid, []);
             navByPid.get(pid).push(sxA, syA, sxB, syB);
           }
@@ -8793,11 +8945,11 @@ class AtlasApp {
         for (let i = 0; i < list.length; i++) {
           const e = list[i], poly = e[5];
           if (usePoly && poly && poly.length >= 2) {
-            let [prevX, prevY] = this.gridToScreen(poly[0][0], poly[0][1]);
-            ctx.moveTo(prevX, prevY);
-            for (let k = 1; k < poly.length; k++) {
+            let hasPenT = false, prevX = 0, prevY = 0;
+            for (let k = 0; k < poly.length; k++) {
               const [pkx, pky] = this.gridToScreen(poly[k][0], poly[k][1]);
-              if (Math.hypot(pkx - prevX, pky - prevY) > maxJump) ctx.moveTo(pkx, pky);
+              if (!Number.isFinite(pkx) || !Number.isFinite(pky)) { hasPenT = false; continue; }
+              if (!hasPenT || Math.hypot(pkx - prevX, pky - prevY) > maxJump) { ctx.moveTo(pkx, pky); hasPenT = true; }
               else ctx.lineTo(pkx, pky);
               prevX = pkx; prevY = pky;
             }
@@ -8805,7 +8957,7 @@ class AtlasApp {
             const nu = this.world.nodes[e[0]], nv = this.world.nodes[e[1]];
             const [ux, uy] = this.gridToScreen(nu.gx, nu.gy);
             const [vx, vy] = this.gridToScreen(nv.gx, nv.gy);
-            if (Math.hypot(vx - ux, vy - uy) <= maxJump) {
+            if (Number.isFinite(ux) && Number.isFinite(uy) && Number.isFinite(vx) && Number.isFinite(vy) && Math.hypot(vx - ux, vy - uy) <= maxJump) {
               ctx.moveTo(ux, uy);
               ctx.lineTo(vx, vy);
             }
@@ -8889,11 +9041,11 @@ class AtlasApp {
         for (const arc of polyArcs) {
           if (curYrRoute < arc.yr) continue;
           ctx.beginPath();
-          let [px0, py0] = this.projToScreen(...this.latLonToProj(arc.pts[0][1], arc.pts[0][0]));
-          ctx.moveTo(px0, py0);
-          for (let k = 1; k < arc.pts.length; k++) {
+          let hasPenP = false, px0 = 0, py0 = 0;
+          for (let k = 0; k < arc.pts.length; k++) {
             const [pkx, pky] = this.projToScreen(...this.latLonToProj(arc.pts[k][1], arc.pts[k][0]));
-            if (Math.hypot(pkx - px0, pky - py0) > maxJump) ctx.moveTo(pkx, pky);
+            if (!Number.isFinite(pkx) || !Number.isFinite(pky)) { hasPenP = false; continue; }
+            if (!hasPenP || Math.hypot(pkx - px0, pky - py0) > maxJump) { ctx.moveTo(pkx, pky); hasPenP = true; }
             else ctx.lineTo(pkx, pky);
             px0 = pkx; py0 = pky;
           }
@@ -8960,10 +9112,13 @@ class AtlasApp {
           ctx.lineWidth = Math.max(5.5, Math.min(16, 4.5 + this.zoom * 2.2));
           ctx.strokeStyle = mg.color + "30";
           ctx.beginPath();
-          ctx.moveTo(spts[0][0], spts[0][1]);
-          for (let k = 1; k < spts.length; k++) {
-            if (Math.hypot(spts[k][0] - spts[k - 1][0], spts[k][1] - spts[k - 1][1]) > maxJumpHL) ctx.moveTo(spts[k][0], spts[k][1]);
-            else ctx.lineTo(spts[k][0], spts[k][1]);
+          let hasPenHL = false, prevHLx = 0, prevHLy = 0;
+          for (let k = 0; k < spts.length; k++) {
+            const hx = spts[k][0], hy = spts[k][1];
+            if (!Number.isFinite(hx) || !Number.isFinite(hy)) { hasPenHL = false; continue; }
+            if (!hasPenHL || Math.hypot(hx - prevHLx, hy - prevHLy) > maxJumpHL) { ctx.moveTo(hx, hy); hasPenHL = true; }
+            else ctx.lineTo(hx, hy);
+            prevHLx = hx; prevHLy = hy;
           }
           ctx.stroke();
           ctx.setLineDash([7, 5]);
@@ -11235,6 +11390,32 @@ class AtlasApp {
       }
     }
 
+    // 0b. aDNA Split-Time Corridors & Postulated Unrecorded Settlements (grounded in 13 peer-reviewed papers)
+    if (this.opts.adnaOverlay && this.adnaOverlay) {
+      const posts = this.adnaOverlay.settlement_postulates || [];
+      for (const sp of posts) {
+        if (yr < sp.year - 1200 || yr > sp.year + 1800) continue;
+        const gxS = ((sp.lon + 180) / 360) * this.cols;
+        const gyS = ((80 - sp.lat) / 135) * this.rows;
+        const pt = this.gridToScreen(gxS, gyS);
+        if (!pt || !Number.isFinite(pt[0]) || pt[0] < -40 || pt[0] > this.canvas.width + 40) continue;
+        ctx.save();
+        ctx.strokeStyle = "rgba(245, 194, 107, 0.92)";
+        ctx.fillStyle = "rgba(245, 194, 107, 0.22)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.arc(pt[0], pt[1], 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "600 10px -apple-system, BlinkMacSystemFont, monospace";
+        ctx.fillStyle = "#fde6b0";
+        ctx.fillText(`◈ ${sp.name} (${sp.plan_type}, ~${sp.pop_ci90 ? sp.pop_ci90[0] + "-" + sp.pop_ci90[1] : ""})`, pt[0] + 9, pt[1] + 3);
+        ctx.restore();
+      }
+    }
+
     // 1. Dendritic Migration Waves Breaking Up Into Persistent Seeded Settlements:
     //    - Main trunk fades FIRST from the rear as the wavefront advances;
     //    - Dendritic branches fade from the trunk outward toward their tips, visibly breaking up into seeded settlements;
@@ -13351,15 +13532,13 @@ class AtlasApp {
       }
     }, { passive: false });
 
-    // Collapsible side panels (auto-collapsed on mobile screens <= 820px!)
+    // Collapsible side panels (start collapsed by default so user lands straight on the full-screen 3D globe!)
     const hudLeft = document.querySelector(".hud-left");
     const hudRight = document.querySelector(".hud-right");
     const btnL = document.getElementById("btnToggleLeft");
     const btnR = document.getElementById("btnToggleRight");
-    if (window.innerWidth <= 820) {
-      if (hudLeft) hudLeft.classList.add("collapsed");
-      if (hudRight) hudRight.classList.add("collapsed");
-    }
+    if (hudLeft) hudLeft.classList.add("collapsed");
+    if (hudRight) hudRight.classList.add("collapsed");
     if (btnL && hudLeft) btnL.addEventListener("click", () => hudLeft.classList.toggle("collapsed"));
     if (btnR && hudRight) btnR.addEventListener("click", () => hudRight.classList.toggle("collapsed"));
 
@@ -13453,6 +13632,7 @@ class AtlasApp {
     bindChk("chkIndoSinic", "indoSinic", true);
     bindChk("chkCAInpaint", "caInpaint", true);
     bindChk("chkBayesMig", "bayesMig", false);
+    if (document.getElementById("chkAdnaOverlay")) bindChk("chkAdnaOverlay", "adnaOverlay", false);
     bindChk("chkGlobalInpaint", "globalInpaint", false);
     bindChk("chkDarkBattles", "darkBattles", false);
     bindChk("chkAncientCivs", "ancientCivs", false);

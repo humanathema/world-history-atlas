@@ -51,8 +51,8 @@
       </div>
     </header>
 
-    <!-- Left Controls Panel -->
-    <aside class="hud-left">
+    <!-- Left Controls Panel (collapsed at startup so globe opens full-screen immediately) -->
+    <aside class="hud-left collapsed">
       <div class="panel-title">MAP LAYERS</div>
       <label class="toggle"><input type="checkbox" id="chkPolities" checked /> <span>Empires &amp; Polities</span></label>
       <div style="margin:2px 0 6px 2px;">
@@ -103,6 +103,7 @@
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
           <label class="toggle"><input type="checkbox" id="chkCAInpaint" checked /> <span>Central Asia Estimates</span></label>
           <label class="toggle"><input type="checkbox" id="chkBayesMig" checked /> <span>Bayesian Migrations (22 Waves)</span></label>
+          <label class="toggle"><input type="checkbox" id="chkAdnaOverlay" /> <span>aDNA Split-Time &amp; Settlements</span></label>
           <label class="toggle"><input type="checkbox" id="chkGlobalInpaint" /> <span>Global In-Painting &amp; Peoples</span></label>
           <label class="toggle"><input type="checkbox" id="chkDarkBattles" /> <span>Dark-Window Battles</span></label>
           <label class="toggle"><input type="checkbox" id="chkAncientCivs" /> <span>Enigmatic Civilizations</span></label>
@@ -127,8 +128,8 @@
       </details>
     </aside>
 
-    <!-- Right Inspector Panel -->
-    <aside class="hud-right" id="inspector">
+    <!-- Right Inspector Panel (collapsed at startup so globe opens full-screen immediately) -->
+    <aside class="hud-right collapsed" id="inspector">
       <div class="panel-title">POLITIES IN VIEW</div>
       <div id="polityLegend" class="pol-legend" style="max-height:175px;overflow-y:auto;"></div>
       <div class="panel-sep"></div>
@@ -165,8 +166,8 @@
   </div>
 
   <script src="osm_tile_engine.js?v=3"></script>
-  <script src="gl_terrain.js?v=62"></script>
+  <script src="gl_terrain.js?v=63"></script>
   <script src="chronicle.js?v=3"></script>
-  <script src="app.js?v=278"></script>
+  <script src="app.js?v=279"></script>
 </body>
 </html>
