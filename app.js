@@ -6061,45 +6061,52 @@ class AtlasApp {
               bestH6.water_frac > 0.08 ? 1.0 : this.activeMorphParams[3],
             ];
           }
-          // Stream & cache exact 160x160 v4 DNA packet (R=urban, G=park_tree, B=bitmask[art|rail|comm|shingle|water|local], A=red_roof)
-          if (this.v4DnaIndex && zNow >= 55) {
-            if (!this._v4FieldCache) this._v4FieldCache = new Map();
-            let bestV4Id = null, bestV4Meta = null, bestV4D = 0.45;
-            for (const [cidV4, meta] of Object.entries(this.v4DnaIndex)) {
-              if (curYear < (meta.fy ?? -4000)) continue;
-              const dLa = Math.abs(mLat - meta.lat);
-              if (dLa > bestV4D) continue;
-              const dLo = Math.abs(((mLon - meta.lon + 540) % 360) - 180);
-              const dd = Math.hypot(dLa, dLo);
-              if (dd < bestV4D) { bestV4D = dd; bestV4Id = cidV4; bestV4Meta = meta; }
-            }
-            if (bestV4Id && bestV4Meta) {
-              const cached = this._v4FieldCache.get(bestV4Id);
-              if (cached && cached.rgba) {
-                this.activeV4Field = cached;
-              } else if (!cached) {
-                this._v4FieldCache.set(bestV4Id, { loading: true });
-                fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=1`).then((r) => {
-                  if (!r.ok) throw new Error("404");
-                  return r.arrayBuffer();
-                }).then((gzBuf) => {
-                  const ds = new DecompressionStream("gzip");
-                  return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
-                }).then((buf) => {
-                  const rgba = new Uint8Array(buf);
-                  if (rgba.length === 160 * 160 * 4) {
-                    this._v4FieldCache.set(bestV4Id, {
-                      id: bestV4Id,
-                      rgba,
-                      gx0: bestV4Meta.gx0,
-                      gx1: bestV4Meta.gx1,
-                      gy0: bestV4Meta.gy0,
-                      gy1: bestV4Meta.gy1,
-                    });
-                    this.render();
-                  }
-                }).catch(() => {});
-              }
+        }
+        // Stream & cache exact 160x160 v4 DNA packet (independent of globalH6CityPack, using live gGrid bounds!)
+        if (this.v4DnaIndex && zNow >= 55) {
+          if (!this._v4FieldCache) this._v4FieldCache = new Map();
+          let bestV4Id = null, bestV4Meta = null, bestV4D = 0.45;
+          for (const [cidV4, meta] of Object.entries(this.v4DnaIndex)) {
+            if (curYear < (meta.fy ?? -4000)) continue;
+            const dLa = Math.abs(mLat - meta.lat);
+            if (dLa > bestV4D) continue;
+            const dLo = Math.abs(((mLon - meta.lon + 540) % 360) - 180);
+            const dd = Math.hypot(dLa, dLo);
+            if (dd < bestV4D) { bestV4D = dd; bestV4Id = cidV4; bestV4Meta = meta; }
+          }
+          if (bestV4Id && bestV4Meta) {
+            const cached = this._v4FieldCache.get(bestV4Id);
+            if (cached && cached.rgba) {
+              this.activeV4Field = cached;
+            } else if (!cached) {
+              this._v4FieldCache.set(bestV4Id, { loading: true });
+              // Exact Slippy Map Web Mercator z=14, radius=1 (3x3 tile) bounds projected onto the LIVE gGrid!
+              const n14 = 16384;
+              const latRad = bestV4Meta.lat * Math.PI / 180;
+              const tx = Math.floor((bestV4Meta.lon + 180) / 360 * n14);
+              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n14);
+              const t2lon = (x) => (x / n14) * 360 - 180;
+              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n14))) * 180 / Math.PI;
+              const lon0W = t2lon(tx - 1), lon1W = t2lon(tx + 2);
+              const latNW = t2lat(ty - 1), latSW = t2lat(ty + 2);
+              const gx0 = (lon0W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gx1 = (lon1W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
+              const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
+              const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
+              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=1`).then((r) => {
+                if (!r.ok) throw new Error("404");
+                return r.arrayBuffer();
+              }).then((gzBuf) => {
+                const ds = new DecompressionStream("gzip");
+                return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+              }).then((buf) => {
+                const rgba = new Uint8Array(buf);
+                if (rgba.length === 160 * 160 * 4) {
+                  this._v4FieldCache.set(bestV4Id, { id: bestV4Id, rgba, gx0, gx1, gy0, gy1 });
+                  this.render();
+                }
+              }).catch(() => {});
             }
           }
         }
