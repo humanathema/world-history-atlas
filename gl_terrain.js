@@ -343,19 +343,27 @@
 
     float zoomBlend = smoothstep(140.0, 380.0, uZoom);
     // Use REAL 3D recursive L-system Hallé-Oldeman tree atlas driven by Beck et al. (2023) Köppen-Geiger climate zones!
+    // FIXED physical world scale (tFreq = 680.0 -> ~18-24m real canopy crown; trees GROW as you zoom in instead of shrinking!)
     if (uHasFractalFlora == 1) {
       vec4 fpMeta = sampleFractalParams(vec2(gx, gy));
       int cladeId = clamp(int(floor(fpMeta.r * 255.0 + 0.5)), 0, 7);
-      float tFreq = clamp(uZoom * 0.095, 110.0, 2200.0);
-      vec4 treeS = sampleLSystemCanopy(vec2(gx, gy), cladeId, tFreq);
+      float tFreq = 680.0;
+      vec4 treeS  = sampleLSystemCanopy(vec2(gx, gy), cladeId, tFreq);
+      // Real SE cast shadow from NW neighbor tree height!
+      vec4 treeNW = sampleLSystemCanopy(vec2(gx, gy) - vec2(0.28 / tFreq, 0.28 / tFreq), cladeId, tFreq);
+      vec3 floorCol = mix(baseCol * 0.72, vec3(28.0, 46.0, 22.0), 0.55);
+      if (treeNW.a > 0.12) floorCol *= 0.54;
       vec3 microCol;
-      if (treeS.a > 0.05) {
-        microCol = treeS.rgb + vec3(shade * 0.14);
+      if (treeS.a > 0.08) {
+        // Crisp sunlit branching L-system crown + self-occlusion from taller NW canopy
+        microCol = treeS.rgb * 1.12 + vec3(shade * 0.16);
+        if (treeNW.a > treeS.a + 0.16) microCol *= 0.68;
       } else {
-        // Shaded forest floor understory with subtle canopy-cast shadow
-        microCol = mix(baseCol * 0.78, origFCol * 0.72, 0.55);
+        microCol = floorCol;
       }
-      return clamp(mix(origFCol, microCol, zoomBlend * 0.88), 0.0, 255.0);
+      // Smooth macro-to-micro blend: textured canopy at 140-600x -> full crisp 64x64 L-system trees at >= 800x
+      float microBlend = smoothstep(160.0, 900.0, uZoom);
+      return clamp(mix(origFCol, microCol, microBlend * 0.96), 0.0, 255.0);
     }
 
     vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
@@ -1291,16 +1299,15 @@
     }
     float hPx = clamp((eBi - 14.0) / 185.0 + peakSculpt, 0.0, 1.15) * clamp((land - 0.35) / 0.45, 0.0, 1.0) * mtnLiftPx;
 
-    // True 3D L-System Tree Canopy Extrusion in 2.5D tilt (reads real 3D height from Alpha channel of flora_lsystem_atlas!)
+    // True 3D L-System Tree Canopy Extrusion in 2.5D tilt (fixed physical world scale tFreq = 680.0 matching shadeFloraCanopy25D!)
     if (uHasFractalFlora == 1 && uZoom >= 140.0 && bldgLiftPx > 0.5) {
       float fPotH = texelFetch(uTactileTex, c0, 0).a;
       if (fPotH > 0.28) {
         vec4 fpT = sampleFractalParams(gc);
         int cidH = clamp(int(floor(fpT.r * 255.0 + 0.5)), 0, 7);
-        float tFreqH = clamp(uZoom * 0.095, 110.0, 2200.0);
-        vec4 trS = sampleLSystemCanopy(gc, cidH, tFreqH);
-        if (trS.a > 0.12) {
-          hPx = max(hPx, trS.a * bldgLiftPx * 0.46);
+        vec4 trS = sampleLSystemCanopy(gc, cidH, 680.0);
+        if (trS.a > 0.10) {
+          hPx = max(hPx, trS.a * bldgLiftPx * 0.65);
         }
       }
     }
@@ -2703,7 +2710,7 @@
 
       const u = this.u;
       gl.uniform2f(u.uRes, rW, rH);
-      gl.uniform1f(u.uPixStep, isFastMove ? 1.0 : (W > 2200 ? 3.0 : 2.0));
+      gl.uniform1f(u.uPixStep, isFastMove ? 1.0 : (app.zoom >= 1200.0 ? 1.0 : (W > 2200 ? 3.0 : 2.0)));
       // Keep uZoom at true app.zoom during fast motion so detail tier NEVER pops/flashes to low-zoom grey blobs while panning!
       gl.uniform1f(u.uZoom, app.zoom);
       gl.uniform1f(u.uCurYear, curYear);
