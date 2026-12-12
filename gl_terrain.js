@@ -2226,8 +2226,23 @@
       }
     }
 
-    // Suppress competing uUrbanEpoch ring inside active 190m metro_density packs (fixes speckled collar around Paris/London/Rome!)
-    if (!handledByMetroDens && !(inMetroDens && mdEdgeFade > 0.35) && uHasUrbanEpoch == 1) {
+    // Standalone 593-city real v4 DNA renderer (runs directly on land inside exact Web Mercator bounds — ZERO bloated uUrbanEpoch sprawl!)
+    if (!handledByMetroDens && uHasV4Field == 1 && uZoom >= 40.0) {
+      vec2 uv4S = (vec2(gx, gy) - uV4FieldBounds.xy) * uV4FieldBounds.zw;
+      if (uv4S.x > 0.0 && uv4S.x < 1.0 && uv4S.y > 0.0 && uv4S.y < 1.0) {
+        bool isOceaniaV = (latHere < -10.0 && lonHere > 110.0);
+        int regStV = isOceaniaV ? 1
+          : ((lonHere >= 98.0 && latHere < 45.0) ? 2
+          : ((latHere < 38.0 && lonHere >= -12.0 && lonHere <= 66.0) ? 3
+          : ((lonHere >= 66.0 && lonHere < 98.0 && latHere < 35.0) ? 4
+          : ((latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0) ? 0 : 1))));
+        bool isAmerV = (lonHere < -30.0) || isOceaniaV;
+        col = evalV4TrendsCity(vec2(gx, gy), 0.85, regStV, isAmerV, uCurYear, uZoom, fbm1, fbm2, fbm3, col);
+      }
+    }
+
+    // Legacy uUrbanEpoch procedural city blobs DISABLED (eliminates all old oversized procedural cities everywhere!)
+    if (false && !handledByMetroDens && !(inMetroDens && mdEdgeFade > 0.35) && uHasUrbanEpoch == 1) {
       int cols4 = cols * 4, rows4 = rows * 4;
       float ugx = gx * 4.0, ugy = gy * 4.0;
       int ux0 = int(floor(ugx)), uy0 = int(floor(ugy));
