@@ -1035,9 +1035,9 @@
         dnaComm    = ((bits & 4)  != 0) && (v4W > 0.10);
         dnaShingle = ((bits & 8)  != 0) && (v4W > 0.10);
         dnaLocalSt = ((bits & 32) != 0) && (v4W > 0.10);
-        urbanF    = mix(urbanF, d4.r, v4W * 0.90);
-        parkTreeF = mix(parkTreeF, d4.g, v4W * 0.92);
-        redProb   = mix(redProb, clamp(d4.a, 0.12, 0.72), v4W * 0.85);
+        urbanF    = d4.r;
+        parkTreeF = d4.g;
+        redProb   = clamp(d4.a, 0.12, 0.72);
       }
     }
 
@@ -1090,18 +1090,18 @@
     if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
     if (dnaRail) col = vec3(88.0, 78.0, 68.0);
 
-    // 4. Crisp solid CBD / commercial / industrial warehouse silver-white footprints (clean & cohesive at ALL zooms!)
+    // 4. Subtle calibrated CBD / commercial roofs (toned down from glaring 212 white blobs!)
     float H = 0.0;
     if (isComm && !dnaArt && !dnaRail) {
-      vec3 cBase = vec3(198.0, 200.0, 198.0) + vec3((fbm3 - 0.5) * 16.0);
+      vec3 cBase = vec3(166.0, 168.0, 166.0) + vec3((fbm3 - 0.5) * 14.0);
       if (microVis > 0.10) {
         vec2 cLotP = qPos * (480.0 * blkM);
         vec2 clf = fract(cLotP);
         ivec2 clid = ivec2(floor(cLotP));
         float chId = hash2(clid.x, clid.y, 1129);
         vec3 cMic = (clf.x > 0.08 && clf.x < 0.94 && clf.y > 0.08 && clf.y < 0.94)
-          ? ((chId > 0.48) ? vec3(212.0, 214.0, 212.0) : vec3(190.0, 192.0, 190.0))
-          : vec3(132.0, 134.0, 130.0);
+          ? ((chId > 0.48) ? vec3(178.0, 180.0, 178.0) : vec3(156.0, 158.0, 156.0))
+          : vec3(124.0, 126.0, 122.0);
         cBase = mix(cBase, cMic, microVis);
       }
       col = cBase;
