@@ -1050,10 +1050,10 @@
     vec2 qPos = (floor(uvM * qFreq) + 0.5) / qFreq;
     ivec2 qid = ivec2(floor(uvM * qFreq));
 
-    // 1. Exact v4 base ground medium + real parks (NEVER let urbanF wipe out real OSM parks!)
+    // 1. Exact v4 base ground medium + real parks (ONLY real v4 DNA commercial footprints — ZERO fake white sNoise cow-spots!)
     float parkF = clamp(parkTreeF * 1.35, 0.0, 1.0);
     bool isRealPark = (v4W > 0.10) && (parkTreeF > 0.34) && !dnaComm && !dnaArt && !dnaRail;
-    bool isComm = dnaComm || (v4W < 0.10 && curYear >= 1900.0 && urbanF > 0.90 && sNoise(qPos.x * 160.0, qPos.y * 160.0, 1.0, 811) > 0.72 && parkF < 0.20);
+    bool isComm = dnaComm;
 
     // Anti-aliased micro-detail blend: at 150x-450x (1 px = 30-90m), show cohesive tapestry (ZERO salt-and-pepper static!);
     // resolve individual 17m house roofs & tree tufts smoothly as zoom increases past 450x!
@@ -1084,8 +1084,8 @@
     float t3W = clamp(0.55 * uPixStep / max(zoom / (220.0 * blkM), 1.0), 0.028, 0.068);
     bool onT3 = dnaLocalSt || ((microVis > 0.15) && (t3F.x < t3W || t3F.y < t3W) && (urbanF > 0.42) && !isRealPark && !isComm);
 
-    if (onT3)    col = mix(col, vec3(106.0, 108.0, 104.0), dnaLocalSt ? 0.52 : (0.38 * microVis));
-    if (onT2)    col = mix(col, vec3(122.0, 122.0, 118.0), 0.52);
+    if (onT3)    col = mix(col, vec3(106.0, 108.0, 104.0), dnaLocalSt ? 0.52 : (0.34 * microVis));
+    if (onT2)    col = mix(col, vec3(120.0, 120.0, 116.0), 0.36);
     if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
     if (dnaRail) col = vec3(88.0, 78.0, 68.0);
 
@@ -1302,7 +1302,7 @@
       float octFreq = 48.0 * exp2(clamp(floor(log2(targetFreq / 48.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
       bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.20, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.13)) < 0.85);
-      bool isCommQ = !isParisQ && (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
+      bool isCommQ = false;
       vec3 hfCol = shadeProcHeightfield(gPos, isParisQ ? 0.24 : dAng, freqS, uPot, regSt, isAmer, isParisQ, isCommQ, curYear);
       float fringeFade = smoothstep(0.02, 0.28, uPot);
       return mix(bgCol, hfCol, (clamp(0.84 + uPot * 0.14, 0.0, 0.96) * fpVis + 0.22 * (1.0 - fpVis)) * fringeFade);
