@@ -395,7 +395,7 @@ class AtlasApp {
 
     // Stage 2 (non-blocking, ~2.4 MB total): stream gzipped core polities, rivers, roads, HYDE & migrations in ONE batched redraw!
     const loadPhase2 = async () => {
-      const [nmapBuf, rleBuf, tactRes, riv, sub, hydeBuf, hydeMeta, histRoads, corrW, modTr, est, polarBuf, bme, phn, pms, mpm, mpb] = await Promise.all([
+      const [nmapBuf, rleBuf, tactRes, riv, sub, hydeBuf, hydeMeta, histRoads, corrW, modTr, est, polarBuf, bme, phn, pms, mpm, mpb, paleo] = await Promise.all([
         fetchBinGz("data/node_map.bin.gz?v=1", "data/node_map.bin"),
         fetchBinGz("data/polity_rle.bin.gz?v=1", "data/polity_rle.bin"),
         usedFractalEarth ? Promise.resolve(null) : this.fetchRetry("data/tactile_earth.bin?v=3"),
@@ -408,12 +408,14 @@ class AtlasApp {
         optJson("data/modern_transport.json?v=2"),
         optJson("data/estuary_mouths.json?v=1"),
         fetchBinGz("data/polar_caps.bin.gz?v=1", null),
-        optJson("data/bayesian_migrations_ensemble.json?v=7"),
+        optJson("data/bayesian_migrations_ensemble.json?v=8"),
         optJson("data/prehistory_network.json?v=1"),
         optJson("data/persistent_migration_substrates.json?v=2"),
         optJson("data/migration_polities_meta.json?v=2"),
         fetchBinGz("data/migration_polities_rle.bin.gz?v=2", "data/migration_polities_rle.bin?v=2"),
+        optJson("data/paleoclimate_300k.json?v=1"),
       ]);
+      if (paleo) this.paleo300k = paleo;
       if (nmapBuf) this.nodeMap = new Uint16Array(nmapBuf);
       if (rleBuf) {
         this.polityRle = new Uint16Array(rleBuf);
@@ -5113,7 +5115,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v331 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v332 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -6093,7 +6095,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v331 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v332 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -6195,44 +6197,20 @@ class AtlasApp {
   // Real ground-truth OSM historic street layout anchored directly onto the fractal pixel-art fabric (ZERO city plate!)
 
   getPrehistParams(yr) {
-    if (yr >= -3000) return [0.0, 0.0];
-    // Full 300,000-year MIS 8–1 Orbital Paleoclimate Curve:
-    // 1. Global Ice Volume & Sea-Level (-120m shelves at 1.0) calibrated to Lisiecki & Raymo (2005) LR04 + Lambeck et al. (2014)
-    const ICE_KNOTS = [
-      [-300000, 0.25], [-260000, 0.78], [-240000, 0.18], [-220000, 0.55],
-      [-200000, 0.22], [-140000, 0.94], [-125000, 0.00], [-110000, 0.42],
-      [-100000, 0.25], [ -88000, 0.48], [ -80000, 0.32], [ -65000, 0.78],
-      [ -45000, 0.58], [ -21000, 1.00], [ -14500, 0.62], [ -11500, 0.34],
-      [  -7500, 0.00], [  -3000, 0.00],
-    ];
-    let ice = 0.0;
-    if (yr <= ICE_KNOTS[0][0]) ice = ICE_KNOTS[0][1];
-    else {
-      for (let i = 1; i < ICE_KNOTS.length; i++) {
-        if (yr <= ICE_KNOTS[i][0]) {
-          const [y0, v0] = ICE_KNOTS[i - 1], [y1, v1] = ICE_KNOTS[i];
-          ice = v0 + (v1 - v0) * ((yr - y0) / (y1 - y0));
-          break;
-        }
-      }
+    if (yr >= -1000) return [0.0, 0.0];
+    // Interpolate 1-kyr empirical geophysical series:
+    // 1. Lisiecki & Raymo (2005) LR04 57-core benthic d18O stack -> global ice volume [0..1]
+    // 2. Berger & Loutre (1991) 30°N June insolation (NOAA NCEI) -> North African/Arabian monsoon [0..1]
+    const p = this.paleo300k;
+    if (p && p.ice_0_300ka && p.monsoon_0_300ka) {
+      const ka = Math.max(0.0, Math.min(300.0, (1950.0 - yr) / 1000.0));
+      const k0 = Math.min(299, Math.floor(ka));
+      const f = ka - k0;
+      const ice = p.ice_0_300ka[k0] * (1.0 - f) + p.ice_0_300ka[k0 + 1] * f;
+      const sah = p.monsoon_0_300ka[k0] * (1.0 - f) + p.monsoon_0_300ka[k0 + 1] * f;
+      return [Math.max(0, Math.min(1, ice)), Math.max(0, Math.min(1, sah))];
     }
-    // 2. Green Sahara & Green Arabia Humid Windows (Mediterranean Sapropels S1–S9; Beyer et al. 2021 / Timmermann et al. 2022)
-    //    [peakYear, halfWidthYears, peakAmplitude]
-    const HUMID_WINDOWS = [
-      [-288000, 7500, 0.75], [-240000, 8000, 0.85], [-217000, 7500, 0.82],
-      [-195000, 7500, 0.80], [-175000, 6500, 0.68], [-125000, 9000, 1.00], // MIS 5e Eemian (S5)
-      [-105000, 7000, 0.82], [ -82000, 6500, 0.76], [ -55000, 6500, 0.48], // MIS 5c, 5a, MIS 3
-      [  -8000, 4200, 0.95],                                               // Holocene AHP (S1)
-    ];
-    let sah = 0.0;
-    for (const [pk, hw, amp] of HUMID_WINDOWS) {
-      const d = Math.abs(yr - pk);
-      if (d < hw) {
-        const u = 1.0 - d / hw;
-        sah = Math.max(sah, amp * u * u * (3.0 - 2.0 * u));
-      }
-    }
-    return [Math.max(0, Math.min(1, ice)), Math.max(0, Math.min(1, sah))];
+    return [0.0, 0.0];
   }
 
   drawPrehistoryWaves(ctx, W, H) {
