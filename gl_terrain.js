@@ -2191,21 +2191,20 @@
       vec2 gRotU = vec2(gx * cMu - gy * sMu, gx * sMu + gy * cMu);
       vec2 corU  = gRotU * 4.8 + vec2(fbm1 - 0.5, fbm2 - 0.5) * 0.18;
       float dCorU = min(abs(fract(corU.x) - 0.5), abs(fract(corU.y) - 0.5));
-      // Scale corridor pull & bead noise by city size so small/mid towns stay compact & accurate!
+      // Scale corridor pull & bead noise by city size (non-negative corPull so corridors NEVER punch green pasture holes inside regional cities!)
       float townScale = clamp((epBi - 6.0) / 22.0, 0.25, 1.0);
-      float corPull = (exp(-dCorU * 9.5) * 7.5 - 1.6) * townScale;
+      float corPull = (exp(-dCorU * 9.5) * 4.2) * townScale;
 
-      float rdGrav = (uCurYear >= 1820.0) ? ((rdBi - 0.45) * 9.5 * townScale + corPull) : ((rdBi - 0.35) * 5.0 * townScale + corPull * 0.30);
-      float valleyBoost = (anisoBi > 0.22 && ridgeH < 0.24) ? ((0.24 - ridgeH) * 18.0 * anisoBi) : 0.0;
-      float ridgeSup = ridgeH * 18.0;
-      float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * (11.5 * townScale) + (fbm3 - 0.5) * 2.4;
+      float rdGrav = (uCurYear >= 1820.0) ? ((rdBi - 0.35) * 6.5 * townScale + corPull) : ((rdBi - 0.35) * 4.5 * townScale + corPull * 0.30);
+      float valleyBoost = (anisoBi > 0.22 && ridgeH < 0.24) ? ((0.24 - ridgeH) * 14.0 * anisoBi) : 0.0;
+      float ridgeSup = ridgeH * 14.0;
+      float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.48) * (7.5 * townScale) + (fbm3 - 0.5) * 2.0;
 
-      // Strict real-city threshold (epBi > 28.0 & effEraCut >= 34.0): wipes out smeared grey rural fuzz over northern France/Belgium/Germany!
-      float effEraCut = max(eraCut, 34.0);
-      if (epBi > 28.0 && epOrg >= effEraCut) {
-        float uPot = clamp((epOrg - effEraCut) / 16.0, 0.0, 1.0);
-        // Core lock so dense downtowns (Manhattan/London/Paris/Rome/Nanchang) stay solid & unmistakable
-        if (epBi >= 28.0) uPot = max(uPot, clamp((epBi - 22.0) / 14.0, 0.58, 0.96));
+      // Clean real-city threshold (epBi > 22.0 & effEraCut >= 28.0): zero rural France smear (p90=20), while regional towns (Palmy/Feilding/Bath) stay solid!
+      float effEraCut = max(eraCut, 28.0);
+      if (epBi > 22.0 && epOrg >= effEraCut) {
+        float uPot = clamp((epOrg - effEraCut) / 14.0, 0.0, 1.0);
+        if (epBi >= 24.0) uPot = max(uPot, clamp((epBi - 20.0) / 14.0, 0.52, 0.96));
 
         bool isOceania = (latHere < -10.0 && lonHere > 110.0);
         int regSt = isOceania ? 1
