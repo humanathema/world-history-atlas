@@ -1563,6 +1563,9 @@
       ((gx - uCoreBounds.x) * uCoreBounds.z >= 0.0 && (gx - uCoreBounds.x) * uCoreBounds.z <= 1.0 &&
        (gy - uCoreBounds.y) * uCoreBounds.w >= 0.0 && (gy - uCoreBounds.y) * uCoreBounds.w <= 1.0);
 
+    // Suppress isolated 1-texel dark salt-lake speckles on high snowy mountain plateaus (Himalayas/Tibet)
+    if (elevBi > 105.0 && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
+
     if (coastVal < 0.48 && !inCoreBox) {
       // Crisp Google-Earth deep coastal navy/slate water (tightened 1-2px dark-teal littoral edge, ZERO glowing cyan aura!)
       float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
@@ -1799,37 +1802,50 @@
       }
     }
 
-    // Woodland Canopy + Multi-Variant Vegetation (Native Montane Podocarp/Conifer Bush, Broadleaf, Subalpine Tussock & Alpine Rock!)
+    // Fractal Micro-Elevation: rolling hills, shallow valleys, depressions & rocky mountain crags (ZERO extra textures!)
+    float microElev = (fbm1 - 0.5) * 0.48 + (fbm2 - 0.5) * 0.30 + (fbm3 - 0.5) * 0.16 + (fbm4 - 0.5) * 0.08;
+    float ridgedCrag = 1.0 - abs(fbm3 * 2.0 - 1.0);
+    float microNW = (sNoise(gx - 0.035, gy - 0.035, 3.0, 41) - 0.5) * 0.48 + (sNoise(gx - 0.015, gy - 0.015, 11.0, 73) - 0.5) * 0.30;
+    float microSlope = clamp((microElev - microNW) * (28.0 + roughBi * 0.45), -18.0, 18.0);
+    // Modulate bare grassland/desert/mountain terrain with natural hill-valley relief & rocky protrusions!
+    float rockCragBoost = (roughBi > 38.0 || elevBi > 85.0) ? ((ridgedCrag - 0.5) * 16.0) : 0.0;
+    float valleyTint = -microElev * 14.0; // valleys slightly moister/richer; hillcrests slightly sun-warmed!
+    col = clamp(col + vec3(microSlope * 0.95 + rockCragBoost - valleyTint * 0.35, microSlope * 1.0 + rockCragBoost + valleyTint * 0.55, microSlope * 0.78 + rockCragBoost * 0.9 - valleyTint * 0.25), 0.0, 255.0);
+
+    // Woodland Canopy + Multi-Variant Vegetation with Natural Fractal Ecotones (valleys denser, hillcrests & edges break into glades/copses!)
     bool isForested = false;
-    if (fPot > 0.10) {
-      // Cleared modern lowland plains open into pastures/fields while mountain ranges (Tararua, Southern Alps, Alps) stay densely bushed!
+    if (fPot > 0.06) {
       float clearMul = (uCurYear >= 1820.0 && roughBi < 55.0) ? 0.94 : 0.56;
       float locCut = 0.24 + hClear * clearMul;
-      float canopyEdge = (fbm4 - 0.5) * 0.09 + (fbm5 - 0.5) * 0.06 + (fbm6 - 0.5) * 0.04;
-      // Mountain ranges & ridge crests get dense native bush canopy; valleys & plains clear to pasture!
+      // Multi-scale fractal ecotone warp + valley-moisture bias -> kills sharp vector-like forest edges!
+      float ecotoneWarp = (fbm1 - 0.5) * 0.34 + (fbm2 - 0.5) * 0.24 + (fbm3 - 0.5) * 0.16
+                        + (fbm4 - 0.5) * 0.12 + (fbm5 - 0.5) * 0.09 + (fbm6 - 0.5) * 0.07;
+      float valleyMoist = -microElev * 0.26;
       float mtnBushBoost = clamp((roughBi - 32.0) / 55.0, 0.0, 0.42);
       float ridgeForestBias = (anisoBi > 0.15) ? ((ridgeH - 0.24 * anisoBi) * 0.58) : 0.0;
-      float fVal = fPot + mtnBushBoost + ridgeForestBias + (fbm1 - 0.5) * 0.26 + (fbm2 - 0.5) * 0.14 + canopyEdge;
+      float fVal = fPot + mtnBushBoost + ridgeForestBias + valleyMoist + ecotoneWarp;
       if (fVal > locCut) {
         isForested = true;
-        float depth = min(1.0, (fVal - locCut) / 0.22);
+        // Wide organic ecotone (0..0.42): sparse outlier copses at edge -> glades -> dense unbroken canopy interior!
+        float depth = smoothstep(0.0, 0.42, fVal - locCut);
         float crown = (fbm3 - 0.5) * 20.0 + (fbm2 - 0.5) * 14.0 + (fbm4 - 0.5) * 16.0 + (fbm5 - 0.5) * 14.0 + (fbm6 - 0.5) * 12.0;
         float lonF = uGridBounds.x + gx * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
         float latF = uGridBounds.z + gy * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
-        vec3 fCol = shadeFloraCanopy25D(gx, gy, lonF, latF, elevBi, roughBi, fPot, crown, shade, col);
+        vec3 fCol = shadeFloraCanopy25D(gx, gy, lonF, latF, elevBi, roughBi, fPot, crown, shade + microSlope * 0.65, col);
         // Distinct elevation & slope-driven alpine/subalpine transitions above treeline:
         if (elevBi > 135.0) {
-          vec3 alpRock = vec3(132.0 + shade * 0.8, 134.0 + shade * 0.8, 130.0 + shade * 0.8);
+          vec3 alpRock = vec3(132.0 + shade * 0.8 + rockCragBoost, 134.0 + shade * 0.8 + rockCragBoost, 130.0 + shade * 0.8 + rockCragBoost);
           vec3 alpSnow = vec3(222.0 + shade * 0.4, 228.0 + shade * 0.4, 236.0 + shade * 0.3);
           fCol = mix(alpRock, alpSnow, clamp((elevBi - 145.0) / 38.0, 0.0, 1.0));
         } else if (elevBi > 98.0) {
           fCol = vec3(114.0 + crown * 0.45 + shade * 0.3, 108.0 + crown * 0.45 + shade * 0.3, 58.0 + crown * 0.3);
         }
-        col = mix(col, fCol, 0.58 + 0.36 * depth);
+        // Gradual ecotone blending so forest borders dissolve naturally into scattered trees instead of a hard line!
+        col = mix(col, fCol, 0.22 + 0.74 * depth);
       } else {
         float nwStep = uZoom >= 38.0 ? 0.018 : 0.065;
-        float fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.28 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.14 + canopyEdge;
-        if (fValNW > locCut) col *= vec3(0.76, 0.78, 0.76);
+        float fValNW = fPot + (sNoise(gx - nwStep, gy - nwStep, 2.8, 41) - 0.5) * 0.34 + (sNoise(gx - nwStep, gy - nwStep, 7.5, 67) - 0.5) * 0.20 + valleyMoist;
+        if (fValNW > locCut) col *= vec3(0.78, 0.80, 0.78);
       }
     }
 

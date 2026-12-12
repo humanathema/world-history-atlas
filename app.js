@@ -13501,14 +13501,14 @@ class AtlasApp {
         const dy = e.clientY - this.dragStart[1];
         if (Math.abs(dx) + Math.abs(dy) > 3) this.dragMoved = true;
         if (this.dragShift || e.shiftKey) {
-          // Google Earth-style Shift+drag EVERYWHERE (3D Globe AND Flat/2.5D):
-          // Horizontal drag rotates compass heading; vertical drag tilts smoothly between 90° and 30°!
+          // Natural pulling-on-the-map Shift+drag EVERYWHERE (3D Globe AND Flat/2.5D):
+          // Dragging left turns map right, right turns left; dragging forward/up tilts down (oblique), back/down tilts up!
           if (this.projection === "globe") {
-            this.globeRoll = ((this.dragStart[6] || 0) + dx * 0.35) % 360.0;
+            this.globeRoll = ((this.dragStart[6] || 0) - dx * 0.35 + 360.0) % 360.0;
           } else {
-            this.mapRoll = ((this.dragStart[8] || 0) + dx * 0.35) % 360.0;
+            this.mapRoll = ((this.dragStart[8] || 0) - dx * 0.35 + 360.0) % 360.0;
           }
-          const nextTilt = Math.max(30, Math.min(90, (this.dragStart[7] ?? 90) - dy * 0.25));
+          const nextTilt = Math.max(30, Math.min(90, (this.dragStart[7] ?? 90) + dy * 0.25));
           this.tiltDeg = Math.round(nextTilt);
           const steps = [90, 60, 45, 30];
           const nearest = steps.reduce((a, b) => Math.abs(b - this.tiltDeg) < Math.abs(a - this.tiltDeg) ? b : a, 90);
@@ -13628,7 +13628,14 @@ class AtlasApp {
         const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
         const cx = (t0.clientX + t1.clientX) * 0.5;
         const cy = (t0.clientY + t1.clientY) * 0.5;
-        this.pinchStart = { dist: Math.max(10, dist), zoom: this.zoom, cx, cy };
+        this.pinchStart = {
+          dist: Math.max(10, dist),
+          zoom: this.zoom,
+          cx, cy,
+          globeRoll: this.globeRoll || 0,
+          mapRoll: this.mapRoll || 0,
+          tiltDeg: this.tiltDeg || 90,
+        };
       }
     }, { passive: false });
 
@@ -13656,9 +13663,21 @@ class AtlasApp {
       } else if (e.touches.length === 2 && this.pinchStart) {
         const t0 = e.touches[0], t1 = e.touches[1];
         const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+        const cxNow = (t0.clientX + t1.clientX) * 0.5;
+        const cyNow = (t0.clientY + t1.clientY) * 0.5;
+        const dcx = cxNow - this.pinchStart.cx;
+        const dcy = cyNow - this.pinchStart.cy;
+        // Two-finger vertical drag: forward/up tilts down (toward 30°), back/down tilts up (toward 90°)!
+        this.tiltDeg = Math.round(Math.max(30, Math.min(90, this.pinchStart.tiltDeg + dcy * 0.28)));
+        // Two-finger horizontal drag: left turns right, right turns left (works on 3D Globe AND Flat/2.5D)!
+        if (this.projection === "globe") {
+          this.globeRoll = (this.pinchStart.globeRoll - dcx * 0.35 + 360.0) % 360.0;
+        } else {
+          this.mapRoll = (this.pinchStart.mapRoll - dcx * 0.35 + 360.0) % 360.0;
+        }
         const rect = this.canvas.getBoundingClientRect();
-        const sx = (t0.clientX + t1.clientX) * 0.5 - rect.left;
-        const sy = (t0.clientY + t1.clientY) * 0.5 - rect.top;
+        const sx = cxNow - rect.left;
+        const sy = cyNow - rect.top;
         const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
         this.zoom = Math.max(0.85, Math.min(32000, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
         const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
