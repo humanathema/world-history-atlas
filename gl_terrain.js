@@ -100,9 +100,6 @@
   uniform int uHasSkyline;
   uniform vec4 uSkylineBounds;              // (gx0, gy0, invGx, invGy)
   uniform float uSkylineScale;              // Historical skyline growth factor (0..1)
-  uniform int uFeatCount;                   // Genuine non-clashing pixel-art monuments & outer-city features (0..8)
-  uniform vec4 uFeatPos[8];                 // (gx, gy, rGridX, rGridY)
-  uniform vec4 uFeatMeta[8];                // (kindId, rotRad, styleId, eraFlag)
   uniform int uRegTownCount;                // Visible regional towns from global_3370_trends_exceptions (0..24)
   uniform vec4 uRegTownPos[24];             // (gx, gy, rGx, rGy)
   uniform vec4 uRegTownMeta[24];            // (axisRad, gridness, blkScale, eraFrac)
@@ -282,69 +279,11 @@
   }
 
   // Sample ONE layer of real 3D recursive L-system tree tiles with per-tree jitter, scale & natural foliage tint (ZERO grid wallpaper!)
-  vec4 sampleLSystemLayer(vec2 fp, int cladeId, int seedOff, float gladeCut) {
-    vec2 cell = floor(fp);
-    vec2 f = fract(fp);
-    int cx = int(cell.x), cy = int(cell.y);
-    float occ = hash2(cx, cy, 719 + seedOff);
-    if (occ < gladeCut) return vec4(0.0);
-    int variant = int(floor(hash2(cx, cy, 733 + seedOff) * 4.0)) & 3;
-    // Per-tree sub-cell position jitter (+-0.18) & crown scale (0.78..1.28) — breaks square grid completely!
-    vec2 jit = (vec2(hash2(cx, cy, 701 + seedOff), hash2(cx, cy, 709 + seedOff)) - 0.5) * 0.36;
-    float sc = 0.78 + hash2(cx, cy, 727 + seedOff) * 0.50;
-    vec2 uv = (f - 0.5 - jit) / sc + 0.5;
-    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) return vec4(0.0);
-    int rot90 = int(floor(hash2(cx, cy, 751 + seedOff) * 4.0)) & 3;
-    if (rot90 == 1) uv = vec2(1.0 - uv.y, uv.x);
-    else if (rot90 == 2) uv = vec2(1.0 - uv.x, 1.0 - uv.y);
-    else if (rot90 == 3) uv = vec2(uv.y, 1.0 - uv.x);
-    int px = clamp(int(floor(uv.x * 64.0)), 0, 63);
-    int py = clamp(int(floor(uv.y * 64.0)), 0, 63);
-    int ax = clamp(cladeId, 0, 7) * 64 + px;
-    int ay = 338 + variant * 64 + py;
-    vec4 s = texelFetch(uFractalFloraTex, ivec2(ax, ay), 0);
-    if (s.a <= 0.02) return vec4(0.0);
-    // Natural per-tree sunlit/species hue variation so neighboring crowns visibly separate!
-    float hTint = hash2(cx, cy, 769 + seedOff) - 0.5;
-    float hBri  = 0.84 + hash2(cx, cy, 787 + seedOff) * 0.34;
-    vec3 rgb = clamp(s.rgb * hBri + vec3(hTint * 0.07, hTint * 0.04, -hTint * 0.04), 0.0, 1.0);
-    return vec4(rgb, s.a * (0.75 + 0.35 * sc));
-  }
 
   // 2-Layer rotated overlapping real 3D L-system tree canopy (returns RGB in 0..255, A = true 3D height 0..1)
-  vec4 sampleLSystemCanopy(vec2 gc, int cladeId, float tFreq) {
-    float glade = 0.14 + 0.24 * sNoise(gc.x, gc.y, tFreq * 0.08, 811);
-    vec2 fpA = gc * tFreq;
-    vec4 sA = sampleLSystemLayer(fpA, cladeId, 0, glade);
-    vec2 fpB = vec2(fpA.x * 0.7986 - fpA.y * 0.6018, fpA.x * 0.6018 + fpA.y * 0.7986) * 1.17 + vec2(3.7, 5.1);
-    vec4 sB = sampleLSystemLayer(fpB, cladeId, 97, glade * 0.85);
-    if (sA.a >= sB.a) return vec4(sA.rgb * 255.0, min(1.0, sA.a));
-    return vec4(sB.rgb * 255.0 * 0.92, min(1.0, sB.a * 0.92));
-  }
 
   // Fallback procedural crown layer (only used before uFractalFloraTex finishes loading)
-  float evalFloraCrownLayer(vec2 fp, float aspect, float porosity, int seedOff) {
-    vec2 cell = floor(fp);
-    vec2 f = fract(fp) - 0.5;
-    float occ = hash2(int(cell.x), int(cell.y), 719 + seedOff);
-    if (occ < porosity) return 0.0;
-    vec2 jit = vec2(hash2(int(cell.x), int(cell.y), 701 + seedOff) - 0.5, hash2(int(cell.x), int(cell.y), 709 + seedOff) - 0.5) * 0.62;
-    float r = 0.44 + 0.18 * hash2(int(cell.x), int(cell.y), 727 + seedOff);
-    vec2 d = f - jit;
-    // Organic lobed crown edge (breaks perfect circles into natural branched foliage!)
-    float ang = atan(d.y, d.x);
-    float lobe = 1.0 + 0.14 * sin(ang * 5.0 + occ * 19.0) + 0.08 * cos(ang * 3.0 - occ * 11.0);
-    float u = clamp(1.0 - length(d) / (r * lobe), 0.0, 1.0);
-    return (aspect > 1.3) ? (u * u) : ((aspect < 0.65) ? sqrt(u) : (u * (1.35 - 0.35 * u)));
-  }
 
-  float evalFloraCrownFast(vec2 fp, float aspect, float porosity) {
-    // Layer A + 37-deg rotated offset Layer B -> completely eliminates square grid & gaps!
-    float hA = evalFloraCrownLayer(fp, aspect, porosity, 0);
-    vec2 fpB = vec2(fp.x * 0.7986 - fp.y * 0.6018, fp.x * 0.6018 + fp.y * 0.7986) * 1.13 + vec2(3.7, 5.1);
-    float hB = evalFloraCrownLayer(fpB, aspect, porosity * 0.85, 97);
-    return max(hA, hB * 0.94);
-  }
 
   vec3 shadeFloraCanopy25D(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
     // 1. Macro scale: preserve vibrant tactile emerald pixel-art forest palette with ZERO 1px aliasing spackle!
@@ -364,45 +303,6 @@
     return clamp(satCanopy, 0.0, 255.0);
   }
 
-  vec3 _unused_shadeFloraLegacy(float gx, float gy, float lon, float lat, float elevBi, float roughBi, float fPot, float crownN, float shade, vec3 baseCol) {
-    vec3 origFCol = baseCol;
-    float zoomBlend = 0.0;
-
-    vec3 cHi = vec3(58.0, 94.0, 48.0), cLo = vec3(28.0, 56.0, 30.0);
-    float aspect = 0.95, porosity = 0.08, shM = 0.72, cellScale = 1.0;
-    if (lon >= 140.0 && lat <= -22.0) {
-      cHi = vec3(56.0, 88.0, 44.0); cLo = vec3(24.0, 50.0, 26.0);
-      aspect = 1.18; porosity = 0.04; shM = 0.68; cellScale = 0.95;
-    } else if (lat >= 55.0 || lat <= -50.0 || (elevBi > 62.0 && abs(lat) > 32.0)) {
-      cHi = vec3(44.0, 76.0, 46.0); cLo = vec3(20.0, 44.0, 28.0);
-      aspect = 1.85; porosity = 0.14; shM = 0.68; cellScale = 0.72;
-    } else if (abs(lat) <= 18.0 && fPot >= 0.45) {
-      cHi = vec3(54.0, 98.0, 44.0); cLo = vec3(22.0, 58.0, 26.0);
-      aspect = 0.86; porosity = 0.02; shM = 0.68; cellScale = 1.22;
-    } else if (lon >= -12.0 && lon <= 38.0 && lat >= 32.0 && lat <= 44.5) {
-      cHi = vec3(74.0, 96.0, 54.0); cLo = vec3(38.0, 60.0, 34.0);
-      aspect = 0.74; porosity = 0.24; shM = 0.76; cellScale = 0.82;
-    }
-    // Scale crown frequency smoothly with zoom (up to 2800 at 32000x!) so trees NEVER blow up into giant flat blobs OR alias into 1px spackle!
-    float tFreq = clamp(uZoom * 0.11, 140.0, 2800.0) / cellScale;
-    vec2 fp = vec2(gx, gy) * tFreq;
-    float hC  = evalFloraCrownFast(fp, aspect, porosity);
-    float hNW = evalFloraCrownFast(fp - vec2(0.26, 0.26), aspect, porosity);
-    float leafN = (sNoise(gx, gy, tFreq * 2.8, 313) - 0.5) * 16.0;
-    vec3 microCol = origFCol;
-    if (hC > 0.06) {
-      vec3 domeCol = mix(cLo, cHi, clamp(hC, 0.0, 1.0)) + vec3(leafN * 0.7, leafN, leafN * 0.55);
-      float lit = clamp((hC - hNW) * 28.0, -20.0, 20.0);
-      domeCol += vec3(lit, lit * 0.96, lit * 0.82);
-      if (hNW > hC + 0.20) domeCol *= vec3(shM, shM, min(1.0, shM + 0.03));
-      microCol = domeCol;
-    } else {
-      // Shaded woodland understory (never bright bare-ground square voids!)
-      microCol = mix(baseCol * 0.82, cLo * 0.88, 0.55);
-      if (hNW > 0.20) microCol *= vec3(shM, shM, min(1.0, shM + 0.03));
-    }
-    return clamp(mix(origFCol, microCol, zoomBlend * 0.82), 0.0, 255.0);
-  }
 
   // Coordinate-seeded fractal desert dune ripples & mountain rock strata at micro zoom (>= 60x)
   vec3 applyMicroDesertAndRockFractal(vec3 col, float gx, float gy, float elevBi, float roughBi, float fPot, bool isForested) {
@@ -435,44 +335,7 @@
   }
 
   // H6-Fauna Micro-Scale 2.5D Herd / Pasture Flock Evaluator (zoom >= 140x, scale-honest 1-2px dots + SE shadow!)
-  vec3 applyMicroFauna25D(vec3 col, float gx, float gy, float lon, float lat, float elevBi, float roughBi, bool isForested, float hClear, float yr) {
-    if (uZoom < 140.0 || isForested || elevBi > 64.0 || roughBi > 46.0) return col;
-    float fFreq = clamp(uZoom * 0.45, 240.0, 4800.0);
-    vec2 fp = vec2(gx, gy) * fFreq;
-    ivec2 cell = ivec2(floor(fp / 14.0));
-    // Sparse herd centers (~1 in 12 macro-cells) so wildlife reads as genuine localized herds, never uniform noise!
-    float hGate = hash2(cell.x, cell.y, 821);
-    if (hGate < 0.90) return col;
-    vec2 local = fract(fp / 14.0) - vec2(0.5);
-    if (length(local) > 0.36) return col;
-    ivec2 px = ivec2(floor(fp));
-    float dC  = hash2(px.x, px.y, 839);
-    float dNW = hash2(px.x - 1, px.y - 1, 839);
-    // Era-gated guild selection: domestic pale sheep/cattle flocks on cleared pastures vs wild dark grazers
-    bool isNZPasture = (lon >= 165.0 && lat <= -34.0 && yr >= 1850.0);
-    bool isPasture = isNZPasture || (hClear > 0.28 && yr >= -5000.0 && !(lon < -30.0 && yr < 1520.0));
-    bool isWildPlains = (!isPasture) && (
-      (abs(lat) <= 24.0 && lon >= -18.0 && lon <= 50.0) ||                         // African savanna grazers
-      (lon >= -114.0 && lon <= -94.0 && lat >= 30.0 && lat <= 54.0 && yr < 1875.0) || // N. American bison
-      (lon >= 28.0 && lon <= 112.0 && lat >= 44.0 && lat <= 56.0) ||              // Eurasian steppe equids
-      (lat >= 52.0 && yr < -9500.0)                                               // LGM mammoth steppe
-    );
-    if (!isPasture && !isWildPlains) return col;
-    float fade = smoothstep(140.0, 260.0, uZoom);
-    vec3 dotCol = isPasture ? vec3(220.0, 215.0, 200.0) : vec3(76.0, 60.0, 46.0);
-    if (dC > 0.915) return mix(col, dotCol, 0.85 * fade);
-    if (dNW > 0.915) return mix(col, col * vec3(0.70, 0.70, 0.72), 0.75 * fade);
-    return col;
-  }
 
-  float eraEpochCutoff6(float yr) {
-    if (yr <= -1000.0) return 61.0; // Bronze Age: only oldest cradles
-    if (yr <= 500.0)   return mix(61.0, 54.0, (yr + 1000.0) / 1500.0);
-    if (yr <= 1500.0)  return mix(54.0, 40.0, (yr - 500.0) / 1000.0);
-    if (yr <= 1800.0)  return mix(40.0, 32.0, (yr - 1500.0) / 300.0);
-    if (yr <= 1920.0)  return mix(32.0, 22.0, (yr - 1800.0) / 120.0);
-    return mix(22.0, 16.0, clamp((yr - 1920.0) / 100.0, 0.0, 1.0));
-  }
 
   uint fetchEpochByte(int hx, int hy, int cols4, int rows4) {
     int cx = clamp(hx, 0, cols4 - 1);
@@ -760,541 +623,16 @@
 
   // World-Aligned Pixel-Art Heightfield for Genuine Monuments & Outer-City Features (NON-clashing with city_hf!)
   // Uses the exact same ~8-10m pixel-art texel grid, 4-sample NW/SE relief & cast shadows, and regional vernacular as city_hf!
-  float evalWorldFeatureHf(vec2 gPos, out int fMat, out vec3 fBaseCol, out bool hitFeat) {
-    hitFeat = false;
-    fMat = 0;
-    fBaseCol = vec3(0.0);
-    if (uFeatCount <= 0 || uZoom < 90.0) return 0.0;
-
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
-    vec2 qg = (floor(gPos * texPerGrid) + 0.5) / texPerGrid;
-    ivec2 qid = ivec2(floor(gPos * texPerGrid));
-
-    float bestH = -1.0;
-    for (int i = 0; i < 8; i++) {
-      if (i >= uFeatCount) break;
-      vec4 fp = uFeatPos[i];
-      vec2 rel = (qg - fp.xy) / max(fp.zw, vec2(1e-6));
-      if (abs(rel.x) > 1.35 || abs(rel.y) > 1.35) continue;
-
-      vec4 fm = uFeatMeta[i];
-      int kind = int(fm.x + 0.5);
-      float cR = cos(-fm.y), sR = sin(-fm.y);
-      vec2 p = vec2(rel.x * cR - rel.y * sR, rel.x * sR + rel.y * cR);
-      vec2 ap = abs(p);
-      float mBox = max(ap.x, ap.y);
-      float rCirc = length(p);
-      int stId = int(fm.z + 0.5);
-      float eraFl = fm.w;
-
-      float h = -1.0;
-      int mat = 2;
-      vec3 col = vec3(212.0, 198.0, 164.0);
-
-      if (kind == 1) {
-        // Great Pyramid (Khufu, Khafre, Menkaure, Red, Bent) — crisp square limestone pyramid heightfield!
-        if (mBox <= 1.0) {
-          float slope = 1.0 - mBox;
-          float course = floor(slope * 14.0) / 14.0;
-          h = max(0.3, course * 10.5);
-          col = (stId == 2) ? vec3(198.0, 148.0, 114.0) : vec3(226.0, 212.0, 176.0);
-          // Subtle masonry course band & gleaming white Tura limestone capstone
-          if (mBox < 0.14) col = vec3(242.0, 236.0, 216.0);
-        }
-      } else if (kind == 2) {
-        // Stepped Pyramid (Djoser, Teotihuacan Sun/Moon, Chichen Itza, Tenochtitlan, Borobudur)
-        if (mBox <= 1.0) {
-          float tier = floor((1.0 - mBox) * 5.0) + 1.0;
-          h = tier * 1.65;
-          if (stId == 0) col = vec3(216.0, 200.0, 162.0); // Egyptian limestone (Saqqara)
-          else if (stId == 2) col = vec3(122.0, 118.0, 112.0); // Borobudur dark volcanic andesite
-          else col = vec3(168.0, 158.0, 142.0); // Mesoamerican volcanic basalt-limestone
-          // Axial ceremonial staircase & summit sanctuary temple
-          if (ap.x < 0.12 && p.y > 0.0) {
-            h += 0.35;
-            col += vec3(14.0, 12.0, 8.0);
-          }
-          if (mBox < 0.18) {
-            h += 1.6;
-            col = (stId == 1) ? vec3(186.0, 102.0, 78.0) : (stId == 2 ? vec3(148.0, 142.0, 132.0) : vec3(228.0, 214.0, 180.0));
-          }
-        }
-      } else if (kind == 3) {
-        // Ziggurat (Ur, Babylon Etemenanki) or Earthen Platform Mound (Cahokia)
-        if (ap.x <= 1.0 && ap.y <= 0.82) {
-          float mZ = max(ap.x, ap.y / 0.82);
-          float tier = floor((1.0 - mZ) * 3.5) + 1.0;
-          h = tier * 1.95;
-          if (stId == 1) {
-            // Cahokia grass-cloaked earthen terrace mound + timber summit lodge
-            mat = 6;
-            col = (hash2(qid.x, qid.y, 719) > 0.6) ? vec3(72.0, 108.0, 52.0) : vec3(98.0, 128.0, 66.0);
-            if (mZ < 0.24) { mat = 7; h += 1.4; col = vec3(156.0, 124.0, 84.0); }
-          } else {
-            // Mesopotamian sun-baked ochre mudbrick ziggurat + glazed summit shrine
-            col = vec3(198.0, 162.0, 108.0);
-            if (ap.x < 0.12 && p.y > 0.0) { h += 0.4; col = vec3(214.0, 182.0, 128.0); }
-            if (mZ < 0.22) { h += 1.8; col = (eraFl > 0.5) ? vec3(74.0, 124.0, 178.0) : vec3(222.0, 196.0, 146.0); }
-          }
-        }
-      } else if (kind == 4) {
-        // Monumental Temple / Palace Complex (Karnak, Memphis, Persepolis, Temple Mount, Alhambra)
-        if (ap.x <= 1.0 && ap.y <= 0.72) {
-          // Outer paved stone esplanade / courtyard
-          mat = 3;
-          h = 0.65;
-          col = (stId == 3) ? vec3(204.0, 186.0, 154.0) : vec3(214.0, 200.0, 166.0);
-          bool onWall = (ap.x > 0.86 || ap.y > 0.58);
-          if (onWall) {
-            mat = 2;
-            h = 3.2;
-            col = (stId == 3) ? vec3(186.0, 118.0, 82.0) : vec3(208.0, 192.0, 156.0);
-          } else if (stId == 2) {
-            // Temple Mount esplanade + octagonal Dome of the Rock (golden dome >= 691 CE) or First/Second Temple
-            if (rCirc < 0.22) {
-              mat = 2;
-              h = 6.8 + (0.22 - rCirc) * 12.0;
-              col = (eraFl > 0.5) ? vec3(224.0, 188.0, 68.0) : vec3(232.0, 222.0, 194.0);
-            } else if (p.y > 0.26 && ap.x < 0.26) {
-              mat = 2; h = 4.2; col = vec3(168.0, 172.0, 166.0);
-            }
-          } else if (stId == 3) {
-            // Alhambra: green Myrtle courtyard + Nasrid terracotta palace wings & Torre de la Vela
-            if (ap.x < 0.34 && ap.y < 0.20) {
-              mat = 6; h = 0.4; col = vec3(66.0, 108.0, 56.0);
-            } else if (ap.x < 0.62 && ap.y < 0.40) {
-              mat = 7; h = 4.6; col = vec3(196.0, 108.0, 74.0);
-            }
-            if (p.x < -0.68 && ap.y < 0.24) { mat = 2; h = 6.5; col = vec3(188.0, 146.0, 108.0); }
-          } else {
-            // Karnak / Memphis / Persepolis: colonnaded hypostyle hall + sanctuary pylons
-            bool isPylon = (ap.x < 0.14 || (ap.x > 0.42 && ap.x < 0.56)) && ap.y < 0.48;
-            bool isCol = (fract(p.x * 9.0) < 0.42 && fract(p.y * 7.0) < 0.42) && ap.x < 0.72 && ap.y < 0.42;
-            if (isPylon) { mat = 2; h = 5.4; col = vec3(218.0, 198.0, 156.0); }
-            else if (isCol) { mat = 2; h = 3.8; col = vec3(208.0, 188.0, 148.0); }
-          }
-        }
-      } else if (kind == 5) {
-        // Angkor Wat — square lotus moat + sandstone enclosure + 5 quincunx lotus-bud towers!
-        if (mBox <= 1.0) {
-          if (mBox > 0.78) {
-            mat = 1; h = 0.0; col = vec3(38.0, 92.0, 118.0); // Sacred lotus moat
-          } else if (mBox > 0.68) {
-            mat = 6; h = 0.8; col = (hash2(qid.x, qid.y, 719) > 0.55) ? vec3(48.0, 86.0, 40.0) : vec3(74.0, 108.0, 54.0);
-          } else if (mBox > 0.58) {
-            mat = 2; h = 3.2; col = vec3(158.0, 148.0, 132.0); // Outer sandstone gallery
-          } else {
-            mat = 3; h = 1.4; col = vec3(174.0, 162.0, 142.0);
-            bool onInner = (mBox > 0.34 && mBox < 0.42);
-            bool onTower = (rCirc < 0.12) || (abs(ap.x - 0.30) < 0.08 && abs(ap.y - 0.30) < 0.08);
-            if (onInner) { mat = 2; h = 4.6; col = vec3(154.0, 144.0, 128.0); }
-            if (onTower) { mat = 2; h = (rCirc < 0.12) ? 9.5 : 7.0; col = vec3(142.0, 132.0, 118.0); }
-          }
-        }
-      } else if (kind == 6) {
-        // Taj Mahal — symmetrical charbagh garden + reflecting pool + Makrana white marble plinth, dome & 4 minarets!
-        if (ap.x <= 0.78 && ap.y <= 1.0) {
-          mat = 6; h = 0.4;
-          col = (hash2(qid.x, qid.y, 719) > 0.58) ? vec3(52.0, 94.0, 44.0) : vec3(78.0, 118.0, 58.0);
-          // Central reflecting pool & garden walkways
-          if (ap.x < 0.06 && p.y > -0.35) { mat = 1; h = 0.0; col = vec3(56.0, 118.0, 152.0); }
-          else if (ap.x < 0.11 || abs(p.y - 0.32) < 0.06) { mat = 3; h = 0.2; col = vec3(204.0, 174.0, 146.0); }
-          // Raised white-marble riverfront terrace at north end (p.y < -0.35)
-          if (p.y < -0.35 && ap.x < 0.56) {
-            mat = 2; h = 2.4; col = vec3(236.0, 234.0, 228.0);
-            vec2 tp = p - vec2(0.0, -0.66);
-            float tR = length(tp);
-            if (max(abs(tp.x), abs(tp.y)) < 0.24) { h = 5.6; col = vec3(244.0, 242.0, 236.0); }
-            if (tR < 0.13) { h = 9.2; col = vec3(252.0, 250.0, 246.0); } // Onion dome
-            // 4 corner minarets
-            if (abs(abs(tp.x) - 0.44) < 0.05 && abs(abs(tp.y) - 0.22) < 0.05) { h = 7.4; col = vec3(246.0, 244.0, 238.0); }
-          }
-        }
-      } else if (kind == 7) {
-        // Stonehenge — outer earthen henge bank + discrete ring of pixel-art sarsen trilithon megaliths!
-        if (rCirc <= 1.0) {
-          if (rCirc > 0.80 && rCirc < 0.96) {
-            mat = 6; h = 0.9; col = vec3(88.0, 114.0, 62.0);
-          } else if (rCirc > 0.34 && rCirc < 0.52) {
-            float ang = atan(p.y, p.x);
-            if (fract(ang * 2.546) < 0.64) {
-              mat = 2; h = 4.2; col = vec3(136.0, 134.0, 126.0); // Weathered sarsen megalith
-            }
-          } else if (rCirc < 0.24 && rCirc > 0.12 && p.y > -0.14) {
-            mat = 2; h = 4.8; col = vec3(128.0, 126.0, 118.0); // Inner trilithon horseshoe
-          }
-        }
-      } else if (kind == 8) {
-        // Great Sphinx — carved limestone recumbent lion body, forepaws & royal head
-        if (ap.x <= 1.0 && ap.y <= 0.45) {
-          mat = 2;
-          if (p.x > 0.28 && ap.y < 0.14) { h = 2.4; col = vec3(212.0, 192.0, 150.0); } // Forepaws
-          else if (p.x > -0.05 && p.x <= 0.32 && ap.y < 0.24) { h = 5.6; col = vec3(222.0, 202.0, 160.0); } // Head
-          else if (p.x <= -0.05 && ap.y < 0.28) { h = 3.8; col = vec3(214.0, 194.0, 152.0); } // Body
-        }
-      } else if (kind == 10) {
-        // Genuine Outer-City OSM Airport (pixel-art grass infield + asphalt runway + 3D terminal!)
-        if (ap.x <= 1.05 && ap.y <= 0.32) {
-          mat = 6; h = 0.15; col = vec3(72.0, 106.0, 54.0);
-          if (ap.x <= 0.96 && ap.y < 0.075) {
-            mat = 3; h = 0.05; col = vec3(66.0, 70.0, 74.0);
-            if (ap.y < 0.018 && fract(p.x * 16.0) > 0.45) col = vec3(222.0, 222.0, 214.0);
-          } else if (p.y > 0.11 && p.y < 0.24 && ap.x < 0.28) {
-            mat = 7; h = 3.4; col = vec3(214.0, 212.0, 204.0); // Extruded terminal concourse
-          }
-        }
-      } else if (kind == 11) {
-        // Genuine Outer-City OSM Stadium (pixel-art oval tiered bowl + green pitch!)
-        vec2 ov = vec2(p.x, p.y / 0.74);
-        float rOv = length(ov);
-        if (rOv <= 1.0) {
-          if (rOv < 0.56) { mat = 6; h = 0.2; col = vec3(56.0, 134.0, 58.0); }
-          else { mat = 2; h = 2.8 + (1.0 - abs(rOv - 0.78) * 4.0) * 3.0; col = vec3(208.0, 206.0, 198.0); }
-        }
-      } else if (kind == 12) {
-        // Genuine Outer-City OSM Industrial Park / Rail Yard (asphalt yard + extruded warehouse sheds!)
-        if (ap.x <= 0.92 && ap.y <= 0.68) {
-          mat = 3; h = 0.1; col = (stId == 1) ? vec3(132.0, 114.0, 88.0) : vec3(114.0, 118.0, 114.0);
-          vec2 wp = fract((p + vec2(0.92, 0.68)) * vec2(2.4, 2.2));
-          if (wp.x > 0.14 && wp.x < 0.86 && wp.y > 0.16 && wp.y < 0.84) {
-            mat = 7; h = 3.1; col = vec3(216.0, 216.0, 210.0);
-          }
-        }
-      } else if (kind == 13) {
-        // Genuine Outer-City OSM Major Park / Botanical Garden (organic wooded pixel-art canopy!)
-        float rPk = length(vec2(p.x, p.y / 0.76)) + (sNoise(qg.x * 160.0, qg.y * 160.0, 1.0, 677) - 0.5) * 0.24;
-        if (rPk <= 1.0) {
-          mat = 6;
-          float tH = hash2(qid.x, qid.y, 719);
-          h = tH > 0.56 ? 1.65 : 0.22;
-          col = tH > 0.56 ? vec3(44.0, 82.0, 38.0) : vec3(74.0, 110.0, 54.0);
-        }
-      } else if (kind == 14) {
-        // Genuine Outer-City OSM Campus / Hospital (green quadrangle + 3D extruded institutional wings!)
-        if (ap.x <= 0.86 && ap.y <= 0.68) {
-          mat = 6; h = 0.2; col = vec3(72.0, 108.0, 58.0);
-          if ((ap.x > 0.16 && ap.x < 0.64 && ap.y < 0.46) || (ap.y > 0.26 && ap.y < 0.52 && ap.x < 0.56)) {
-            mat = 7; h = 4.2; col = (stId == 1) ? vec3(224.0, 222.0, 214.0) : vec3(204.0, 192.0, 166.0);
-          }
-        }
-      }
-
-      if (h >= 0.0 && h > bestH) {
-        bestH = h;
-        fMat = mat;
-        fBaseCol = col;
-        hitFeat = true;
-      }
-    }
-    return max(0.0, bestH);
-  }
 
   // Exact city_hf 4-sample NW/SE relief & cast-shadow shader for genuine pixel-art monuments & outer-city features!
-  vec3 shadeWorldFeatureHf(vec2 gPos, vec3 bgCol, out bool hit) {
-    hit = false;
-    if (uFeatCount <= 0 || uZoom < 90.0) return bgCol;
-    int fMat; vec3 cCol;
-    float hVal = evalWorldFeatureHf(gPos, fMat, cCol, hit);
-    if (!hit) return bgCol;
-
-    vec2 texPerGrid = (uHasCoreHf == 1) ? clamp(uCoreDims * uCoreBounds.zw, vec2(900.0), vec2(2400.0)) : vec2(clamp(uZoom * 1.15, 220.0, 1500.0));
-    vec2 d1 = 1.0 / texPerGrid;
-    ivec2 qid = ivec2(floor(gPos * texPerGrid));
-    int mT; vec3 cT; bool hT;
-    float hNW  = evalWorldFeatureHf(gPos - d1, mT, cT, hT);
-    float hSE  = evalWorldFeatureHf(gPos + d1, mT, cT, hT);
-    float hNW2 = evalWorldFeatureHf(gPos - d1 * 2.0, mT, cT, hT);
-
-    float gr = (hash2(qid.x, qid.y, 19) - 0.5) * 12.0;
-    float lit = clamp((hVal - hNW) * 15.0 - (hSE - hVal) * 9.0, -32.0, 32.0);
-    cCol += vec3(gr + lit, gr + lit * 0.92, gr * 0.8 + lit * 0.80);
-    if (hNW > hVal + 0.9 || hNW2 > hVal + 2.3) cCol *= vec3(0.66, 0.66, 0.68);
-    float fVis = clamp((uZoom - 90.0) / 80.0, 0.0, 1.0);
-    return mix(bgCol, clamp(cCol, 0.0, 255.0), fVis);
-  }
 
   // Procedural Macro-Structures determined purely by (city density, era, terrain, cell hash) — 0 bytes stored!
   // Quantized to exact world pixel-art texels & suppressed inside city_hf so they NEVER clash with historic cores!
-  vec3 evalMacroStructure(vec2 gPos, vec2 rotG, float dNorm, float curYear, float zoom, int regSt, float roughBi, vec3 bgCol, out bool hit) {
-    hit = false;
-    if (zoom < 140.0) return bgCol;
-    if (uHasCoreHf == 1) {
-      float cufM = (gPos.x - uCoreBounds.x) * uCoreBounds.z;
-      float cvfM = (gPos.y - uCoreBounds.y) * uCoreBounds.w;
-      if (cufM > -0.05 && cufM < 1.05 && cvfM > -0.05 && cvfM < 1.05) return bgCol;
-    }
-    vec2 texPerGridM = vec2(1500.0, 1500.0);
-    gPos = (floor(gPos * texPerGridM) + 0.5) / texPerGridM;
-    float mFade = clamp((zoom - 140.0) / 160.0, 0.0, 1.0);
-    // ~1.5 km macro-structure cell grid
-    vec2 mCell = gPos * 12.0;
-    ivec2 mId = ivec2(floor(mCell));
-    vec2 mLoc = fract(mCell) - 0.5;
-    float hKind = hash2(mId.x, mId.y, 1213);
-    float hAng  = hash2(mId.x, mId.y, 1307) * 3.14159265;
-    float cM = cos(hAng), sM = sin(hAng);
-    vec2 p = vec2(mLoc.x * cM - mLoc.y * sM, mLoc.x * sM + mLoc.y * cM);
-
-    // 1. OVAL STADIUM (1905+) OR ROMAN AMPHITHEATRE (-100..450 CE) — rare mid-ring landmark (~3.5% of cells -> 1-2 per metro!)
-    bool isModernStad = (curYear >= 1905.0) && (dNorm >= 0.28 && dNorm <= 0.78) && (hKind > 0.965);
-    bool isRomanAmph  = (curYear >= -100.0 && curYear <= 450.0) && (regSt == 0) && (dNorm >= 0.35 && dNorm <= 0.85) && (hKind > 0.96);
-    if (isModernStad || isRomanAmph) {
-      vec2 ov = p * vec2(1.0, 1.32);
-      float r = length(ov);
-      if (r < 0.24) {
-        hit = true;
-        vec3 sCol;
-        if (r < 0.125) {
-          sCol = isModernStad ? vec3(52.0, 136.0, 56.0) : vec3(208.0, 188.0, 146.0);
-        } else if (r < 0.195) {
-          float rimLit = clamp((-ov.x - ov.y) * 90.0, -24.0, 24.0);
-          sCol = (isModernStad ? vec3(212.0, 210.0, 204.0) : vec3(196.0, 174.0, 142.0)) + vec3(rimLit);
-        } else {
-          sCol = isModernStad ? vec3(128.0, 130.0, 126.0) : vec3(186.0, 174.0, 146.0);
-        }
-        return mix(bgCol, sCol, mFade * 0.94);
-      }
-    }
-
-    // 2. CIVIC MONUMENT disabled as independent-grid overlay (prevents floating blocks overlapping streets!)
-    if (false && dNorm >= 0.56 && hKind >= 0.80 && hKind <= 0.86) {
-      vec2 ap = abs(p);
-      if (ap.x < 0.22 && ap.y < 0.22) {
-        hit = true;
-        vec3 cCol = curYear >= 1900.0 ? vec3(182.0, 178.0, 168.0) : vec3(204.0, 194.0, 166.0);
-        bool inMain = (ap.x < 0.14 && ap.y < 0.08) || (ap.x < 0.08 && ap.y < 0.14);
-        bool inCourt = (ap.x < 0.045 && ap.y < 0.045) && (regSt == 0 || regSt == 2 || regSt == 3);
-        if (inMain && !inCourt) {
-          cCol = (regSt == 0) ? vec3(224.0, 212.0, 186.0) : (curYear >= 1900.0 ? vec3(218.0, 216.0, 208.0) : vec3(212.0, 202.0, 178.0));
-          if (p.x < 0.0 && p.y < 0.0) cCol += vec3(20.0, 19.0, 16.0);
-          else if (p.x > 0.06 || p.y > 0.06) cCol *= vec3(0.74, 0.74, 0.78);
-        } else if (p.x > 0.06 && p.y > 0.06 && p.x < 0.17 && p.y < 0.17) {
-          cCol *= 0.74;
-        }
-        return mix(bgCol, cCol, mFade * 0.92);
-      }
-    }
-
-    // 3. CBD COMMERCIAL SKYSCRAPER disabled as independent-grid overlay (commercial buildings now align 100% inside unified evalProcHeightfield lots!)
-    if (false && curYear >= 1905.0 && dNorm >= 0.70 && hKind >= 0.42 && hKind < 0.72) {
-      vec2 sp = fract(rotG * 54.0);
-      ivec2 sid = ivec2(floor(rotG * 54.0));
-      float sH = hash2(sid.x, sid.y, 1429);
-      if (sH > 0.48 && sp.x > 0.14 && sp.x < 0.84 && sp.y > 0.14 && sp.y < 0.84) {
-        hit = true;
-        vec3 tCol = mix(vec3(156.0, 162.0, 168.0), vec3(222.0, 222.0, 218.0), sH);
-        if (sp.x < 0.28 || sp.y < 0.28) tCol += vec3(22.0, 22.0, 20.0);
-        else if (sp.x > 0.70 || sp.y > 0.70) tCol *= vec3(0.62, 0.64, 0.68);
-        return mix(bgCol, tCol, mFade * 0.90);
-      }
-    }
-
-    // 4. INDUSTRIAL PARKS disabled as separate white-box overlay (prevents harsh white slabs clashing with street blocks!)
-    if (false && curYear >= 1860.0 && dNorm >= 0.26 && dNorm <= 0.68 && hKind >= 0.16 && hKind < 0.38) {
-      vec2 ap = abs(p);
-      if (ap.x < 0.34 && ap.y < 0.28) {
-        hit = true;
-        vec3 iCol = vec3(114.0, 118.0, 114.0);
-        vec2 wp = fract((p + 0.5) * vec2(4.0, 3.0));
-        if (wp.x > 0.14 && wp.x < 0.86 && wp.y > 0.18 && wp.y < 0.82) {
-          iCol = vec3(216.0, 216.0, 210.0);
-          if (wp.x < 0.24 || wp.y < 0.28) iCol += vec3(14.0);
-          else if (wp.x > 0.78 || wp.y > 0.74) iCol *= 0.74;
-        }
-        return mix(bgCol, iCol, mFade * 0.88);
-      }
-    }
-
-    // 5. AIRPORT (1930+, flat outer urban fringe — crisp intersecting runways + terminal + grass infield!)
-    if (curYear >= 1930.0 && dNorm >= 0.08 && dNorm <= 0.36 && roughBi < 48.0 && hKind < 0.075) {
-      vec2 ap = abs(p);
-      if (ap.x < 0.44 && ap.y < 0.38) {
-        hit = true;
-        vec3 aCol = vec3(74.0, 108.0, 56.0);
-        bool rwy1 = (ap.y < 0.036 && ap.x < 0.40);
-        bool rwy2 = (abs(p.x * 0.707 + p.y * 0.707) < 0.030 && abs(p.x * 0.707 - p.y * 0.707) < 0.32);
-        bool taxi = (abs(p.y - 0.095) < 0.016 && ap.x < 0.34);
-        bool term = (p.y > 0.11 && p.y < 0.19 && ap.x < 0.14);
-        if (rwy1 || rwy2 || taxi) {
-          aCol = vec3(68.0, 72.0, 76.0);
-          if ((rwy1 && ap.y < 0.008 && fract(p.x * 38.0) > 0.45) || (rwy1 && ap.x > 0.36)) {
-            aCol = vec3(218.0, 218.0, 212.0);
-          }
-        } else if (term) {
-          aCol = vec3(210.0, 208.0, 202.0);
-        }
-        return mix(bgCol, aCol, mFade * 0.94);
-      }
-    }
-    return bgCol;
-  }
 
   // True v4 Trends+Exceptions Urban Tapestry Synthesizer (exact port of palmerston_north_v4_fullsize.png!)
   // - Uses real 160x160 v4 DNA packets (R=urban_density, G=park_tree, B=bitmask[art|rail|comm|shingle|water|local], A=red_roof_prob)
   // - Exact Web Mercator z=14 bounds, strictly masked to land (water bit returns bgCol -> ZERO harbour squares!)
   // - True-scale ~15m fine-grained slate/terracotta roofs, hairline streets & dark-olive tree canopies!
-  vec3 evalV4TrendsCity(vec2 gPos, float uPot, int regSt, bool isAmer, float curYear, float zoom, float fbm1, float fbm2, float fbm3, vec3 bgCol) {
-    // 1. Sample real 160x160 v4 DNA texture (NEAREST so integer bitmask B is exact!)
-    float urbanF = clamp(uPot * 1.05, 0.0, 1.0);
-    float parkTreeF = clamp((1.0 - uPot) * 0.34 + (fbm2 - 0.42) * 0.22, 0.04, 0.55);
-    float redProb = 0.44;
-    float v4W = 0.0;
-    bool dnaArt = false, dnaRail = false, dnaComm = false, dnaShingle = false, dnaWater = false, dnaLocalSt = false;
-
-    if (uHasV4Field == 1) {
-      vec2 uv4 = (gPos - uV4FieldBounds.xy) * uV4FieldBounds.zw;
-      if (uv4.x > 0.0 && uv4.x < 1.0 && uv4.y > 0.0 && uv4.y < 1.0) {
-        float edge4 = min(min(uv4.x, 1.0 - uv4.x), min(uv4.y, 1.0 - uv4.y));
-        v4W = smoothstep(0.0, 0.12, edge4);
-        float dDim = max(16.0, uV4Dim);
-        int iDim = int(dDim);
-        vec2 fxy = uv4 * dDim - 0.5;
-        ivec2 t0 = clamp(ivec2(floor(fxy)), ivec2(0), ivec2(iDim - 2));
-        vec2 tf = clamp(fxy - vec2(t0), 0.0, 1.0);
-        // Bilinearly smooth continuous channels (urban, park, redProb) -> zero 44m stair-step blocks!
-        vec4 c00 = texelFetch(uV4FieldTex, t0, 0);
-        vec4 c10 = texelFetch(uV4FieldTex, t0 + ivec2(1, 0), 0);
-        vec4 c01 = texelFetch(uV4FieldTex, t0 + ivec2(0, 1), 0);
-        vec4 c11 = texelFetch(uV4FieldTex, t0 + ivec2(1, 1), 0);
-        vec4 dSmooth = mix(mix(c00, c10, tf.x), mix(c01, c11, tf.x), tf.y);
-        // Exact NEAREST integer bitmask B so road/rail/water/comm flags never corrupt!
-        ivec2 txy = clamp(ivec2(floor(uv4 * dDim)), ivec2(0), ivec2(iDim - 1));
-        vec4 d4 = texelFetch(uV4FieldTex, txy, 0);
-        int bits = int(d4.b * 255.0 + 0.5);
-        dnaWater   = ((bits & 16) != 0) && (v4W > 0.15);
-        if (dnaWater) return bgCol; // NEVER stamp buildings or green over real rivers/harbours!
-        dnaArt     = ((bits & 1)  != 0) && (v4W > 0.10);
-        dnaRail    = ((bits & 2)  != 0) && (v4W > 0.10);
-        dnaComm    = ((bits & 4)  != 0) && (v4W > 0.10);
-        dnaShingle = ((bits & 8)  != 0) && (v4W > 0.10);
-        dnaLocalSt = ((bits & 32) != 0) && (v4W > 0.10);
-        urbanF    = dSmooth.r;
-        parkTreeF = dSmooth.g;
-        redProb   = clamp(dSmooth.a, 0.12, 0.72);
-      }
-    }
-
-    // True-meter North-up local coordinates rotated to the city's primary street axis (ZERO squiggly domain warp!)
-    vec2 relC = (uMorphCenter.x > -900.0) ? (gPos - uMorphCenter.xy) : gPos;
-    float lonV4 = uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0);
-    float latM = uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0);
-    vec2 relM = vec2(relC.x * max(0.25, cos(latM * 0.01745329)), -relC.y);
-    float angV4 = uMorphParams.x;
-    float cA = cos(angV4), sA = sin(angV4);
-    vec2 uvM = vec2(relM.x * cA + relM.y * sA, -relM.x * sA + relM.y * cA);
-    float blkM = clamp(uMorphParams.z, 0.72, 1.38);
-
-    // True-scale ~12-16m house texel grid (1 grid unit = 22.2 km -> ~1,400 lots/grid unit, ZERO 72m Minecraft blocks!)
-    float qFreq = clamp(zoom * 3.8, 1200.0, 9600.0);
-    vec2 qPos = (floor(uvM * qFreq) + 0.5) / qFreq;
-    ivec2 qid = ivec2(floor(uvM * qFreq));
-
-    // 1. Exact v4 base ground medium + real parks (ONLY real v4 DNA commercial footprints — ZERO fake white sNoise cow-spots!)
-    float parkF = clamp(parkTreeF * 1.35, 0.0, 1.0);
-    bool isRealPark = (v4W > 0.10) && (parkTreeF > 0.34) && !dnaComm && !dnaArt && !dnaRail;
-    bool isComm = dnaComm;
-
-    // Anti-aliased micro-detail blend: cohesive regional tapestry at 40x-160x, resolving crisp ~14m street blocks & roofs by 520x!
-    float microVis = smoothstep(160.0, 520.0, zoom);
-
-    // Cohesive regional/v4 base residential tone (exact mean of v4 slate + muted-red roofs + dark-olive canopy!)
-    bool isOceaniaV4 = (lonV4 >= 110.0 && latM <= -10.0);
-    vec3 resMean = (curYear >= 1880.0 && isOceaniaV4)
-      ? mix(vec3(112.0, 112.0, 106.0), vec3(136.0, 106.0, 94.0), clamp(redProb, 0.15, 0.65))
-      : mix(subregionalEraRoofColor(gPos, regSt, 0, curYear), subregionalEraRoofColor(gPos, regSt, 1, curYear), 0.5);
-    vec3 parkCol = vec3(52.0, 80.0, 40.0) + vec3((fbm2 - 0.5) * 18.0);
-    vec3 col = isRealPark ? parkCol : mix(parkCol, resMean + vec3((fbm2 - 0.5) * 16.0), clamp(urbanF * 0.92 - parkF * 0.65 + 0.18, 0.0, 1.0));
-
-    // 2. Braided river shingle / pale sand gravel bars from real v4 mask
-    if (dnaShingle) {
-      col = vec3(174.0, 166.0, 146.0) + vec3((fbm2 - 0.5) * 16.0);
-      return mix(bgCol, clamp(col, 0.0, 255.0), 0.92);
-    }
-
-    // 3. Real OSM major streets, railway & subdued residential lanes (ZERO fake procedural highways!)
-    bool onT2 = false;
-    vec2 t3P = qPos * (220.0 * blkM);
-    vec2 t3F = fract(t3P);
-    float t3W = clamp(0.55 * uPixStep / max(zoom / (220.0 * blkM), 1.0), 0.028, 0.068);
-    bool onT3 = dnaLocalSt || ((microVis > 0.15) && (t3F.x < t3W || t3F.y < t3W) && (urbanF > 0.42) && !isRealPark && !isComm);
-
-    if (onT3)    col = mix(col, vec3(106.0, 108.0, 104.0), dnaLocalSt ? 0.52 : (0.34 * microVis));
-    if (dnaArt)  col = mix(col, vec3(154.0, 152.0, 146.0), 0.78);
-    if (dnaRail) col = vec3(88.0, 78.0, 68.0);
-
-    // 4. Subdued subdivided CBD / commercial roofs (warm slate-grey concrete with dark alleys & NW/SE relief — ZERO glaring white blobs!)
-    float H = 0.0;
-    if (isComm && !dnaArt && !dnaRail) {
-      vec3 cBase = vec3(138.0, 140.0, 138.0) + vec3((fbm3 - 0.5) * 14.0);
-      if (microVis > 0.06) {
-        vec2 cLotP = qPos * (560.0 * blkM);
-        vec2 clf = fract(cLotP);
-        ivec2 clid = ivec2(floor(cLotP));
-        float chId = hash2(clid.x, clid.y, 1129);
-        bool inCommBldg = (clf.x > 0.10 && clf.x < 0.90 && clf.y > 0.10 && clf.y < 0.90);
-        vec3 cMic;
-        if (inCommBldg) {
-          cMic = (chId > 0.62) ? vec3(158.0, 160.0, 158.0)
-               : ((chId > 0.25) ? vec3(136.0, 138.0, 136.0) : vec3(122.0, 124.0, 122.0));
-          float litC = (clf.x < 0.28 || clf.y < 0.28) ? 11.0 : ((clf.x > 0.76 || clf.y > 0.76) ? -14.0 : 0.0);
-          cMic += vec3(litC, litC * 0.96, litC * 0.92);
-        } else {
-          cMic = vec3(102.0, 104.0, 102.0);
-        }
-        cBase = mix(cBase, cMic, microVis);
-      }
-      col = cBase;
-      H = 3.1;
-    }
-
-    // 5. Fine-grained 17m residential house roofs & 14m dark-olive tree canopies (smoothly resolved as zoom >= 260x -> ZERO static!)
-    if (!isComm && !dnaArt && !dnaRail && microVis > 0.02) {
-      vec2 lotP = qPos * (1250.0 * blkM);
-      vec2 lf = fract(lotP);
-      ivec2 lid = ivec2(floor(lotP));
-      float hLot = hash2(lid.x, lid.y, 613);
-      float hCol = hash2(lid.x, lid.y, 983);
-      bool inHouse = !isRealPark && (lf.x > 0.14 && lf.x < 0.88 && lf.y > 0.16 && lf.y < 0.86)
-                  && !onT2 && !onT3 && (urbanF > 0.22) && (hLot > 0.14);
-
-      if (inHouse) {
-        vec3 roofRgb;
-        if (curYear >= 1880.0 && isOceaniaV4) {
-          roofRgb = (hCol > (1.0 - redProb)) ? vec3(150.0, 104.0, 90.0) : vec3(118.0, 116.0, 112.0);
-          roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 14.0);
-        } else {
-          roofRgb = subregionalEraRoofColor(gPos, regSt, hCol > 0.52 ? 1 : 0, curYear);
-          roofRgb += vec3((hash2(lid.x, lid.y, 733) - 0.5) * 12.0);
-        }
-        float litH = (lf.x < 0.34 || lf.y < 0.34) ? 9.0 : ((lf.x > 0.76 || lf.y > 0.76) ? -11.0 : 0.0);
-        roofRgb += vec3(litH, litH * 0.96, litH * 0.88);
-        col = mix(col, roofRgb, microVis);
-        H = 2.4 + hLot * 1.2;
-      } else {
-        vec2 trP = qPos * (1500.0 * blkM);
-        vec2 trF = fract(trP) - 0.5;
-        ivec2 trId = ivec2(floor(trP));
-        float tOcc = hash2(trId.x, trId.y, 719);
-        float tVar = hash2(trId.x, trId.y, 751);
-        float tThresh = clamp(parkTreeF * 1.65 + (isRealPark ? 0.45 : 0.12), 0.0, 0.94);
-        if (length(trF) < 0.49 && tOcc < tThresh) {
-          vec3 trCol = vec3(38.0, 56.0, 30.0) + vec3(tVar * 22.0);
-          col = mix(col, trCol, microVis);
-          H = 2.6 + 0.7 * tVar;
-        }
-      }
-    }
-
-    // 6. Subtle grain (scaled down at mid-zoom so it never looks like TV static!)
-    float gr = (hash2(qid.x, qid.y, 19) - 0.5) * mix(5.0, 11.0, microVis);
-    col += vec3(gr, gr * 0.96, gr * 0.88);
-    // Inside v4 DNA box, let real urban/park density drive coverage so farmland/floodplains stay clean green!
-    // Organic feathered outer edge + real urban/park density mask (ZERO hard square box border!)
-    float edgeFadeV4 = clamp(v4W + (fbm1 - 0.5) * 0.22, 0.0, 1.0);
-    float realMask = smoothstep(0.06, 0.30, max(urbanF, parkTreeF * 0.85)) * smoothstep(0.04, 0.65, edgeFadeV4);
-    float cov = clamp(0.86 + uPot * 0.12, 0.0, 0.96) * realMask;
-    return mix(bgCol, clamp(col, 0.0, 255.0), cov);
-  }
 
   // 2-Level Through-Going Corridors + Oriented Neighborhood Quilt + Bright Rectangular Industrial Chunks!
 
@@ -1408,14 +746,6 @@
       }
     }
     // Extrude genuine pixel-art world monuments & outer-city features in true 2.5D/3D (even at 90x..220x)!
-    if (uFeatCount > 0 && uZoom >= 90.0 && uTiltDeg < 89.0) {
-      int fmH; vec3 fcH; bool fHitH;
-      float wfH = evalWorldFeatureHf(gc, fmH, fcH, fHitH);
-      if (fHitH && wfH > 0.3) {
-        float monLift = max(bldgLiftPx, clamp((uZoom - 90.0) * 0.045, 0.0, 28.0) * cos(uTiltDeg * 0.01745329));
-        hPx = max(hPx, (wfH / 9.5) * monLift * 1.15);
-      }
-    }
     return hPx;
   }
 
@@ -1957,55 +1287,6 @@
         }
       }
     }
-    if (false && !isForested && fieldFade > 0.02 && roughBi < 96.0 && elevBi < 178.0 && hClear > 0.06) {
-      float fieldFreq = uZoom >= 240.0 ? 28.0 : (uZoom >= 80.0 ? 15.0 : 8.5);
-      bool isSurveyPlain = (uCurYear >= 1800.0) && (lonHere < -30.0 || lonHere > 110.0) && (roughBi < 55.0);
-      float fAng = isSurveyPlain ? ((uMorphParams.y > 0.5) ? uMorphParams.x : 0.56) : 0.0;
-      float fc = cos(fAng), fs = sin(fAng);
-      float rgx = gx * fc - gy * fs, rgy = gx * fs + gy * fc;
-      float warpAmp = isSurveyPlain ? 0.16 : 2.2;
-      float wx = rgx * fieldFreq + (fbm1 - 0.5) * warpAmp + (fbm2 - 0.5) * (warpAmp * 0.35);
-      float wy = rgy * fieldFreq + (fbm2 - 0.5) * warpAmp - (fbm1 - 0.5) * (warpAmp * 0.35);
-      int cx = int(floor(wx)), cy = int(floor(wy));
-      float lx = wx - float(cx), ly = wy - float(cy);
-      float plotH = hash2(cx, cy, 311);
-      if (plotH < min(0.86, hClear * 1.15 + 0.06)) {
-        int plotType = int(plotH * 997.0);
-        float plotPx = uZoom / fieldFreq;
-        float hedgeFade = plotPx <= 7.0 ? 0.0 : min(1.0, (plotPx - 7.0) / 8.0);
-        bool isHedge = hedgeFade > 0.05 && (lx < 0.065 || ly < 0.065);
-        bool isEA = lonHere >= 98.0 && latHere < 42.0;
-        bool isMed = latHere < 44.5 && lonHere >= -10.0 && lonHere <= 42.0;
-        vec3 pCol;
-        if (isHedge) {
-          float nwL = (lx < 0.032 || ly < 0.032) ? 14.0 : -12.0;
-          pCol = vec3(58.0 + (fbm4 - 0.5) * 14.0 + nwL, 78.0 + (fbm4 - 0.5) * 16.0 + nwL, 42.0 + (fbm4 - 0.5) * 10.0 + nwL * 0.8);
-        } else if (isEA) {
-          int m = plotType % 4;
-          pCol = m == 0 ? vec3(86.0, 128.0, 74.0) : (m == 1 ? vec3(104.0, 142.0, 78.0) : (m == 2 ? vec3(78.0, 116.0, 84.0) : vec3(118.0, 134.0, 68.0)));
-        } else if (isMed) {
-          int m = plotType % 5;
-          pCol = m == 0 ? vec3(168.0, 152.0, 94.0) : (m == 1 ? vec3(132.0, 138.0, 82.0) : (m == 2 ? vec3(148.0, 122.0, 80.0) : (m == 3 ? vec3(114.0, 126.0, 72.0) : vec3(156.0, 140.0, 86.0))));
-        } else {
-          int m = plotType % 5;
-          pCol = m == 0 ? vec3(124.0, 132.0, 76.0) : (m == 1 ? vec3(86.0, 114.0, 62.0) : (m == 2 ? vec3(108.0, 112.0, 72.0) : (m == 3 ? vec3(78.0, 108.0, 58.0) : vec3(118.0, 124.0, 74.0))));
-        }
-        if (!isHedge && uZoom >= 38.0) {
-          // Suppress green rural crop striations inside urban areas so fields NEVER disrupt city blocks!
-          float urbQuiet = 1.0;
-          if (uHasUrbanEpoch == 1) {
-            uint epChk = fetchEpochByte(int(floor(gx * 4.0)), int(floor(gy * 4.0)), cols * 4, rows * 4);
-            if (float(epChk & 63u) > 4.0) urbQuiet = 0.0;
-          }
-          if (inMetroDens && mdPx.r > 0.10) urbQuiet = 0.0;
-          float axis = ((plotType & 1) == 1) ? lx : ly;
-          float furrow = ((((int(axis * 12.0) & 1) == 1) ? 4.5 : -4.5) + (fbm6 - 0.5) * 6.0) * urbQuiet;
-          pCol += vec3(furrow, furrow * 0.95, furrow * 0.8);
-        }
-        float fBlend = fieldFade * (isHedge ? (0.44 * hedgeFade) : 0.36);
-        col = mix(col, pCol + vec3(shade * 0.45, shade * 0.45, shade * 0.38), fBlend);
-      }
-    }
 
     // ========================================================================================================
     // ROAD-GRAVITY STOCHASTIC URBAN FIELD + BOTTOM-UP SCALE-CONSISTENT HIERARCHICAL PIXELATION
@@ -2431,11 +1712,6 @@
     }
 
     // Genuine pixel-art world monuments strictly OUTSIDE loaded city_hf cores (never stamps programmer-art Tower of London over london.bin!)
-    if (uFeatCount > 0 && uZoom >= 90.0 && !inCoreBox) {
-      bool hitWF = false;
-      vec3 wfCol = shadeWorldFeatureHf(vec2(gx, gy), col, hitWF);
-      if (hitWF) col = wfCol;
-    }
 
     if (uTiltDeg < 89.0) {
       // Shaded sculpted 2.5D pixel-art mountain cliffs, ridges & building walls + subtle atmospheric horizon mist!
@@ -2480,7 +1756,6 @@
         "uPolarTex", "uHasPolar",
         "uV4FieldTex", "uHasV4Field", "uV4FieldBounds", "uV4Dim",
         "uSkylineTex", "uHasSkyline", "uSkylineBounds", "uSkylineScale",
-        "uFeatCount", "uFeatPos", "uFeatMeta",
         "uRegTownCount", "uRegTownPos", "uRegTownMeta"
       ];
       for (const n of names) this.u[n] = gl.getUniformLocation(prog, n);
@@ -2813,24 +2088,9 @@
       bind2D(7, this.texCoreHf, u.uCoreHfTex);
       bind2D(8, this.texProjMesh, u.uProjMeshTex);
       bind2D(9, this.texTerrainStruct, u.uTerrainStructTex);
-      if (!this.uploadedFractalFlora && app.terrainFractalParams && app.floraLSystemAtlas &&
-          app.terrainFractalParams.length === 900 * 338 * 4 && app.floraLSystemAtlas.length === 32 * 64 * 64 * 4) {
-        // Pack 900x338 ETOPO/Köppen params (rows 0..337) + 8x4x64x64 3D L-system tree atlas (rows 338..593, cols 0..511) into ONE 900x594 RGBA8 texture on Unit 10!
-        const packed = new Uint8Array(900 * 594 * 4);
-        packed.set(app.terrainFractalParams, 0);
-        const srcA = app.floraLSystemAtlas;
-        for (let cid = 0; cid < 8; cid++) {
-          for (let v = 0; v < 4; v++) {
-            const layerOff = (cid * 4 + v) * 64 * 64 * 4;
-            for (let py = 0; py < 64; py++) {
-              const dstOff = ((338 + v * 64 + py) * 900 + cid * 64) * 4;
-              const srcOff = layerOff + py * 64 * 4;
-              packed.set(srcA.subarray(srcOff, srcOff + 64 * 4), dstOff);
-            }
-          }
-        }
+      if (!this.uploadedFractalFlora && app.terrainFractalParams && app.terrainFractalParams.length === 900 * 338 * 4) {
         gl.bindTexture(gl.TEXTURE_2D, this.texRoadSdf);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 900, 594, 0, gl.RGBA, gl.UNSIGNED_BYTE, packed);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 900, 338, 0, gl.RGBA, gl.UNSIGNED_BYTE, app.terrainFractalParams);
         this.uploadedFractalFlora = true;
       }
       bind2D(10, this.texRoadSdf, u.uFractalFloraTex);
@@ -2921,26 +2181,6 @@
       const pp = app.getPrehistParams ? app.getPrehistParams(curYear) : [0.0, 0.0];
       gl.uniform2f(u.uPrehistParams, pp[0], pp[1]);
 
-      const feats = (!isPrehist && app.getActivePixelFeatures) ? app.getActivePixelFeatures(curYear, W, H) : [];
-      const fCount = Math.min(8, feats.length);
-      gl.uniform1i(u.uFeatCount, fCount);
-      if (fCount > 0) {
-        const posArr = new Float32Array(32);
-        const metaArr = new Float32Array(32);
-        for (let i = 0; i < fCount; i++) {
-          const ft = feats[i];
-          posArr[i * 4 + 0] = ft.gx;
-          posArr[i * 4 + 1] = ft.gy;
-          posArr[i * 4 + 2] = ft.rGx;
-          posArr[i * 4 + 3] = ft.rGy;
-          metaArr[i * 4 + 0] = ft.kindId;
-          metaArr[i * 4 + 1] = ft.rot || 0;
-          metaArr[i * 4 + 2] = ft.styleId || 0;
-          metaArr[i * 4 + 3] = ft.eraFlag || 0;
-        }
-        gl.uniform4fv(u.uFeatPos, posArr);
-        gl.uniform4fv(u.uFeatMeta, metaArr);
-      }
 
       const rTowns = (!isPrehist && app.getVisibleRegionalTowns) ? app.getVisibleRegionalTowns(curYear, W, H) : [];
       const rtCount = Math.min(24, rTowns.length);
