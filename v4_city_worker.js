@@ -186,11 +186,39 @@ function evalIrregularParcel(rx, ry, rowPitch, minW, maxW, gapFrac, seed) {
   return { inside, bHash, szHash, colIdx, rowIdx };
 }
 
-function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
+function buildCityPalette(cityPal, lat, lon) {
+  if (!cityPal || cityPal.length < 18) return getRegionalPalette(lat, lon);
+  const gnd  = [cityPal[0],  cityPal[1],  cityPal[2]];
+  const dark = [cityPal[3],  cityPal[4],  cityPal[5]];
+  const mid  = [cityPal[6],  cityPal[7],  cityPal[8]];
+  const warm = [cityPal[9],  cityPal[10], cityPal[11]];
+  const brt  = [cityPal[12], cityPal[13], cityPal[14]];
+  const tree = [cityPal[15], cityPal[16], cityPal[17]];
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const lift = (c, d) => [Math.min(232, c[0] + d), Math.min(232, c[1] + d), Math.min(232, c[2] + d)];
+  // Derive full 14-slot cohesive heightfield palette directly from THIS city's own 6 empirical satellite colors!
+  const grass   = [Math.max(46, tree[0] + 10), Math.min(138, tree[1] + 22), Math.max(36, tree[2] - 4)];
+  const grassHi = lift(grass, 18);
+  const forest  = [Math.max(26, tree[0] - 24), Math.max(40, tree[1] - 18), Math.max(20, tree[2] - 22)];
+  const whitePk = lift(brt, 28);
+  const silver  = lift(brt, 8);
+  const apron   = lerp(gnd, whitePk, 0.36);
+  const road    = lift(gnd, 10);
+  const majRoad = lift(gnd, 24);
+  const railBed = [Math.min(210, gnd[0] + 24), Math.min(198, gnd[1] + 14), Math.max(70, gnd[2] - 4)];
+  return {
+    ground: gnd, conc: lift(gnd, 4), grass, grassHi, forest,
+    darkSlate: dark, midGrey: mid, warmRoof: lift(warm, 6),
+    silverGrey: silver, whitePeak: whitePk, apron, road, majorRoad: majRoad, railBed,
+    warmBias: 0.0,
+  };
+}
+
+function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed, cityPal) {
   const N = 768;
   const NN = N * N;
   const coordS = 512.0 / N; // Keep physical block/tree/noise sizes identical while rendering 2.25x sharper at 768x768!
-  const pal = getRegionalPalette(lat, lon);
+  const pal = buildCityPalette(cityPal, lat, lon);
 
   const urbanF   = new Float32Array(NN);
   const parkF    = new Float32Array(NN);
@@ -250,7 +278,7 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
   // Pass 1: Build contiguous 5-tone heightfield (exact palmerston_north_real_hf.py material hierarchy!)
   for (let y = 0; y < N; y++) {
     const row = y * N;
-    const edgeY = Math.min(y, N - 1 - y) / (N * 0.12);
+    const edgeY = Math.min(y, N - 1 - y) / (N * 0.03);
     for (let x = 0; x < N; x++) {
       const idx = row + x;
       const isWat = water[idx] === 1;
@@ -271,15 +299,13 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
         continue;
       }
 
-      const edgeX = Math.min(x, N - 1 - x) / (N * 0.12);
+      const edgeX = Math.min(x, N - 1 - x) / (N * 0.03);
       const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
       const sxC = x * coordS, syC = y * coordS;
       const mN = fbm2(sxC * 0.022, syC * 0.022, seed + 401) - 0.5;
       const densityMask = Math.max(uF, pF * 0.85, isArt ? 0.9 : 0.0, isRail ? 0.9 : 0.0, isShing ? 0.85 : 0.0);
-      const eFade = Math.max(0.0, Math.min(1.0, edgeW + mN * 0.30));
       const dSmooth = Math.max(0.0, Math.min(1.0, (densityMask - 0.06) / 0.24));
-      const eSmooth = Math.max(0.0, Math.min(1.0, (eFade - 0.04) / 0.62));
-      const aVal = Math.round(Math.max(0.0, Math.min(1.0, dSmooth * eSmooth)) * 255.0);
+      const aVal = Math.round(Math.max(0.0, Math.min(1.0, dSmooth * edgeW)) * 255.0);
       alphaOut[idx] = aVal;
       if (aVal === 0) { H[idx] = 0.20; continue; }
 
@@ -447,8 +473,8 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
 
 if (typeof self !== "undefined" && typeof self.postMessage === "function") {
   self.onmessage = (e) => {
-    const { id, rgba, dim, lat, lon, axisRad, gridness, seed } = e.data;
-    const out = synthesizeV4City(new Uint8Array(rgba), dim || 160, lat || 0, lon || 0, axisRad || 0.42, gridness || 0.5, seed || 42);
+    const { id, rgba, dim, lat, lon, axisRad, gridness, seed, cityPal } = e.data;
+    const out = synthesizeV4City(new Uint8Array(rgba), dim || 160, lat || 0, lon || 0, axisRad || 0.42, gridness || 0.5, seed || 42, cityPal || null);
     self.postMessage({ id, out, size: 768 }, [out.buffer]);
   };
 }

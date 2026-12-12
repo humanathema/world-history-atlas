@@ -528,7 +528,7 @@ class AtlasApp {
         optJson("data/city_features.json?v=1"),
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
-        optJson("data/v4_dna/index.json?v=4"),
+        optJson("data/v4_dna/index.json?v=5"),
         optJson("data/mat4_hf/index.json?v=1"),
         optJson("data/city_heights/index.json?v=2"),
         fetchBinGz("data/terrain_fractal_params.bin.gz?v=1", null),
@@ -4779,7 +4779,7 @@ class AtlasApp {
           if (!this._v4PendingMeta) this._v4PendingMeta = new Map();
           if (!this._v4Worker && typeof Worker !== "undefined") {
             try {
-              this._v4Worker = new Worker("v4_city_worker.js?v=4");
+              this._v4Worker = new Worker("v4_city_worker.js?v=5");
               this._v4Worker.onmessage = (ev) => {
                 const { id, out, size } = ev.data || {};
                 const pm = this._v4PendingMeta.get(id);
@@ -4838,6 +4838,7 @@ class AtlasApp {
                     id: bestV4Id, rgba: rgba.buffer, dim: dimV4,
                     lat: bestV4Meta.lat, lon: bestV4Meta.lon,
                     axisRad: axV4, gridness: grV4, seed: 42,
+                    cityPal: bestV4Meta.p || null,
                   }, [rgba.buffer]);
                 }
               }).catch(() => {});
