@@ -4779,7 +4779,7 @@ class AtlasApp {
           if (!this._v4PendingMeta) this._v4PendingMeta = new Map();
           if (!this._v4Worker && typeof Worker !== "undefined") {
             try {
-              this._v4Worker = new Worker("v4_city_worker.js?v=5");
+              this._v4Worker = new Worker("v4_city_worker.js?v=6");
               this._v4Worker.onmessage = (ev) => {
                 const { id, out, size } = ev.data || {};
                 const pm = this._v4PendingMeta.get(id);

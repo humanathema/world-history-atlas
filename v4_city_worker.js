@@ -293,18 +293,22 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed, cityPal)
       const rF = redF[idx];
 
       const isBridge = isArt && dw <= 1.6;
+      const edgeX = Math.min(x, N - 1 - x) / (N * 0.03);
+      const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
       if (isWat && !isBridge) {
-        alphaOut[idx] = 0;
+        // Draw real harbour/bay/river water (e.g. Wellington Harbour, Sydney Harbour) instead of transparent green land!
+        colR[idx] = 20.0; colG[idx] = 48.0; colB[idx] = 76.0;
         H[idx] = 0.0;
+        alphaOut[idx] = Math.round(edgeW * 245.0);
         continue;
       }
 
-      const edgeX = Math.min(x, N - 1 - x) / (N * 0.03);
-      const edgeW = Math.max(0.0, Math.min(1.0, Math.min(edgeX, edgeY)));
       const sxC = x * coordS, syC = y * coordS;
       const mN = fbm2(sxC * 0.022, syC * 0.022, seed + 401) - 0.5;
-      const densityMask = Math.max(uF, pF * 0.85, isArt ? 0.9 : 0.0, isRail ? 0.9 : 0.0, isShing ? 0.85 : 0.0);
-      const dSmooth = Math.max(0.0, Math.min(1.0, (densityMask - 0.06) / 0.24));
+      // Only paint urban footprint + inner-city parks (NEVER paint rural mountain forest outside the city as a square box!)
+      const innerPark = (uF > 0.12) ? pF * 0.90 : 0.0;
+      const densityMask = Math.max(uF, innerPark, isArt ? 0.9 : 0.0, isRail ? 0.9 : 0.0, isShing ? 0.85 : 0.0);
+      const dSmooth = Math.max(0.0, Math.min(1.0, (densityMask - 0.10) / 0.22));
       const aVal = Math.round(Math.max(0.0, Math.min(1.0, dSmooth * edgeW)) * 255.0);
       alphaOut[idx] = aVal;
       if (aVal === 0) { H[idx] = 0.20; continue; }
