@@ -1218,10 +1218,10 @@
     // At regional/city zoom (z >= 65x), switch straight to clean street-aligned heightfield (keeps NZ regional towns crisp instead of fuzzy grey blobs!)
     if (zoom >= 65.0) {
       float fpVis = clamp((zoom - 65.0) / 80.0, 0.0, 1.0);
-      float targetFreq = clamp(zoom / 21.0, 18.0, 96.0 * blkScaleMul);
-      float octFreq = 18.0 * exp2(clamp(floor(log2(targetFreq / 18.0)), 0.0, 3.0));
+      float targetFreq = clamp(zoom / 10.0, 32.0, 260.0 * blkScaleMul);
+      float octFreq = 32.0 * exp2(clamp(floor(log2(targetFreq / 32.0)), 0.0, 3.0));
       vec2 freqS = vec2(octFreq) * vec2(1.0, aspect.y > 1.5 ? 0.58 : 1.0);
-      bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.115, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.068)) < 1.0);
+      bool isParisQ = (curYear >= 1853.0) && (regSt == 1) && !isAmer && (length(vec2((uGridBounds.x + gPos.x * (uGridBounds.y - uGridBounds.x) / max(1.0, uGridDims.x - 1.0) - 2.345) / 0.22, (uGridBounds.z + gPos.y * (uGridBounds.w - uGridBounds.z) / max(1.0, uGridDims.y - 1.0) - 48.857) / 0.14)) < 1.0);
       bool isCommQ = !isParisQ && (uPot > 0.86 && curYear >= 1910.0 && (isAmer || regSt == 2));
       vec3 hfCol = shadeProcHeightfield(gPos, isParisQ ? 0.24 : dAng, freqS, uPot, regSt, isAmer, isParisQ, isCommQ, curYear);
       // Soft feather into countryside at town fringes (uPot < 0.28) so regional towns blend organically into pastures!
@@ -1386,9 +1386,8 @@
       tiltCos = cos(uTiltDeg * 0.01745329);
       // Scale mountain relief proportionally with zoom (zero crazy spikes when zoomed out to whole globe!)
       float mtnLiftPx = clamp((uZoom - 2.0) * 0.48, 0.0, 38.0) * tiltCos;
-      // Disable noisy single-pixel building raymarching (eliminated vertical dripping needles on Manhattan & dense cities;
-      // mountain relief & world monuments still extrude cleanly in 2.5D while buildings use crisp NW-lit cast shadows!)
-      float bldgLiftPx = 0.0;
+      // Clean clamped 2.5D/3D building extrusion when tilted (works on phone & desktop; max 9px lift -> zero vertical needles!)
+      float bldgLiftPx = (uZoom >= 120.0) ? clamp((uZoom - 120.0) * 0.014, 0.0, 9.0) * tiltCos : 0.0;
       float maxLiftPx = max(mtnLiftPx, bldgLiftPx);
       if (maxLiftPx >= 1.5) {
         float stepPx = max(uPixStep, maxLiftPx / 28.0);
@@ -1764,7 +1763,7 @@
     // HYDE Historical Agricultural Clearance
     float hClear = 0.0;
     if (uHasHyde == 1) {
-      vec2 huv = (vec2(gx, gy) + vec2(fbm1 - 0.5, fbm2 - 0.5) * 3.2) / uGridDims;
+      vec2 huv = (vec2(gx, gy) + vec2(fbm1 - 0.5, fbm2 - 0.5) * 9.5 + vec2(fbm3 - 0.5, fbm4 - 0.5) * 3.5) / uGridDims;
       hClear = texture(uHydeTex, clamp(huv, 0.0, 1.0)).r;
       if ((wSum < 0.95 || landBi < 0.99) && hClear < 0.10) {
         float hMax = hClear;
@@ -2036,7 +2035,7 @@
           float gr = (fbm4 - 0.5) * 12.0 + (fbm5 - 0.5) * 8.0;
           if (mdDens > 0.18) {
             float dNorm = clamp((mdDens - 0.18) / 0.74, 0.0, 1.0);
-            bool isParisCore = (uCurYear >= 1853.0) && (length(vec2((lonHere - 2.345) / 0.18, (latHere - 48.857) / 0.11)) < 1.0);
+            bool isParisCore = (uCurYear >= 1853.0) && (length(vec2((lonHere - 2.345) / 0.22, (latHere - 48.857) / 0.14)) < 1.0);
             bool isEuroM = (!isAmerM) && (regStM == 0 || regStM == 1);
             vec3 uCol;
             if (isParisCore) {
@@ -2077,7 +2076,7 @@
 
               // Subtle curving mid-tier avenues separating angled districts + commercial flares along arterials
               float aveVis = clamp((uZoom - 220.0) / 360.0, 0.0, 1.0);
-              bool isMidAve = (vAng.x < 0.018) && (dNorm > 0.28) && (fbm4 > 0.32);
+              bool isMidAve = !isParisCore && (vAng.x < 0.018) && (dNorm > 0.28) && (fbm4 > 0.32);
               float aveProx = clamp(1.0 - vAng.x / 0.12, 0.0, 1.0);
               // Disabled legacy roadProx/commFlare bright-white highway blocks (fixes fake blocks along London highways!)
               float commFlare = 0.0;
@@ -2097,8 +2096,8 @@
                 // Crisp mid-tier boulevard / avenue dividing angled neighborhoods
                 micCol = uCurYear >= 1900.0 ? vec3(192.0, 188.0, 176.0) : vec3(214.0, 202.0, 168.0);
               } else if (uZoom >= 260.0) {
-                // True procedural city_hf heightfield with NW/SE pitched-roof relief & cast shadows (exact 1:1 match with 3D extrusion!)
-                vec2 freqS = vec2(110.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
+                // True procedural city_hf heightfield matched 1:1 to historic core building scale (260 vs old 110!)
+                vec2 freqS = vec2(260.0 * blkScale) * vec2(1.0, asp.y > 1.5 ? 0.58 : 1.0);
                 bool isCommM = (uCurYear >= 1915.0) && (commFlare > 0.42) && !isParisCore;
                 micCol = shadeProcHeightfield(vec2(gx, gy), dAng, freqS, dNorm, regStM, isAmerM, isParisCore, isCommM, uCurYear);
               } else if (dE < 0.095) {
@@ -2221,9 +2220,9 @@
       float ridgeSup = ridgeH * 18.0;
       float epOrg = epBi + rdGrav + valleyBoost - ridgeSup + (beadCluster - 0.52) * (11.5 * townScale) + (fbm3 - 0.5) * 2.4;
 
-      // Strict real-city threshold (epBi > 16.0 & epOrg >= max(eraCut, 24.0)): eliminates fake grey urbanisation across rural Europe while keeping real cities & NZ towns crisp!
-      float effEraCut = max(eraCut, 24.0);
-      if (epBi > 16.0 && epOrg >= effEraCut) {
+      // Strict real-city threshold (epBi > 28.0 & effEraCut >= 34.0): wipes out smeared grey rural fuzz over northern France/Belgium/Germany!
+      float effEraCut = max(eraCut, 34.0);
+      if (epBi > 28.0 && epOrg >= effEraCut) {
         float uPot = clamp((epOrg - effEraCut) / 16.0, 0.0, 1.0);
         // Core lock so dense downtowns (Manhattan/London/Paris/Rome/Nanchang) stay solid & unmistakable
         if (epBi >= 28.0) uPot = max(uPot, clamp((epBi - 22.0) / 14.0, 0.58, 0.96));
@@ -2701,14 +2700,15 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, MESH_N + 1, MESH_N + 1, 0, gl.RG, gl.FLOAT, md);
       }
 
-      // Adaptive pixel-art resolution while zooming/panning (0.42x = 5.7x fewer GPU pixels -> instant 60fps, then snaps razor-sharp on settle!)
+      // Adaptive pixel-art resolution while zooming/panning (0.42x = 5.7x fewer GPU pixels -> instant 60fps!)
+      // Resize canvas directly to (rW, rH) so WebGL (0,0)..(rW,rH) maps 100% 1:1 to screen (0,0)..(W,H) with ZERO overlay drift!
       const isFastMove = !!(app._isZoomingOrPanning || app.dragging);
       const rScale = isFastMove ? 0.42 : 1.0;
       const rW = Math.max(240, Math.round(W * rScale));
       const rH = Math.max(160, Math.round(H * rScale));
-      if (this.canvas.width < rW || this.canvas.height < rH) {
-        this.canvas.width = Math.max(this.canvas.width, W);
-        this.canvas.height = Math.max(this.canvas.height, H);
+      if (this.canvas.width !== rW || this.canvas.height !== rH) {
+        this.canvas.width = rW;
+        this.canvas.height = rH;
       }
 
       gl.viewport(0, 0, rW, rH);
@@ -2815,7 +2815,7 @@
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       const prevSmooth = ctx.imageSmoothingEnabled;
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.canvas, 0, this.canvas.height - rH, rW, rH, 0, 0, W, H);
+      ctx.drawImage(this.canvas, 0, 0, rW, rH, 0, 0, W, H);
       ctx.imageSmoothingEnabled = prevSmooth;
       return true;
     }

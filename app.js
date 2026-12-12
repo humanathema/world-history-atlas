@@ -13537,7 +13537,7 @@ class AtlasApp {
       // Smooth proportional exponential zoom (gentle on Mac trackpads, responsive on mouse wheels, ZERO giant jumps!)
       const clampedDy = Math.max(-140, Math.min(140, dy));
       const factor = Math.exp(-clampedDy * (e.ctrlKey ? 0.0085 : 0.0028));
-      const nextZoom = Math.max(0.85, Math.min(950, this.zoom * factor));
+      const nextZoom = Math.max(0.85, Math.min(32000, this.zoom * factor));
       if (!Number.isFinite(nextZoom) || nextZoom === this.zoom) return;
       this._isZoomingOrPanning = true;
       clearTimeout(this._zoomSettleTmr);
@@ -13602,6 +13602,7 @@ class AtlasApp {
           globeRoll: this.globeRoll || 0,
           mapRoll: this.mapRoll || 0,
           tiltDeg: this.tiltDeg || 90,
+          mode: null, // Locks cleanly to either "zoom" or "tilt_rot" so they NEVER fight each other!
         };
       }
     }, { passive: false });
@@ -13634,22 +13635,33 @@ class AtlasApp {
         const cyNow = (t0.clientY + t1.clientY) * 0.5;
         const dcx = cxNow - this.pinchStart.cx;
         const dcy = cyNow - this.pinchStart.cy;
-        // Two-finger vertical drag: forward/up tilts down (toward 30°), back/down tilts up (toward 90°)!
-        this.tiltDeg = Math.round(Math.max(30, Math.min(90, this.pinchStart.tiltDeg + dcy * 0.28)));
-        // Two-finger horizontal drag: left turns right, right turns left (works on 3D Globe AND Flat/2.5D)!
-        if (this.projection === "globe") {
-          this.globeRoll = (this.pinchStart.globeRoll - dcx * 0.35 + 360.0) % 360.0;
-        } else {
-          this.mapRoll = (this.pinchStart.mapRoll - dcx * 0.35 + 360.0) % 360.0;
+        const dDist = Math.abs(dist - this.pinchStart.dist);
+        const dMove = Math.hypot(dcx, dcy);
+        // Lock gesture mode once past deadzone: pinch = pure zoom; two-finger drag = pure tilt + rotate!
+        if (!this.pinchStart.mode) {
+          if (dDist > 14 && dDist > dMove * 0.9) this.pinchStart.mode = "zoom";
+          else if (dMove > 10) this.pinchStart.mode = "tilt_rot";
         }
-        const rect = this.canvas.getBoundingClientRect();
-        const sx = cxNow - rect.left;
-        const sy = cyNow - rect.top;
-        const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
-        this.zoom = Math.max(0.85, Math.min(32000, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
-        const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
-        this.camX += pxBefore - pxAfter;
-        this.camY += pyBefore - pyAfter;
+        this._isZoomingOrPanning = true;
+        if (this.pinchStart.mode === "tilt_rot") {
+          this.tiltDeg = Math.round(Math.max(30, Math.min(90, this.pinchStart.tiltDeg + dcy * 0.30)));
+          if (this.projection === "globe") {
+            this.globeRoll = (this.pinchStart.globeRoll - dcx * 0.35 + 360.0) % 360.0;
+          } else {
+            this.mapRoll = (this.pinchStart.mapRoll - dcx * 0.35 + 360.0) % 360.0;
+          }
+        } else if (this.pinchStart.mode === "zoom") {
+          const rect = this.canvas.getBoundingClientRect();
+          const sx = cxNow - rect.left;
+          const sy = cyNow - rect.top;
+          const [pxBefore, pyBefore] = this.screenToProj(sx, sy);
+          this.zoom = Math.max(0.85, Math.min(32000, this.pinchStart.zoom * (dist / this.pinchStart.dist)));
+          const [pxAfter, pyAfter] = this.screenToProj(sx, sy);
+          this.camX += pxBefore - pxAfter;
+          this.camY += pyBefore - pyAfter;
+        }
+        clearTimeout(this._zoomSettleTmr);
+        this._zoomSettleTmr = setTimeout(() => { this._isZoomingOrPanning = false; this.staticFrameKey = null; this.render(); }, 150);
         this.render();
       }
     }, { passive: false });
@@ -13725,10 +13737,36 @@ class AtlasApp {
     const projSel = document.getElementById("projSelect");
     if (projSel) {
       projSel.addEventListener("change", (e) => {
+        // Preserve exact current (lat, lon) center and zoom level when switching projections!
+        const g = this.world && this.world.grid;
+        let curLat = this.globeLat || 26.0, curLon = this.globeLon || 22.0;
+        if (this.projection !== "globe" && g) {
+          const rect = this.canvas.getBoundingClientRect();
+          const [cgx, cgy] = this.screenToGrid(rect.width * 0.5, rect.height * 0.5);
+          if (Number.isFinite(cgx) && Number.isFinite(cgy)) {
+            curLon = g.lon0 + (cgx / (this.cols - 1)) * (g.lon1 - g.lon0);
+            curLat = g.lat0 + (cgy / (this.rows - 1)) * (g.lat1 - g.lat0);
+          }
+        }
+        const prevZoom = this.zoom;
         this.projection = e.target.value;
         this.buildProjLut();
         this.overlayDirty = true;
-        this.jumpTo("world");
+        this.staticFrameKey = null;
+        if (this.projection === "globe") {
+          this.globeLon = curLon;
+          this.globeLat = Math.max(-85, Math.min(85, curLat));
+          this.zoom = prevZoom;
+        } else if (g) {
+          const [px, py] = this.latLonToProj(curLat, curLon);
+          if (Number.isFinite(px) && Number.isFinite(py)) {
+            this.camX = px;
+            this.camY = py;
+          }
+          this.zoom = prevZoom;
+        }
+        this.rebuildMacroOverlay();
+        this.render();
       });
     }
     const styleSel = document.getElementById("styleSelect");
