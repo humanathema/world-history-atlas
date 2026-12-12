@@ -591,7 +591,9 @@ class AtlasApp {
         optJson("data/city_features.json?v=1"),
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
-      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370]) => {
+        optJson("data/v4_dna/index.json?v=1"),
+      ]).then(([c8Buf, ueBuf, tsBuf, ufaBuf, hfi, mhi, cmhi, rhi, mdi, wcm, cft, tr, g3370, v4i]) => {
+        if (v4i) this.v4DnaIndex = v4i;
         if (c8Buf) this.coastHiRes8x = new Uint8Array(c8Buf);
         if (ueBuf) this.urbanEpoch = new Uint8Array(ueBuf);
         if (tsBuf) this.terrainStruct = new Uint8Array(tsBuf);
@@ -6059,49 +6061,45 @@ class AtlasApp {
               bestH6.water_frac > 0.08 ? 1.0 : this.activeMorphParams[3],
             ];
           }
-          // Decode & cache exact 24x24 v4 spatial fields (R=rho, G=tree, B=c2, A=s2) with exact Web Mercator z=14 3x3 bounds!
-          if (bestH6 && bestH6.fields_24x24_b64 && zNow >= 60 && curYear >= (bestH6.founded ?? -4000)) {
+          // Stream & cache exact 160x160 v4 DNA packet (R=urban, G=park_tree, B=bitmask[art|rail|comm|shingle|water|local], A=red_roof)
+          if (this.v4DnaIndex && zNow >= 55) {
             if (!this._v4FieldCache) this._v4FieldCache = new Map();
-            const cidV4 = bestH6.id;
-            const cached = this._v4FieldCache.get(cidV4);
-            if (cached && cached.rgba) {
-              this.activeV4Field = cached;
-            } else if (!cached) {
-              this._v4FieldCache.set(cidV4, { loading: true });
-              // Exact Slippy Map Web Mercator z=14, radius=1 (3x3 tile) geographic bounding box
-              const n14 = 16384;
-              const latRad = bestH6.lat * Math.PI / 180;
-              const tx = Math.floor((bestH6.lon + 180) / 360 * n14);
-              const ty = Math.floor((1 - Math.asinh(Math.tan(latRad)) / Math.PI) / 2 * n14);
-              const t2lon = (x) => (x / n14) * 360 - 180;
-              const t2lat = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n14))) * 180 / Math.PI;
-              const lon0W = t2lon(tx - 1), lon1W = t2lon(tx + 2);
-              const latNW = t2lat(ty - 1), latSW = t2lat(ty + 2);
-              const gx0 = (lon0W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
-              const gx1 = (lon1W - gGrid.lon0) / (gGrid.lon1 - gGrid.lon0) * (cols - 1);
-              const gyA = (latNW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
-              const gyB = (latSW - gGrid.lat0) / (gGrid.lat1 - gGrid.lat0) * (rows - 1);
-              const gy0 = Math.min(gyA, gyB), gy1 = Math.max(gyA, gyB);
-              try {
-                const binStr = atob(bestH6.fields_24x24_b64);
-                const bytes = new Uint8Array(binStr.length);
-                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-                const ds = new DecompressionStream("deflate");
-                new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer().then((buf) => {
-                  const pl = new Uint8Array(buf);
-                  if (pl.length === 4 * 24 * 24) {
-                    const rgba = new Uint8Array(24 * 24 * 4);
-                    for (let p = 0; p < 576; p++) {
-                      rgba[p * 4]     = pl[p];          // rho (built density)
-                      rgba[p * 4 + 1] = pl[576 + p];    // tree (canopy/parks)
-                      rgba[p * 4 + 2] = pl[1152 + p];   // c2 (cos 2*theta)
-                      rgba[p * 4 + 3] = pl[1728 + p];   // s2 (sin 2*theta)
-                    }
-                    this._v4FieldCache.set(cidV4, { id: cidV4, rgba, gx0, gx1, gy0, gy1 });
+            let bestV4Id = null, bestV4Meta = null, bestV4D = 0.45;
+            for (const [cidV4, meta] of Object.entries(this.v4DnaIndex)) {
+              if (curYear < (meta.fy ?? -4000)) continue;
+              const dLa = Math.abs(mLat - meta.lat);
+              if (dLa > bestV4D) continue;
+              const dLo = Math.abs(((mLon - meta.lon + 540) % 360) - 180);
+              const dd = Math.hypot(dLa, dLo);
+              if (dd < bestV4D) { bestV4D = dd; bestV4Id = cidV4; bestV4Meta = meta; }
+            }
+            if (bestV4Id && bestV4Meta) {
+              const cached = this._v4FieldCache.get(bestV4Id);
+              if (cached && cached.rgba) {
+                this.activeV4Field = cached;
+              } else if (!cached) {
+                this._v4FieldCache.set(bestV4Id, { loading: true });
+                fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=1`).then((r) => {
+                  if (!r.ok) throw new Error("404");
+                  return r.arrayBuffer();
+                }).then((gzBuf) => {
+                  const ds = new DecompressionStream("gzip");
+                  return new Response(new Blob([gzBuf]).stream().pipeThrough(ds)).arrayBuffer();
+                }).then((buf) => {
+                  const rgba = new Uint8Array(buf);
+                  if (rgba.length === 160 * 160 * 4) {
+                    this._v4FieldCache.set(bestV4Id, {
+                      id: bestV4Id,
+                      rgba,
+                      gx0: bestV4Meta.gx0,
+                      gx1: bestV4Meta.gx1,
+                      gy0: bestV4Meta.gy0,
+                      gy1: bestV4Meta.gy1,
+                    });
                     this.render();
                   }
                 }).catch(() => {});
-              } catch (_) {}
+              }
             }
           }
         }
