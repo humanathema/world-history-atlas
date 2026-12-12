@@ -1881,13 +1881,13 @@
     }
     float greenSah = clamp(uPrehistParams.y, 0.0, 1.0);
     if (greenSah > 0.02) {
-      // Authentic multi-biome Holocene Green Sahara (African Humid Period 10,500-3,500 BCE):
-      // - Highland woodlands on Tassili/Ahaggar/Tibesti/Ennedi massifs
-      // - Mega-Lake Chad + Lake Megafezzan + braided Tamanrasset/Howar paleoriver wadis
-      // - Textured pixel-art acacia savanna & steppe (100% consistent with Earth terrain!)
+      // Authentic multi-biome Green Sahara & Green Arabia (MIS 5e / 5c / 5a / Holocene AHP precession windows):
+      // - Highland woodlands on Tassili/Ahaggar/Tibesti/Ennedi & Asir/Hajar massifs
+      // - Mega-Lake Chad + Lake Megafezzan + Nefud/Rub' al Khali paleolakes + braided Tamanrasset/Howar/Sahabi wadis
       float sahN = (fbm1 - 0.5) * 0.36 + (fbm2 - 0.5) * 0.18 + (fbm3 - 0.5) * 0.08;
       float dSah = length(vec2((lonHere - 9.0) / 29.0, (latHere - 21.5) / 11.8)) + sahN;
-      float sahMask = clamp((1.08 - dSah) * 2.1, 0.0, 1.0) * greenSah;
+      float dArab = length(vec2((lonHere - 46.0) / 12.5, (latHere - 22.0) / 8.8)) + sahN;
+      float sahMask = clamp((1.08 - min(dSah, dArab)) * 2.1, 0.0, 1.0) * greenSah;
       if (sahMask > 0.02) {
         float dChad = length(vec2((lonHere - 15.8) * 0.34, (latHere - 16.0) * 0.52)) + (fbm2 - 0.5) * 0.28 + (fbm3 - 0.5) * 0.10;
         float dFezz = length(vec2((lonHere - 13.5) * 0.52, (latHere - 26.5) * 0.85)) + (fbm2 - 0.5) * 0.25;
