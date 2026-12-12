@@ -3171,7 +3171,8 @@ class AtlasApp {
           // 1) Street-Partitioned Urban Parcel Base & Street-Aligned Building Blocks (z >= 135x)!
           //    Quiets the unrelated diagonal WebGL wallpaper along every OSM & subsidiary street corridor and stamps
           //    pitched roof blocks aligned strictly PARALLEL to the real OSM + planar subsidiary street graph!
-          if (z >= 135.0) {
+          // Disabled legacy 2D canvas street-aligned building blocks & subsidiary highway street sprouting over Western Europe/London!
+          if (false && z >= 135.0) {
             const blkFade = Math.min(1.0, (z - 135.0) / 140.0);
             const parcelW = Math.min(34, Math.max(10, 10 + Math.log2(z / 135.0) * 11.0));
             // 1a) Soft courtyard/parcel base along OSM walls + tier-3 avenues so buildings sit inside real street-bounded blocks
@@ -3224,7 +3225,7 @@ class AtlasApp {
                 }
               }
             }
-          } else if (tier3Paths.length) {
+          } else if (false && tier3Paths.length) {
             ctx.lineWidth = Math.max(2.6, Math.min(9.5, subLenPx * 0.16));
             ctx.strokeStyle = `rgba(154, 116, 92, ${(0.24 * subFade).toFixed(2)})`;
             ctx.beginPath();
@@ -3233,8 +3234,8 @@ class AtlasApp {
             }
             ctx.stroke();
           }
-          // 2) Tier-4 fine planar residential cross-lanes
-          if (tier4Paths.length) {
+          // 2) Tier-4 fine planar residential cross-lanes (disabled)
+          if (false && tier4Paths.length) {
             ctx.lineWidth = Math.max(0.65, 0.40 * wScaleO) + 0.7;
             ctx.strokeStyle = `rgba(48, 44, 38, ${(0.34 * subFade).toFixed(2)})`;
             ctx.beginPath();
@@ -3246,8 +3247,8 @@ class AtlasApp {
             ctx.strokeStyle = `rgba(${eraRoadRgb[0]},${eraRoadRgb[1]},${eraRoadRgb[2]},${(0.58 * subFade).toFixed(2)})`;
             ctx.stroke();
           }
-          // 3) Tier-3 planar collector avenues
-          if (tier3Paths.length) {
+          // 3) Tier-3 planar collector avenues (disabled)
+          if (false && tier3Paths.length) {
             ctx.lineWidth = Math.max(1.2, 0.60 * wScaleO) + 1.0;
             ctx.strokeStyle = `rgba(46, 42, 36, ${(0.48 * subFade).toFixed(2)})`;
             ctx.beginPath();
@@ -3837,8 +3838,8 @@ class AtlasApp {
           drawTier(branchList, Math.max(0.95, Math.min(1.90, 1.24 * zScale * wBoost * mW * Math.min(1.06, effDom))), 0.84, false);
           drawTier(trunkList, Math.max(1.30, Math.min(2.60, 1.72 * zScale * wBoost * mW * Math.min(1.20, effDom))), 0.95, true);
 
-          // Deterministic pixel-art roadside market towns, villages & ribbon urbanisation strung along active corridors (z >= 26x)!
-          if (z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
+          // Disabled legacy 2D canvas roadside market-town & ribbon-urbanisation fillRect blocks along highways!
+          if (false && z >= 26 && !isMovingNet && !net.isSteppe && (trunkList.length || branchList.length)) {
             const tStep = z >= 120 ? 3 : 2;
             const eraDens = curYrNet >= 1900 ? 0.72 : (curYrNet >= 1700 ? 0.56 : (curYrNet >= 1000 ? 0.42 : 0.34));
             const rShad = [], rRoofA = [], rRoofB = [];
