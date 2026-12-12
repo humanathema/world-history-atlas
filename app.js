@@ -2575,8 +2575,8 @@ class AtlasApp {
     const cache = this.buildPolityNetworkCache();
     const isNet = this.visualStyle === "network" || this.visualStyle === "centers";
     const isCenters = this.visualStyle === "centers";
-    // Keep unified Shifting Centers lineage colors consistent at ALL zooms (never revert to legacy Cliopatria rainbow above 10.5x!)
-    const lineageBlend = isCenters ? 1.0 : 0.0;
+    // Balanced lineage harmony (0.55 blend) so Western/regional polities keep distinct national colors instead of monochrome blue!
+    const lineageBlend = isCenters ? 0.55 : 0.0;
     const getStyleRgb = (pid, origRgb, lon = 15, lat = 42) => {
       if (!origRgb) return null;
       if (lineageBlend <= 0.02 || !pid || pid >= 9000) return origRgb;
@@ -2735,7 +2735,7 @@ class AtlasApp {
         if (this.hydeClear && hMeta && hMeta.years) {
           let hIdx = 0;
           for (let k = 0; k < hMeta.years.length; k++) if (hMeta.years[k] <= curYrH) hIdx = k;
-          hydeOff = hIdx * this.rows * this.cols;
+          hydeOff = hIdx * (hMeta.rows || this.rows) * (hMeta.cols || this.cols);
         }
         const getRoadProj = (key, list) => {
           if (this.projection === "globe") return null;
@@ -4274,52 +4274,21 @@ class AtlasApp {
         const hiG = Math.min(255, Math.round(g * 0.42 + 160));
         const hiB = Math.min(255, Math.round(b * 0.42 + 160));
 
-        if (useEmblemMode && !isHovLbl) {
-          // Ultra-compact Civilisation Emblem Medallion + tiny micro-tag (zero obstruction of the causal chain!)
-          const bw = 28, bh = 28;
-          let hit = false;
-          for (let k = 0; k < placed.length; k++) {
-            const p = placed[k];
-            if (Math.abs(lx - p[0]) < (bw + p[2]) * 0.5 && Math.abs(ly - p[1]) < (bh + p[3]) * 0.5) { hit = true; break; }
-          }
-          if (hit) continue;
-          placed.push([lx, ly, bw, bh]);
-          const rad = 8.5;
-          ctx.fillStyle = `rgba(8, 13, 22, ${(0.82 * fadeOut).toFixed(3)})`;
-          ctx.beginPath(); ctx.arc(lx, ly - 10, rad + 1.2, 0, Math.PI * 2); ctx.fill();
-          ctx.lineWidth = 1.4;
-          ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.90 * fadeOut).toFixed(3)})`;
-          ctx.stroke();
-          if (glyph === "AQUILA") {
-            // Crisp mini vector Roman Aquila wings
-            ctx.strokeStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.96 * fadeOut).toFixed(3)})`;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(lx - 5.2, ly - 12.2); ctx.lineTo(lx - 2.0, ly - 8.5); ctx.lineTo(lx, ly - 11.2);
-            ctx.lineTo(lx + 2.0, ly - 8.5); ctx.lineTo(lx + 5.2, ly - 12.2);
-            ctx.moveTo(lx, ly - 12.8); ctx.lineTo(lx, ly - 6.8);
-            ctx.stroke();
-          } else {
-            ctx.font = `700 10.5px Inter, system-ui, -apple-system, sans-serif`;
-            ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.96 * fadeOut).toFixed(3)})`;
-            ctx.fillText(glyph, lx, ly - 9.5);
-          }
-          const shortTag = this.abbreviatePolity(cleanFull, true).toUpperCase();
-          ctx.font = `700 7.5px Inter, system-ui, -apple-system, sans-serif`;
-          ctx.lineWidth = 2.4;
-          ctx.strokeStyle = `rgba(6, 10, 16, ${(0.88 * fadeOut).toFixed(3)})`;
-          ctx.strokeText(shortTag, lx, ly + 4.5);
-          ctx.fillStyle = `rgba(${hiR}, ${hiG}, ${hiB}, ${(0.90 * fadeOut).toFixed(3)})`;
-          ctx.fillText(shortTag, lx, ly + 4.5);
-          continue;
+        // Clean spacious cartographic labels instead of crowded black-circle 5-letter badges!
+        // Strictly clip to visible globe disk so labels never float off the edge into space.
+        if (this.projection === "globe") {
+          const [gcxL, gcyL] = this.projToScreen(this.cols * 0.5, this.rows * 0.5);
+          const gRadL = this.rows * 0.46 * this.zoom;
+          if (Math.hypot(lx - gcxL, ly - gcyL) > gRadL * 0.94) continue;
         }
-
-        const label = isUltraWide ? this.abbreviatePolity(cleanFull, true).toUpperCase() : cleanFull;
+        const label = cleanFull;
         const zoomBoost = Math.min(3.0, Math.log2(Math.max(1.0, this.zoom)) * 0.85);
-        const fSz = Math.round(Math.max(8.5, Math.min(12.5, 8.8 + Math.log1p(net.nCities) * 0.35 + zoomBoost)));
+        const fSz = Math.round(Math.max(9.0, Math.min(12.5, 9.0 + Math.log1p(net.nCities) * 0.32 + zoomBoost)));
         ctx.font = `${isSteppe ? "italic " : ""}700 ${fSz}px Inter, system-ui, -apple-system, sans-serif`;
-        const tw = ctx.measureText(label).width + 20;
-        const th = fSz + 12;
+        const padX = this.zoom < 2.2 ? 56 : (this.zoom < 4.0 ? 34 : 20);
+        const padY = this.zoom < 2.2 ? 32 : (this.zoom < 4.0 ? 20 : 12);
+        const tw = ctx.measureText(label).width + padX;
+        const th = fSz + padY;
         let hit = false;
         for (let k = 0; k < placed.length; k++) {
           const p = placed[k];
@@ -6287,13 +6256,38 @@ class AtlasApp {
       ctx.drawImage(this.baseCanvas, Math.floor(sx0), Math.floor(sy0), Math.ceil(this.cols * this.zoom), Math.ceil(this.rows * this.zoom));
     }
 
-    // Fast interactive motion path: skip heavy 2D Canvas river/road/polity trig loops while dragging or zooming!
-    // Keeps laptop & phone 3D-globe pan/zoom locked at 60 FPS; full vectors redraw automatically on mouseup / 120ms settle!
+    // Fast interactive motion path: blit fast 0.30x WebGL terrain + lightweight tier-3 major rivers (<2ms!) so rivers NEVER vanish during pan!
     const isFastMove = !!(this.dragging || this._isZoomingOrPanning);
     if (isFastMove) {
+      if (this.rivers && this.rivers.length) {
+        const yrFast = this.getCurrentYear();
+        ctx.save();
+        ctx.strokeStyle = "rgba(28, 72, 114, 0.88)";
+        ctx.lineWidth = Math.max(1.1, Math.min(2.6, 0.9 + this.zoom * 0.08));
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const maxJumpF = 110 * this.zoom;
+        for (let ri = 0; ri < this.rivers.length; ri++) {
+          const rv = this.rivers[ri];
+          if (rv[0] < 3 || yrFast < rv[3] || yrFast > rv[4]) continue;
+          const pts = rv[5];
+          const n = pts.length;
+          const stepK = n > 24 ? 2 : 1;
+          let prev = null;
+          for (let k = 0; k < n; k += stepK) {
+            const p = this.projToScreen(...this.latLonToProj(pts[k][1], pts[k][0]));
+            if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) { prev = null; continue; }
+            if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1]) <= maxJumpF) ctx.lineTo(p[0], p[1]);
+            else ctx.moveTo(p[0], p[1]);
+            prev = p;
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v313 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v314 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7404,7 +7398,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v313 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v314 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)

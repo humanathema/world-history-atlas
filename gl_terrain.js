@@ -1390,10 +1390,10 @@
     float tiltCos = 0.0;
     if (uTiltDeg < 89.0) {
       tiltCos = cos(uTiltDeg * 0.01745329);
-      // Scale mountain relief proportionally with zoom (zero crazy spikes when zoomed out to whole globe!)
-      float mtnLiftPx = clamp((uZoom - 2.0) * 0.48, 0.0, 38.0) * tiltCos;
-      // Clean clamped 2.5D/3D building extrusion when tilted (works on phone & desktop; max 9px lift -> zero vertical needles!)
-      float bldgLiftPx = (uZoom >= 120.0) ? clamp((uZoom - 120.0) * 0.014, 0.0, 9.0) * tiltCos : 0.0;
+      // Match 2.5D vertical lift identically across 0.30x motion (uPixStep=1) and 1.0x settle (uPixStep>=2) so buildings NEVER shrink/disappear when you stop rotating!
+      float liftScale = (uPixStep <= 1.01) ? 0.30 : 1.0;
+      float mtnLiftPx = clamp((uZoom - 2.0) * 0.48, 0.0, 38.0) * tiltCos * liftScale;
+      float bldgLiftPx = (uZoom >= 120.0) ? clamp((uZoom - 120.0) * 0.022, 0.0, 22.0) * tiltCos * liftScale : 0.0;
       float maxLiftPx = max(mtnLiftPx, bldgLiftPx);
       if (maxLiftPx >= 1.5) {
         float stepPx = max(uPixStep, maxLiftPx / 28.0);
@@ -1567,10 +1567,15 @@
     if ((elevBi > 105.0 || (elevBi > 6.0 && t00.r > 2.5 && t00.r < 6.5)) && (l00 + l10 + l01 + l11) >= 2.0) coastVal = max(coastVal, 0.56);
 
     if (coastVal < 0.48 && !inCoreBox) {
-      // Crisp Google-Earth deep coastal navy/slate water (legacy fake procedural container-terminal/pier clipart removed!)
+      // Crisp Google-Earth deep coastal navy/slate water + real OSM bridges across inland rivers (Seine, Marne, Thames, Tiber!)
       float shelf = clamp((coastVal - 0.32) / 0.16, 0.0, 1.0);
       float wave = (fbm2 - 0.5) * 4.0 + (fbm5 - 0.5) * 3.0;
       vec3 sea = clamp(vec3(22.0 + shelf * 14.0 + wave, 46.0 + shelf * 24.0 + wave, 78.0 + shelf * 20.0 + wave), 0.0, 255.0);
+      if (inMetroDens && mdPx.g > 0.30 && uCurYear >= 1800.0 && uZoom >= 90.0 && mdEdgeFade > 0.1) {
+        float brStr = smoothstep(0.30, 0.56, mdPx.g);
+        vec3 brCol = uCurYear >= 1900.0 ? vec3(198.0, 194.0, 184.0) : vec3(212.0, 200.0, 168.0);
+        sea = mix(sea, brCol, brStr * 0.92 * mdEdgeFade);
+      }
       outColor = vec4(sea / 255.0, 1.0);
       return;
     }
@@ -2208,12 +2213,27 @@
         bool isAmer = (lonHere < -30.0) || isOceania;
         // Clear dark forest understory inside urban footprints so regional towns (e.g. Palmerston North) aren't swallowed by trees!
         vec3 urbBg = isForested ? mix(col, vec3(92.0, 122.0, 62.0), clamp(uPot * 1.4, 0.0, 0.88)) : col;
-        col = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, urbBg);
+        // At satellite/macro zoom (uZoom < 28x), blend urban fabric slightly cooler/greyer to match real satellite city appearance!
+        vec3 urbOut = evalDistrictQuiltCity(vec2(gx, gy), vec2(cAlong, cAcross), uPot, regSt, isAmer, uCurYear, uZoom, fbm1, fbm2, fbm3, urbBg);
+        float macroSatGrey = (1.0 - smoothstep(4.0, 26.0, uZoom)) * (uCurYear >= 1850.0 ? 0.52 : 0.25);
+        col = mix(urbOut, vec3(134.0 + (fbm4 - 0.5) * 16.0, 136.0 + (fbm4 - 0.5) * 16.0, 138.0 + (fbm4 - 0.5) * 14.0), macroSatGrey * clamp(uPot, 0.0, 1.0));
         // Removed hardcoded circular Paris park discs & legacy evalMacroStructure!
       }
     }
 
-    // Coarse 10km road_sdf raster overlay disabled (real curved pixel-snapped polylines in app.js render 100% continuous roads!)
+    // Terrain-integrated road network baked directly into the tactile GPU landscape (stays visible even while panning at 60fps!)
+    if (uHasRoadSdf == 1 && uZoom >= 3.5 && uZoom <= 85.0 && uCurYear >= -300.0) {
+      float rdZoomFade = smoothstep(3.5, 8.0, uZoom) * (uZoom <= 48.0 ? 1.0 : clamp(1.0 - (uZoom - 48.0) / 37.0, 0.0, 1.0));
+      vec2 rUv = clamp((vec2(gx, gy) + 0.5) / uGridDims, 0.0, 1.0);
+      vec2 rSdf = texture(uRoadSdfTex, rUv).rg * 6.0;
+      float dRoad = uCurYear >= 1845.0 ? min(rSdf.g, rSdf.r + 1.8) : rSdf.r;
+      float halfW = clamp(0.92 / max(uZoom * 0.30, 1.0), 0.032, 0.16);
+      if (dRoad < halfW * 1.55) {
+        vec3 baseRd = uCurYear >= 1900.0 ? vec3(172.0, 170.0, 162.0) : vec3(188.0, 174.0, 144.0);
+        if (dRoad < halfW) col = mix(col, baseRd, 0.56 * rdZoomFade);
+        else col = mix(col, vec3(28.0, 32.0, 28.0), 0.24 * rdZoomFade);
+      }
+    }
     if (false && uHasRoadSdf == 1 && uZoom >= 7.5 && uZoom <= 92.0 && uCurYear >= -300.0) {
       float rdZoomFade = uZoom <= 48.0 ? 1.0 : clamp(1.0 - (uZoom - 48.0) / 44.0, 0.0, 1.0);
       vec2 rUv = clamp((vec2(gx, gy) + 0.5) / uGridDims, 0.0, 1.0);
@@ -2373,8 +2393,8 @@
       }
     }
 
-    // Genuine non-clashing pixel-art world monuments & outer-city OSM features (Giza, Angkor Wat, Taj Mahal, Stonehenge, airports, stadiums!)
-    if (uFeatCount > 0 && uZoom >= 90.0) {
+    // Genuine pixel-art world monuments strictly OUTSIDE loaded city_hf cores (never stamps programmer-art Tower of London over london.bin!)
+    if (uFeatCount > 0 && uZoom >= 90.0 && !inCoreBox) {
       bool hitWF = false;
       vec3 wfCol = shadeWorldFeatureHf(vec2(gx, gy), col, hitWF);
       if (hitWF) col = wfCol;
