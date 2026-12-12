@@ -1687,7 +1687,7 @@
       col = mix(col, vec3(198.0, 174.0, 124.0), 0.36);
     }
     col = applyMicroDesertAndRockFractal(col, gx, gy, elevBi, roughBi, fPot, isForested);
-    col = applyMicroFauna25D(col, gx, gy, lonHere, latHere, elevBi, roughBi, isForested, hClear, uCurYear);
+    // Removed fake random-dot fauna scatter (was not backed by empirical wildlife data)
 
     // Stage 2: LGM Continental Ice Sheets (Laurentide, Fennoscandian, Patagonian) & African Humid Period (Green Sahara!)
     if (iceAgeL > 0.02) {

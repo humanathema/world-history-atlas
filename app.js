@@ -447,9 +447,9 @@ class AtlasApp {
       return JSON.parse(await new Response(res.body.pipeThrough(ds)).text());
     }).catch(() => null);
 
-    // Stage 2 (non-blocking, ~2.6 MB total): stream gzipped core polities, rivers, roads, HYDE & migration waves in ONE batched redraw!
+    // Stage 2 (non-blocking, ~2.4 MB total): stream gzipped core polities, rivers, roads, HYDE & migrations in ONE batched redraw!
     const loadPhase2 = async () => {
-      const [nmapBuf, rleBuf, tactRes, riv, sub, hydeBuf, hydeMeta, histRoads, corrW, modTr, est, polarBuf, bme, phn, pms, gsi, mpm, mpb] = await Promise.all([
+      const [nmapBuf, rleBuf, tactRes, riv, sub, hydeBuf, hydeMeta, histRoads, corrW, modTr, est, polarBuf, bme, phn, pms, mpm, mpb] = await Promise.all([
         fetchBinGz("data/node_map.bin.gz?v=1", "data/node_map.bin"),
         fetchBinGz("data/polity_rle.bin.gz?v=1", "data/polity_rle.bin"),
         usedFractalEarth ? Promise.resolve(null) : this.fetchRetry("data/tactile_earth.bin?v=3"),
@@ -465,7 +465,6 @@ class AtlasApp {
         optJson("data/bayesian_migrations_ensemble.json?v=7"),
         optJson("data/prehistory_network.json?v=1"),
         optJson("data/persistent_migration_substrates.json?v=2"),
-        optJson("data/global_settlement_inpainting.json?v=1"),
         optJson("data/migration_polities_meta.json?v=2"),
         fetchBinGz("data/migration_polities_rle.bin.gz?v=2", "data/migration_polities_rle.bin?v=2"),
       ]);
@@ -490,10 +489,6 @@ class AtlasApp {
       if (bme) this.bayesMig = bme;
       if (phn) this.prehistNet = phn;
       if (pms) this.persistSubs = pms;
-      if (gsi) {
-        this.globalInpaint = gsi;
-        this.caInpaintById = new Map((gsi.central_asia_inpaint || []).map(c => [c.node_id, c]));
-      }
       if (mpm && mpb) {
         this.migPolMeta = mpm;
         this.migPolRle = new Uint16Array(mpb);
@@ -628,7 +623,7 @@ class AtlasApp {
       }).catch(() => {});
     };
 
-    // Stage 4 (research-toggle-gated): ONLY fetched if user turns on an optional research overlay!
+    // Stage 4 (empirical research-toggle-gated): ONLY real empirical datasets (Wikidata dynasties/battles, CV conflict model, AADR + p3k14c)!
     this._researchLoaded = false;
     this.ensureResearchLayers = () => {
       if (this._researchLoaded) return;
@@ -636,36 +631,17 @@ class AtlasApp {
       Promise.all([
         optJson("data/houses_overlay.json?v=3"),
         optJson("data/hinge_battles.json?v=3"),
-        optJson("data/historical_layers.json?v=1"),
-        optJson("data/live_posterior.json?v=1"),
-        optJson("data/settlement_profiles.json?v=1"),
-        optJson("data/city_graphs.json?v=1"),
-        optJson("data/textual_milieu_priors.json?v=1"),
-        optJson("data/prosopography.json?v=1"),
         optJson("data/dark_window_battles.json?v=2"),
-        optJson("data/ancient_civilizations_inference.json?v=1"),
-        optJson("data/global_settlement_morphology_dna.json?v=2"),
-        optJson("data/transport_economy_network.json?v=1"),
         optJson("data/adna_constraints_overlay.json?v=2"),
-        optJson("data/fauna_guilds_overlay.json?v=1"),
-      ]).then(([ho, hb, hl, lp, sp, cg, tp, pr, dwb, aci, gmd, ten, adna, fau]) => {
+        optJson("data/prosopography.json?v=1"),
+        optJson("data/transport_economy_network.json?v=1"),
+      ]).then(([ho, hb, dwb, adna, pr, ten]) => {
         if (ho) this.housesOverlay = ho;
         if (hb) this.hingeBattles = hb.hinges;
-        if (hl) this.historicalLayers = hl;
-        if (lp) { this.livePosterior = lp; indexMeso(); }
-        if (sp) this.settlementProfiles = sp.profiles || {};
-        if (cg) { for (const c of (cg.cities || [])) for (const al of c.aliases) this.cityGraphs.set(al.toLowerCase(), c); }
-        if (tp) this.textualPriors = tp;
-        if (pr) this.prosopography = pr;
         if (dwb) this.darkBattles = dwb;
-        if (aci) this.ancientCivs = aci;
-        if (gmd) {
-          this.morphDNA = gmd;
-          this.morphByUid = new Map((gmd.settlements || []).map(s => [s.uid, s]));
-        }
-        if (ten) this.transportEcon = ten;
         if (adna) this.adnaOverlay = adna;
-        if (fau) this.faunaOverlay = fau;
+        if (pr) this.prosopography = pr;
+        if (ten) this.transportEcon = ten;
         this.overlayDirty = true;
         this.staticFrameKey = null;
         this.render();
@@ -6342,7 +6318,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v325 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v326 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -7457,7 +7433,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v325 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v326 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -10437,10 +10413,12 @@ class AtlasApp {
       });
     }
 
-    // Layer toggles
-    const RESEARCH_KEYS = new Set(["houses", "meso", "adnaOverlay", "faunaOverlay", "darkBattles", "ancientCivs", "hydraulic", "indoSinic", "organism", "resourceFlows", "pfResid", "globalInpaint"]);
+    // Layer toggles (null-safe for removed non-empirical toggles)
+    const RESEARCH_KEYS = new Set(["houses", "adnaOverlay", "darkBattles", "resourceFlows"]);
     const bindChk = (id, key, dirty = true) => {
-      document.getElementById(id).addEventListener("change", (e) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("change", (e) => {
         this.opts[key] = e.target.checked;
         if (e.target.checked && RESEARCH_KEYS.has(key) && this.ensureResearchLayers) this.ensureResearchLayers();
         if (dirty) this.overlayDirty = true;
@@ -10470,11 +10448,14 @@ class AtlasApp {
     bindChk("chkTrees", "trees", false);
     bindChk("chkLabels", "labels", false);
 
-    document.getElementById("caViewMode").addEventListener("change", (e) => {
-      this.opts.caView = e.target.value;
-      this.overlayDirty = true;
-      this.render();
-    });
+    const caViewEl = document.getElementById("caViewMode");
+    if (caViewEl) {
+      caViewEl.addEventListener("change", (e) => {
+        this.opts.caView = e.target.value;
+        this.overlayDirty = true;
+        this.render();
+      });
+    }
 
     // Zoom buttons
     document.getElementById("btnZoomIn").addEventListener("click", () => {
