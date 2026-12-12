@@ -586,7 +586,7 @@ class AtlasApp {
         optJson("data/city_features.json?v=1"),
         optJson("data/terrain_roads.json?v=1"),
         loadGzJson("data/global_3370_trends_exceptions.json.gz?v=1"),
-        optJson("data/v4_dna/index.json?v=2"),
+        optJson("data/v4_dna/index.json?v=3"),
         optJson("data/city_heights/index.json?v=2"),
         fetchBinGz("data/terrain_fractal_params.bin.gz?v=1", null),
         fetchBinGz("data/flora_lsystem_atlas.bin.gz?v=1", null),
@@ -6042,7 +6042,7 @@ class AtlasApp {
           if (!this._v4PendingMeta) this._v4PendingMeta = new Map();
           if (!this._v4Worker && typeof Worker !== "undefined") {
             try {
-              this._v4Worker = new Worker("v4_city_worker.js?v=2");
+              this._v4Worker = new Worker("v4_city_worker.js?v=3");
               this._v4Worker.onmessage = (ev) => {
                 const { id, out, size } = ev.data || {};
                 const pm = this._v4PendingMeta.get(id);
@@ -6087,7 +6087,7 @@ class AtlasApp {
               const fyV4 = bestV4Meta.fy ?? -500;
               const axV4 = this.activeMorphParams ? this.activeMorphParams[0] : 0.42;
               const grV4 = this.activeMorphParams ? this.activeMorphParams[1] : 0.50;
-              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=2`).then((r) => {
+              fetch(`data/v4_dna/${bestV4Id}.bin.gz?v=3`).then((r) => {
                 if (!r.ok) throw new Error("404");
                 return r.arrayBuffer();
               }).then((gzBuf) => {

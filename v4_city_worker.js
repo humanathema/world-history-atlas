@@ -61,24 +61,46 @@ function computeDist(mask, N) {
   return d;
 }
 
-// Calibrated 5-tone cohesive regional palettes (exact palmerston_north_real_hf.py warm-neutral medium!)
+// Calibrated 5-tone cohesive regional palettes (distinct per region — NZ, Australia, Rome/Med, Paris, London, Marrakech, Damascus, Tokyo, Nordic, SE Asia!)
 function getRegionalPalette(lat, lon) {
-  if (lon >= 140.0 && lat <= -10.0) {
-    // Aotearoa NZ & Oceania (1:1 palmerston_north_real_hf.py!)
+  if (lon >= 164.0 && lat <= -30.0) {
+    // Aotearoa NZ (1:1 palmerston_north_real_hf.py!)
     return {
       ground: [108, 110, 96], conc: [118, 116, 114], grass: [86, 102, 58], grassHi: [108, 118, 68],
       forest: [44, 60, 34], darkSlate: [92, 90, 88], midGrey: [126, 124, 120],
       warmRoof: [128, 114, 106], silverGrey: [164, 166, 166], whitePeak: [204, 206, 204],
       apron: [142, 142, 140], road: [134, 134, 132], majorRoad: [152, 148, 140], railBed: [148, 134, 114],
+      warmBias: 0.0,
+    };
+  }
+  if (lon >= 112.0 && lon < 164.0 && lat <= -10.0) {
+    // Australia (Sydney / Melbourne / Brisbane — warm terracotta-tile suburbs, sandstone & coastal eucalyptus!)
+    return {
+      ground: [124, 120, 106], conc: [138, 134, 126], grass: [86, 102, 60], grassHi: [108, 118, 70],
+      forest: [44, 64, 38], darkSlate: [96, 94, 92], midGrey: [132, 128, 122],
+      warmRoof: [158, 104, 82], silverGrey: [168, 166, 162], whitePeak: [202, 200, 196],
+      apron: [148, 146, 142], road: [138, 136, 132], majorRoad: [158, 152, 142], railBed: [150, 136, 116],
+      warmBias: 0.14,
     };
   }
   if (lon >= -14.0 && lon <= 12.0 && lat >= 20.0 && lat <= 36.0) {
     // Maghreb / Marrakech (sun-bleached yellowish-grey adobe, soft shadows)
     return {
-      ground: [164, 152, 128], conc: [172, 160, 138], grass: [104, 110, 68], grassHi: [122, 124, 78],
-      forest: [54, 70, 38], darkSlate: [142, 132, 112], midGrey: [172, 160, 138],
-      warmRoof: [186, 172, 146], silverGrey: [192, 180, 156], whitePeak: [206, 196, 176],
-      apron: [176, 164, 142], road: [158, 146, 124], majorRoad: [176, 164, 140], railBed: [162, 146, 122],
+      ground: [168, 156, 132], conc: [176, 164, 142], grass: [104, 110, 68], grassHi: [122, 124, 78],
+      forest: [54, 70, 38], darkSlate: [146, 136, 116], midGrey: [174, 162, 140],
+      warmRoof: [188, 174, 148], silverGrey: [194, 182, 158], whitePeak: [208, 198, 178],
+      apron: [178, 166, 144], road: [162, 150, 128], majorRoad: [178, 166, 142], railBed: [164, 148, 124],
+      warmBias: 0.20,
+    };
+  }
+  if (lon >= 28.0 && lon <= 66.0 && lat >= 12.0 && lat <= 42.0) {
+    // Levant / Mesopotamia / Damascus / Cairo (warm pale limestone & ochre flat roofs)
+    return {
+      ground: [164, 154, 134], conc: [172, 162, 142], grass: [92, 102, 60], grassHi: [110, 116, 70],
+      forest: [48, 66, 36], darkSlate: [138, 130, 114], midGrey: [166, 156, 138],
+      warmRoof: [182, 170, 148], silverGrey: [188, 180, 162], whitePeak: [204, 196, 178],
+      apron: [174, 164, 146], road: [156, 148, 130], majorRoad: [174, 164, 144], railBed: [158, 144, 122],
+      warmBias: 0.18,
     };
   }
   if (lon >= 4.0 && lon <= 32.0 && lat >= 55.0) {
@@ -88,15 +110,17 @@ function getRegionalPalette(lat, lon) {
       forest: [38, 56, 32], darkSlate: [86, 82, 78], midGrey: [116, 110, 104],
       warmRoof: [126, 112, 102], silverGrey: [148, 144, 138], whitePeak: [178, 174, 168],
       apron: [132, 128, 124], road: [126, 124, 120], majorRoad: [146, 142, 136], railBed: [138, 126, 112],
+      warmBias: 0.0,
     };
   }
   if (lon >= -10.0 && lon <= 30.0 && lat >= 34.0 && lat <= 45.0) {
-    // Mediterranean / Rome (muted terracotta + warm travertine grey)
+    // Mediterranean / Rome / Florence / Athens (warm cream travertine streets + rich terracotta roofs matching city_hf/rome.bin!)
     return {
-      ground: [118, 114, 100], conc: [132, 126, 118], grass: [84, 96, 56], grassHi: [104, 112, 66],
-      forest: [44, 62, 34], darkSlate: [104, 96, 90], midGrey: [136, 126, 118],
-      warmRoof: [154, 110, 90], silverGrey: [164, 158, 150], whitePeak: [194, 188, 178],
-      apron: [148, 142, 134], road: [138, 134, 126], majorRoad: [158, 152, 142], railBed: [146, 134, 116],
+      ground: [168, 158, 138], conc: [178, 168, 148], grass: [88, 100, 58], grassHi: [108, 116, 68],
+      forest: [44, 62, 34], darkSlate: [138, 96, 76], midGrey: [158, 132, 112],
+      warmRoof: [176, 104, 74], silverGrey: [178, 170, 154], whitePeak: [204, 198, 184],
+      apron: [168, 160, 144], road: [176, 168, 148], majorRoad: [192, 184, 164], railBed: [156, 142, 120],
+      warmBias: 0.30,
     };
   }
   if (lon >= 129.0 && lon <= 146.0 && lat >= 30.0 && lat <= 46.0) {
@@ -106,24 +130,27 @@ function getRegionalPalette(lat, lon) {
       forest: [38, 56, 32], darkSlate: [88, 86, 86], midGrey: [118, 114, 110],
       warmRoof: [128, 120, 114], silverGrey: [150, 148, 144], whitePeak: [182, 180, 176],
       apron: [136, 134, 130], road: [126, 124, 120], majorRoad: [146, 144, 138], railBed: [136, 128, 118],
+      warmBias: -0.05,
     };
   }
   if (lon >= -12.0 && lon <= 20.0 && lat >= 45.0 && lat <= 60.0) {
-    // NW Europe (London / Paris — warm slate grey + muted brick/terracotta)
+    // NW Europe (Paris Haussmann zinc-slate + cream limestone vs London brick + slate)
     const isParis = Math.abs(lat - 48.86) < 0.35 && Math.abs(lon - 2.35) < 0.45;
     if (isParis) {
       return {
-        ground: [118, 118, 110], conc: [134, 132, 126], grass: [76, 94, 54], grassHi: [94, 110, 64],
-        forest: [42, 60, 34], darkSlate: [96, 100, 104], midGrey: [132, 134, 136],
-        warmRoof: [156, 148, 134], silverGrey: [164, 162, 156], whitePeak: [192, 188, 180],
-        apron: [148, 146, 140], road: [138, 136, 132], majorRoad: [158, 154, 146], railBed: [144, 134, 120],
+        ground: [142, 138, 126], conc: [156, 152, 142], grass: [76, 94, 54], grassHi: [94, 110, 64],
+        forest: [42, 60, 34], darkSlate: [102, 108, 116], midGrey: [136, 142, 148],
+        warmRoof: [178, 170, 152], silverGrey: [164, 166, 168], whitePeak: [198, 194, 184],
+        apron: [158, 156, 148], road: [152, 148, 140], majorRoad: [176, 170, 158], railBed: [144, 134, 120],
+        warmBias: 0.08,
       };
     }
     return {
       ground: [108, 108, 98], conc: [122, 120, 116], grass: [78, 96, 54], grassHi: [96, 112, 64],
       forest: [40, 58, 32], darkSlate: [92, 90, 88], midGrey: [122, 120, 116],
-      warmRoof: [132, 108, 98], silverGrey: [156, 156, 154], whitePeak: [188, 188, 184],
+      warmRoof: [140, 102, 86], silverGrey: [156, 156, 154], whitePeak: [188, 188, 184],
       apron: [140, 140, 136], road: [130, 130, 126], majorRoad: [150, 146, 138], railBed: [142, 132, 118],
+      warmBias: 0.08,
     };
   }
   // Default global regional palette
@@ -132,6 +159,7 @@ function getRegionalPalette(lat, lon) {
     forest: [42, 60, 34], darkSlate: [94, 92, 90], midGrey: [124, 122, 118],
     warmRoof: [134, 114, 104], silverGrey: [158, 158, 156], whitePeak: [192, 192, 188],
     apron: [142, 142, 138], road: [132, 132, 128], majorRoad: [150, 146, 138], railBed: [144, 134, 118],
+    warmBias: 0.0,
   };
 }
 
@@ -330,7 +358,7 @@ function synthesizeV4City(rgba, dim, lat, lon, axisRad, gridness, seed) {
           const occGate = Math.max(0.10, 0.52 - uF * 0.50);
           if (hp.inside && hp.bHash > occGate) {
             const tone = hash2(hp.colIdx, hp.rowIdx, seed + 53);
-            const redCut = Math.max(0.32, Math.min(0.68, 0.62 - rF * 0.42));
+            const redCut = Math.max(0.18, Math.min(0.68, 0.62 - rF * 0.42 - (pal.warmBias || 0.0)));
             if (tone > redCut) {
               // Warm-iron muted red-grey medium (visually contiguous with grey!)
               R = pal.warmRoof[0]; G = pal.warmRoof[1]; B = pal.warmRoof[2];
