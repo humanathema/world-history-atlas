@@ -189,12 +189,8 @@ class AtlasApp {
     return null;
   }
 
-  renderCoarseBootGlobe(bootBuf) {
-    // Ultra-fast (<50ms) pixelated 3D globe preview rendered directly from 16.9 KB terrain_boot.bin
-    if (!bootBuf || bootBuf.byteLength < 8) return;
-    const hdr = new Uint16Array(bootBuf, 0, 2);
-    const br = hdr[0], bc = hdr[1];
-    const data = new Uint8Array(bootBuf, 4);
+  renderInstantSphere() {
+    // Frame 0 (0ms, zero network wait): sleek atmospheric 3D globe sphere + subtle graticule -> NEVER a black or pixelated loading screen!
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cw = Math.max(320, Math.floor(window.innerWidth));
     const ch = Math.max(240, Math.floor(window.innerHeight));
@@ -207,53 +203,46 @@ class AtlasApp {
 
     const cx = cw * 0.5, cy = ch * 0.50;
     const R = Math.min(cw, ch) * 0.41;
-    // Soft atmospheric glow
-    const atm = ctx.createRadialGradient(cx, cy, R * 0.92, cx, cy, R * 1.14);
-    atm.addColorStop(0, "rgba(74, 152, 224, 0.24)");
+    // Soft atmospheric rim glow
+    const atm = ctx.createRadialGradient(cx, cy, R * 0.88, cx, cy, R * 1.15);
+    atm.addColorStop(0, "rgba(74, 152, 224, 0.28)");
     atm.addColorStop(1, "rgba(8, 18, 30, 0)");
     ctx.fillStyle = atm;
     ctx.beginPath();
-    ctx.arc(cx, cy, R * 1.14, 0, Math.PI * 2);
+    ctx.arc(cx, cy, R * 1.15, 0, Math.PI * 2);
     ctx.fill();
 
-    // Render coarse pixelated 3D orthographic sphere (4px pixel blocks for instant crisp retro boot!)
-    const step = 4;
-    const lon0 = (this.globeLon != null ? this.globeLon : 22) * Math.PI / 180;
-    const lat0 = (this.globeLat != null ? this.globeLat : 20) * Math.PI / 180;
-    const sinL0 = Math.sin(lat0), cosL0 = Math.cos(lat0);
-    const xMin = Math.max(0, Math.floor(cx - R - step));
-    const xMax = Math.min(cw, Math.ceil(cx + R + step));
-    const yMin = Math.max(0, Math.floor(cy - R - step));
-    const yMax = Math.min(ch, Math.ceil(cy + R + step));
-    for (let py = yMin; py < yMax; py += step) {
-      const ny = -(py - cy) / R;
-      const ny2 = ny * ny;
-      if (ny2 > 1.0) continue;
-      for (let px = xMin; px < xMax; px += step) {
-        const nx = (px - cx) / R;
-        const r2 = nx * nx + ny2;
-        if (r2 > 1.0) continue;
-        const nz = Math.sqrt(1.0 - r2);
-        const lat = Math.asin(Math.max(-1, Math.min(1, ny * cosL0 + nz * sinL0)));
-        const lon = lon0 + Math.atan2(nx, nz * cosL0 - ny * sinL0);
-        let lonDeg = (lon * 180 / Math.PI) % 360;
-        if (lonDeg > 180) lonDeg -= 360;
-        if (lonDeg < -180) lonDeg += 360;
-        const latDeg = lat * 180 / Math.PI;
-        const gx = Math.max(0, Math.min(bc - 1, Math.floor(((lonDeg + 180) / 360) * bc)));
-        const gy = Math.max(0, Math.min(br - 1, Math.floor(((80 - latDeg) / 135) * br)));
-        const off = (gy * bc + gx) * 4;
-        const b = data[off];
-        const elev = data[off + 1];
-        const rgb = BIOME_RGB[b] || BIOME_RGB[5];
-        const shade = (b <= 1 ? 0 : (elev - 45) * 0.12) + (nz * 22 - 14);
-        const rr = Math.max(0, Math.min(255, Math.round(rgb[0] + shade)));
-        const gg = Math.max(0, Math.min(255, Math.round(rgb[1] + shade)));
-        const bb = Math.max(0, Math.min(255, Math.round(rgb[2] + shade)));
-        ctx.fillStyle = `rgb(${rr},${gg},${bb})`;
-        ctx.fillRect(px, py, step, step);
-      }
+    // Smooth 3D ocean sphere shading
+    const sph = ctx.createRadialGradient(cx - R * 0.28, cy - R * 0.28, R * 0.08, cx, cy, R);
+    sph.addColorStop(0, "#1d4a73");
+    sph.addColorStop(0.65, "#112f4e");
+    sph.addColorStop(1, "#09192b");
+    ctx.fillStyle = sph;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle crisp lat/lon graticule outlines on the sphere
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(130, 182, 226, 0.14)";
+    ctx.lineWidth = 1;
+    for (let deg = -60; deg <= 60; deg += 30) {
+      const y = cy - Math.sin(deg * Math.PI / 180) * R;
+      const rx = Math.cos(deg * Math.PI / 180) * R;
+      ctx.beginPath();
+      ctx.ellipse(cx, y, rx, rx * 0.18, 0, 0, Math.PI * 2);
+      ctx.stroke();
     }
+    for (let m = -60; m <= 60; m += 30) {
+      const rx = Math.abs(Math.sin(m * Math.PI / 180)) * R;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(1, rx), R, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   decodeEarthFractalT1(rawBuf) {
@@ -333,22 +322,15 @@ class AtlasApp {
   }
 
   async init() {
-    // Phase 0: Instant pixelated 3D globe boot (<50ms from 16.9 KB terrain_boot.bin) before full data arrives!
-    this._bootDone = false;
-    const bootPromise = this.fetchRetry("data/terrain_boot.bin?v=1", 1)
-      .then((r) => r && r.ok ? r.arrayBuffer() : null)
-      .then((ab) => { if (ab && !this._bootDone) this.renderCoarseBootGlobe(ab); })
-      .catch(() => {});
+    // Frame 0 (0ms): instant clean atmospheric 3D sphere -> zero black screen & zero chunky low-res loading screen!
+    this.renderInstantSphere();
 
-    // Phase 1: Tier-1 Fractal Earth (473 KB gz replaces 9.72 MB terrain.bin + tactile_earth.bin — 20x smaller!)
+    // Stage 1 (~820 KB total): fetch ONLY world.json + 473 KB Tier-1 Fractal Earth so the REAL full-res Earth globe boots immediately!
     const canGunzip = typeof DecompressionStream !== "undefined";
-    const [worldRes, efRes, nmapRes, rleRes] = await Promise.all([
+    const [worldRes, efRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
       canGunzip ? this.fetchRetry("data/earth_fractal_t1.bin.gz?v=1") : this.fetchRetry("data/terrain.bin?v=4"),
-      this.fetchRetry("data/node_map.bin"),
-      this.fetchRetry("data/polity_rle.bin"),
     ]);
-    await bootPromise;
     this.world = await worldRes.json();
     // Fix Qin/Han CHGIS county seats (ending in 'Xian'/'Houguo') that had placeholder fy=-2500,
     // and attach authentic era-updating name timelines for major Chinese cities (Beijing, Nanjing, Shanghai, etc.)!
@@ -409,8 +391,8 @@ class AtlasApp {
         this.tactileEarth[i * 4 + 3] = (b === 3) ? 160 : 0;
       }
     }
-    this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
-    this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
+    this.nodeMap = new Uint16Array(this.terrain.length / 4);
+    this.polityRle = null;
     this.rivers = [];
     this.estuaries = [];
     this.substrate = null;
@@ -422,9 +404,11 @@ class AtlasApp {
     this.adnaOverlay = null;
     this.globalH6CityPack = null;
 
-    // Phase 2: Non-blocking background progressive upgrade (rivers, roads, HYDE, substrate — tactileEarth already decoded from Tier-1!)
+    // Stage 2 (non-blocking): stream polities, nodeMap, rivers, roads, HYDE & substrate right onto the live full-res Earth!
     const loadPhase2 = async () => {
-      const [tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes] = await Promise.all([
+      const [nmapRes, rleRes, tactRes, rivRes, subRes, hydeBinRes, hydeMetaRes, histRoadsRes, corrWRes, modTrRes, estRes] = await Promise.all([
+        this.fetchRetry("data/node_map.bin"),
+        this.fetchRetry("data/polity_rle.bin"),
         usedFractalEarth ? Promise.resolve(null) : this.fetchRetry("data/tactile_earth.bin?v=3"),
         this.fetchRetry("data/rivers.json?v=4"),
         this.fetchRetry("data/substrate.json?v=2"),
@@ -435,6 +419,11 @@ class AtlasApp {
         this.fetchRetry("data/modern_transport.json?v=2"),
         this.fetchRetry("data/estuary_mouths.json?v=1"),
       ]);
+      if (nmapRes && nmapRes.ok) this.nodeMap = new Uint16Array(await nmapRes.arrayBuffer());
+      if (rleRes && rleRes.ok) {
+        this.polityRle = new Uint16Array(await rleRes.arrayBuffer());
+        this.decodedPolIdx = -999;
+      }
       if (tactRes && tactRes.ok) {
         this.tactileEarth = new Uint8Array(await tactRes.arrayBuffer());
         if (this.glTerrain) this.glTerrain.uploadedBase = false; // force GPU re-upload of real tactile_earth.bin!
@@ -1118,6 +1107,7 @@ class AtlasApp {
   decodeRleInto(tIdx, targetArr) {
     const [off, len] = this.world.rle_offsets[Math.min(tIdx, this.world.rle_offsets.length - 1)];
     const rle = this.polityRle;
+    if (!rle) { targetArr.fill(0); return; }
     let p = 0;
     for (let k = off, end = off + len; k < end; k += 2) {
       const val = rle[k], cnt = rle[k + 1];
