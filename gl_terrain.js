@@ -1842,9 +1842,10 @@
         col = mix(col, shCol + vec3((fbm3 - 0.5) * 18.0), 0.78);
       }
       float iceN = (fbm1 - 0.5) * 7.5 + (fbm2 - 0.5) * 3.5;
-      float dLaur = length(vec2((lonHere + 92.0) / 46.0, (latHere - 63.0) / (18.0 * iceAgeL + 4.0)));
-      float dFenn = length(vec2((lonHere - 22.0) / 34.0, (latHere - 64.0) / (13.0 * iceAgeL + 3.0)));
-      float dPatg = length(vec2((lonHere + 72.0) / 5.0,  (latHere + 50.0) / (7.0 * iceAgeL + 2.0)));
+      // Ice sheets extend all the way poleward (only taper equatorward into warmer latitudes — NEVER fade back to green in the Arctic!)
+      float dLaur = length(vec2((lonHere + 92.0) / 46.0, max(0.0, 65.0 - latHere) / (18.0 * iceAgeL + 4.0)));
+      float dFenn = length(vec2((lonHere - 22.0) / 34.0, max(0.0, 66.0 - latHere) / (13.0 * iceAgeL + 3.0)));
+      float dPatg = length(vec2((lonHere + 72.0) / 5.0,  max(0.0, latHere + 50.0) / (7.0 * iceAgeL + 2.0)));
       float iceF = max(max(1.0 - dLaur, 1.0 - dFenn), 1.0 - dPatg) + iceN * 0.04;
       if (iceF > 0.0) {
         vec3 iceCol = vec3(212.0 + shade * 0.4, 226.0 + shade * 0.4, 240.0 + shade * 0.3);
