@@ -1134,7 +1134,45 @@ class AtlasApp {
     return 0;
   }
 
+  updateOrganismState() {
+    if (this.mode === "polities") this.decodePolityFrame(this.timeIdx);
+    const key = this.mode === "sim" ? `sim_${this.sim.year}` : `pol_${this.timeIdx}`;
+    if (this.orgCacheIdx === key) return;
+    this.orgCacheIdx = key;
+    const yr = this.mode === "sim" ? this.sim.year : this.getCurrentYear();
+    const polNodes = new Map();
+    for (const nd of this.world.nodes) {
+      let p = 0, pNext = 0;
+      if (this.mode === "sim" && this.sim.active) {
+        p = this.sim.own[nd.id];
+        pNext = p;
+      } else {
+        p = this.samplePolitySnap(this.curPolGrid, nd.gx, nd.gy);
+        pNext = this.samplePolitySnap(this.nextPolGrid, nd.gx, nd.gy);
+      }
+      this.orgNodePol[nd.id] = p;
+      this.orgNextPol[nd.id] = pNext;
+      if (p > 0) {
+        if (!polNodes.has(p)) polNodes.set(p, []);
+        polNodes.get(p).push(nd);
+      }
+    }
+    this.orgCore.clear();
+    for (const [pid, list] of polNodes.entries()) {
+      let best = list[0], bestU = -1;
+      for (const nd of list) {
+        const u = this.getCityUrbanK(nd.id, yr) + (nd.port ? 5 : 0);
+        if (u > bestU) { bestU = u; best = nd; }
+      }
+      this.orgCore.set(pid, { gx: best.gx, gy: best.gy, id: best.id, cnt: list.length });
+    }
+  }
 
+  ensurePolityNetworks() {
+    if (this.mode === "polities" && !this.isPrehistActive()) {
+      this.buildPolityNetworkCache();
+    }
+  }
 
   // Dated satellite towns: at 0% Network Weight, render as polity-coloured settlement constellations
   // across all regional/macro zooms; otherwise subtle hamlets at close street zoom (>= 18x).
@@ -5116,7 +5154,7 @@ class AtlasApp {
       }
       this.ctx.drawImage(this.staticFrameCanvas, 0, 0);
       const modeLabelF = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-      document.getElementById("scaleBadge").textContent = `v332 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
+      document.getElementById("scaleBadge").textContent = `v333 · ${modeLabelF} · ${this.zoom.toFixed(0)}×`;
       return;
     }
 
@@ -6101,7 +6139,7 @@ class AtlasApp {
 
     // Update scale badge (with build tag so browser cache state is always visible!)
     const modeLabel = this.zoom >= 280 ? "True-Scale Historic Streets" : (this.zoom >= 42 ? "Building & Street Pixel Art" : (this.zoom >= 11 ? "City Street Scale" : (this.zoom >= 8 ? "Procedural Micro-World" : (this.zoom >= 3.2 ? "Regional Pixel Sprites" : "Macro Atlas"))));
-    document.getElementById("scaleBadge").textContent = `v332 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
+    document.getElementById("scaleBadge").textContent = `v333 · ${modeLabel} · ${this.zoom.toFixed(0)}×`;
   }
 
   // Clean, era-gated Physical Resource Flows (metals/ore, grain/food, energy coal/oil/gas, textiles/spices/goods, timber)
@@ -7768,6 +7806,7 @@ class AtlasApp {
     });
     document.getElementById("btnPlay").addEventListener("click", () => {
       this.playing = !this.playing;
+      if (this.playing) this.lastTick = 0;
       document.getElementById("btnPlay").textContent = this.playing ? "⏸ Pause" : "▶ Play";
     });
     const speeds = [1, 3, 6];
