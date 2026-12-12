@@ -12081,40 +12081,7 @@ class AtlasApp {
       { name: "Cahokia (Monks Mound)", kind: "ziggurat", lat: 38.6606, lon: -90.0621, fy: 1050, rM: 140, rot: 0.0 },
     ];
 
-    // Paris 20 Arrondissements (1860 Haussmann expansion — iconic escargot spiral inside the Périphérique!)
-    if (yr >= 1860 && this.zoom >= 130 && this.opts.labels) {
-      const [pxC, pyC] = llToScr(48.8566, 2.3522);
-      if (Number.isFinite(pxC) && pxC > -450 && pxC < W + 450 && pyC > -450 && pyC < H + 450) {
-        const arrs = [
-          ["1er", 48.8626, 2.3364], ["2e", 48.8679, 2.3441], ["3e", 48.8630, 2.3600], ["4e", 48.8543, 2.3574],
-          ["5e", 48.8448, 2.3498], ["6e", 48.8491, 2.3329], ["7e", 48.8565, 2.3125], ["8e", 48.8725, 2.3126],
-          ["9e", 48.8768, 2.3375], ["10e", 48.8760, 2.3607], ["11e", 48.8594, 2.3797], ["12e", 48.8396, 2.3957],
-          ["13e", 48.8284, 2.3622], ["14e", 48.8292, 2.3265], ["15e", 48.8412, 2.2999], ["16e", 48.8604, 2.2755],
-          ["17e", 48.8874, 2.3075], ["18e", 48.8919, 2.3445], ["19e", 48.8869, 2.3849], ["20e", 48.8632, 2.4008],
-        ];
-        ctx.save();
-        // Subtle cartographic arrondissement spiral ring (Boulevard Périphérique / 1860 Thiers boundary)
-        const [rxE, ryE] = llToScr(48.8566, 2.3522 + 0.068);
-        const [rxN, ryN] = llToScr(48.8566 + 0.044, 2.3522);
-        const rx = Math.hypot(rxE - pxC, ryE - pyC), ry = Math.hypot(rxN - pxC, ryN - pyC);
-        ctx.strokeStyle = "rgba(255, 240, 198, 0.36)";
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.ellipse(pxC, pyC, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = this.zoom >= 260 ? "700 10.5px Inter, system-ui, sans-serif" : "600 9.5px Inter, system-ui, sans-serif";
-        ctx.textAlign = "center";
-        for (const [lbl, la, lo] of arrs) {
-          const [ax, ay] = llToScr(la, lo);
-          if (!Number.isFinite(ax) || ax < -30 || ax > W + 30 || ay < -30 || ay > H + 30) continue;
-          ctx.fillStyle = "rgba(12, 16, 24, 0.78)";
-          ctx.fillText(lbl, Math.round(ax) + 1, Math.round(ay) + 1);
-          ctx.fillStyle = "rgba(254, 243, 199, 0.90)";
-          ctx.fillText(lbl, Math.round(ax), Math.round(ay));
-        }
-        ctx.restore();
-      }
-    }
+    // Paris arrondissement number labels & dashed ellipse ring removed per user request
 
     ctx.save();
     ctx.font = "700 10px Inter, system-ui, sans-serif";
