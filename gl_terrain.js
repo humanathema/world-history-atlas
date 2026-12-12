@@ -281,35 +281,45 @@
     return sum / max(norm, 1e-4);
   }
 
-  // Sample ONE layer of real 3D recursive L-system tree tiles (64x64 RGBA8: RGB=NW-lit foliage, A=true 3D height)
-  vec4 sampleLSystemLayer(vec2 fp, int cladeId, int seedOff) {
+  // Sample ONE layer of real 3D recursive L-system tree tiles with per-tree jitter, scale & natural foliage tint (ZERO grid wallpaper!)
+  vec4 sampleLSystemLayer(vec2 fp, int cladeId, int seedOff, float gladeCut) {
     vec2 cell = floor(fp);
     vec2 f = fract(fp);
     int cx = int(cell.x), cy = int(cell.y);
     float occ = hash2(cx, cy, 719 + seedOff);
-    if (occ < 0.08) return vec4(0.0);
+    if (occ < gladeCut) return vec4(0.0);
     int variant = int(floor(hash2(cx, cy, 733 + seedOff) * 4.0)) & 3;
-    // Slight deterministic per-tree rotation (0/90/180/270) + sub-cell jitter to break repetition
+    // Per-tree sub-cell position jitter (+-0.18) & crown scale (0.78..1.28) — breaks square grid completely!
+    vec2 jit = (vec2(hash2(cx, cy, 701 + seedOff), hash2(cx, cy, 709 + seedOff)) - 0.5) * 0.36;
+    float sc = 0.78 + hash2(cx, cy, 727 + seedOff) * 0.50;
+    vec2 uv = (f - 0.5 - jit) / sc + 0.5;
+    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) return vec4(0.0);
     int rot90 = int(floor(hash2(cx, cy, 751 + seedOff) * 4.0)) & 3;
-    vec2 uv = f;
-    if (rot90 == 1) uv = vec2(1.0 - f.y, f.x);
-    else if (rot90 == 2) uv = vec2(1.0 - f.x, 1.0 - f.y);
-    else if (rot90 == 3) uv = vec2(f.y, 1.0 - f.x);
+    if (rot90 == 1) uv = vec2(1.0 - uv.y, uv.x);
+    else if (rot90 == 2) uv = vec2(1.0 - uv.x, 1.0 - uv.y);
+    else if (rot90 == 3) uv = vec2(uv.y, 1.0 - uv.x);
     int px = clamp(int(floor(uv.x * 64.0)), 0, 63);
     int py = clamp(int(floor(uv.y * 64.0)), 0, 63);
     int ax = clamp(cladeId, 0, 7) * 64 + px;
     int ay = 338 + variant * 64 + py;
-    return texelFetch(uFractalFloraTex, ivec2(ax, ay), 0);
+    vec4 s = texelFetch(uFractalFloraTex, ivec2(ax, ay), 0);
+    if (s.a <= 0.02) return vec4(0.0);
+    // Natural per-tree sunlit/species hue variation so neighboring crowns visibly separate!
+    float hTint = hash2(cx, cy, 769 + seedOff) - 0.5;
+    float hBri  = 0.84 + hash2(cx, cy, 787 + seedOff) * 0.34;
+    vec3 rgb = clamp(s.rgb * hBri + vec3(hTint * 0.07, hTint * 0.04, -hTint * 0.04), 0.0, 1.0);
+    return vec4(rgb, s.a * (0.75 + 0.35 * sc));
   }
 
   // 2-Layer rotated overlapping real 3D L-system tree canopy (returns RGB in 0..255, A = true 3D height 0..1)
   vec4 sampleLSystemCanopy(vec2 gc, int cladeId, float tFreq) {
+    float glade = 0.14 + 0.24 * sNoise(gc.x, gc.y, tFreq * 0.08, 811);
     vec2 fpA = gc * tFreq;
-    vec4 sA = sampleLSystemLayer(fpA, cladeId, 0);
-    vec2 fpB = vec2(fpA.x * 0.7986 - fpA.y * 0.6018, fpA.x * 0.6018 + fpA.y * 0.7986) * 1.11 + vec2(3.7, 5.1);
-    vec4 sB = sampleLSystemLayer(fpB, cladeId, 97);
-    if (sA.a >= sB.a) return vec4(sA.rgb * 255.0, sA.a);
-    return vec4(sB.rgb * 255.0 * 0.94, sB.a * 0.94);
+    vec4 sA = sampleLSystemLayer(fpA, cladeId, 0, glade);
+    vec2 fpB = vec2(fpA.x * 0.7986 - fpA.y * 0.6018, fpA.x * 0.6018 + fpA.y * 0.7986) * 1.17 + vec2(3.7, 5.1);
+    vec4 sB = sampleLSystemLayer(fpB, cladeId, 97, glade * 0.85);
+    if (sA.a >= sB.a) return vec4(sA.rgb * 255.0, min(1.0, sA.a));
+    return vec4(sB.rgb * 255.0 * 0.92, min(1.0, sB.a * 0.92));
   }
 
   // Fallback procedural crown layer (only used before uFractalFloraTex finishes loading)
@@ -351,16 +361,14 @@
       int cladeId = clamp(int(floor(fpMeta.r * 255.0 + 0.5)), 0, 7);
       float tFreq = 680.0;
       vec4 treeS  = sampleLSystemCanopy(vec2(gx, gy), cladeId, tFreq);
-      // Real SE cast shadow from NW neighbor tree height!
-      vec4 treeNW = sampleLSystemCanopy(vec2(gx, gy) - vec2(0.28 / tFreq, 0.28 / tFreq), cladeId, tFreq);
-      vec3 floorCol = mix(baseCol * 0.72, vec3(28.0, 46.0, 22.0), 0.55);
-      if (treeNW.a > 0.12) floorCol *= 0.54;
+      // Real SE cast shadow ONLY on forest floor (L-system RGB already has baked 3D NW lighting & branch occlusion — no hollow donuts!)
       vec3 microCol;
       if (treeS.a > 0.08) {
-        // Crisp sunlit branching L-system crown + self-occlusion from taller NW canopy
-        microCol = treeS.rgb * 1.12 + vec3(shade * 0.16);
-        if (treeNW.a > treeS.a + 0.16) microCol *= 0.68;
+        microCol = treeS.rgb * 1.14 + vec3(shade * 0.14);
       } else {
+        vec4 treeNW = sampleLSystemCanopy(vec2(gx, gy) - vec2(0.18 / tFreq, 0.18 / tFreq), cladeId, tFreq);
+        vec3 floorCol = mix(baseCol * 0.76, vec3(32.0, 50.0, 24.0), 0.50);
+        if (treeNW.a > 0.12) floorCol *= 0.48;
         microCol = floorCol;
       }
       // Smooth macro-to-micro blend: textured canopy at 140-600x -> full crisp 64x64 L-system trees at >= 800x
