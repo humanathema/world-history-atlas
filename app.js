@@ -322,8 +322,7 @@ class AtlasApp {
   }
 
   async init() {
-    // Frame 0: index.html already displays preloaded data/boot_globe.webp (51 KB real Earth!) — zero black screen, zero fake sphere!
-    // Stage 1 (~820 KB total): fetch ONLY world.json + 473 KB Tier-1 Fractal Earth so the REAL full-res Earth globe boots immediately!
+    // Stage 1: preloaded in <head> at byte 0 -> fetch ONLY world.json + 473 KB Tier-1 Fractal Earth so the REAL interactive globe boots immediately with ZERO loading screen!
     const canGunzip = typeof DecompressionStream !== "undefined";
     const [worldRes, efRes] = await Promise.all([
       this.fetchRetry("data/world.json?v=3"),
@@ -836,8 +835,6 @@ class AtlasApp {
     this.jumpTo("world");
     this.updateLegend();
     this.rebuildMacroOverlay();
-    const bootImg = document.getElementById("bootGlobeImg");
-    if (bootImg) bootImg.remove();
     requestAnimationFrame((t) => this.loop(t));
   }
 
